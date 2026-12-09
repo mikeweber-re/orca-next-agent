@@ -1,17 +1,19 @@
 // The list of agents waiting on a person, and which one to jump to next. Pure: no Orca calls.
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
+type RestState = Exclude<AgentState, 'working'>
 
 export type Waiting = {
   readonly paneKey: string
   readonly workspaceId: string | null
   readonly terminalId: string | undefined
   readonly title: string | undefined
-  readonly state: Exclude<AgentState, 'working'>
+  readonly state: RestState
   /** When the agent entered this state (ms). Oldest goes first. */
   readonly since: number
 }
 
+/** Keyed by terminal id when Orca names one, else by pane key (see `entryKey`). */
 export type Queue = ReadonlyMap<string, Waiting>
 
 export type StatusEvent = {
@@ -24,10 +26,21 @@ export type StatusEvent = {
   readonly mainAgent?: { readonly state: AgentState; readonly stateStartedAt: number }
 }
 
-/** Blocked (a permission prompt) beats waiting (asked a question) beats done (turn ended). */
-const RANK: Record<Waiting['state'], number> = { blocked: 0, waiting: 1, done: 2 }
+/** One row of the host's `agents.list`, for the agents already waiting when the plugin starts. */
+export type ListedAgent = {
+  readonly terminalId: string | null
+  readonly title: string | null
+  readonly state: AgentState
+  readonly stateStartedAt: number
+}
 
-export const needsYou = (state: AgentState, includeDone: boolean): state is Waiting['state'] =>
+/**
+ * Orca says `blocked` and `waiting` both mean the agent needs a person (which one shows depends on the
+ * agent), so they share the front of the line. Finished turns (done) come after them.
+ */
+const RANK: Record<RestState, number> = { blocked: 0, waiting: 0, done: 1 }
+
+export const needsYou = (state: AgentState, includeDone: boolean): state is RestState =>
   state === 'blocked' || state === 'waiting' || (state === 'done' && includeDone)
 
 /**
@@ -44,17 +57,20 @@ export const effectiveState = (event: StatusEvent): { state: AgentState; since: 
     : { state: event.state, since: event.receivedAt }
 }
 
+const keyOf = (paneKey: string, terminalId: string | undefined): string => terminalId ?? paneKey
+
+export const entryKey = (w: Waiting): string => keyOf(w.paneKey, w.terminalId)
+
 export const applyEvent = (queue: Queue, event: StatusEvent, includeDone: boolean): Queue => {
-  const next = new Map(queue)
+  const key = keyOf(event.paneKey, event.terminalId)
+  const prior = queue.get(key) ?? [...queue.values()].find((w) => w.paneKey === event.paneKey)
+  // One entry per pane: drop any older entry for this pane or terminal before adding the new one.
+  const next = new Map([...queue].filter(([k, w]) => k !== key && w.paneKey !== event.paneKey))
   const { state, since } = effectiveState(event)
-  if (!needsYou(state, includeDone)) {
-    next.delete(event.paneKey)
-    return next
-  }
-  const prior = queue.get(event.paneKey)
-  next.set(event.paneKey, {
+  if (!needsYou(state, includeDone)) return next
+  next.set(key, {
     paneKey: event.paneKey,
-    workspaceId: event.workspaceId,
+    workspaceId: event.workspaceId ?? prior?.workspaceId ?? null,
     terminalId: event.terminalId ?? prior?.terminalId,
     title: event.title ?? prior?.title,
     state,
@@ -64,25 +80,51 @@ export const applyEvent = (queue: Queue, event: StatusEvent, includeDone: boolea
   return next
 }
 
+/** Adds agents `agents.list` reports as waiting. Panes the queue already holds keep their entry: events are newer. */
+export const seed = (queue: Queue, workspaceId: string, agents: readonly ListedAgent[], includeDone: boolean): Queue => {
+  const next = new Map(queue)
+  agents.forEach((a) => {
+    if (a.terminalId === null || next.has(a.terminalId) || !needsYou(a.state, includeDone)) return
+    next.set(a.terminalId, {
+      paneKey: `seed:${a.terminalId}`,
+      workspaceId,
+      terminalId: a.terminalId,
+      title: a.title ?? undefined,
+      state: a.state,
+      since: a.stateStartedAt
+    })
+  })
+  return next
+}
+
+/** Drops entries the current settings no longer count (done, after `includeDone` was turned off). */
+export const keepCounted = (queue: Queue, includeDone: boolean): Queue =>
+  new Map([...queue].filter(([, w]) => needsYou(w.state, includeDone)))
+
 export const dropWorkspace = (queue: Queue, workspaceId: string): Queue =>
   new Map([...queue].filter(([, w]) => w.workspaceId !== workspaceId))
 
-/** Drops panes whose terminal Orca no longer lists (closed tabs, restarted agents). Panes with no terminal id stay. */
-export const keepLive = (queue: Queue, live: ReadonlySet<string>): Queue =>
-  new Map([...queue].filter(([, w]) => w.terminalId === undefined || live.has(w.terminalId)))
+/**
+ * Drops panes in `workspaceId` whose terminal Orca no longer lists (closed tabs, restarted agents).
+ * Panes in other workspaces, and panes with no terminal id, stay.
+ */
+export const keepLive = (queue: Queue, workspaceId: string, live: ReadonlySet<string>): Queue =>
+  new Map(
+    [...queue].filter(([, w]) => w.workspaceId !== workspaceId || w.terminalId === undefined || live.has(w.terminalId))
+  )
 
 export const ordered = (queue: Queue): readonly Waiting[] =>
   [...queue.values()].sort((a, b) => RANK[a.state] - RANK[b.state] || a.since - b.since)
 
 /** The first in line, or the one after the pane jumped to last, so repeated presses cycle. */
-export const pickNext = (queue: Queue, lastPaneKey: string | null): Waiting | null => {
+export const pickNext = (queue: Queue, lastKey: string | null): Waiting | null => {
   const list = ordered(queue)
   if (list.length === 0) return null
-  const at = lastPaneKey === null ? -1 : list.findIndex((w) => w.paneKey === lastPaneKey)
+  const at = lastKey === null ? -1 : list.findIndex((w) => entryKey(w) === lastKey)
   return list[(at + 1) % list.length] ?? null
 }
 
-export const summary = (queue: Queue): { count: number; blocked: number } => {
+export const summary = (queue: Queue): { count: number; asking: number } => {
   const list = [...queue.values()]
-  return { count: list.length, blocked: list.filter((w) => w.state === 'blocked').length }
+  return { count: list.length, asking: list.filter((w) => w.state !== 'done').length }
 }

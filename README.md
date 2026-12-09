@@ -8,8 +8,8 @@ The script is not bound to anything.
 |---|---|---|
 | Source of status | Orca's `agent.status.changed` events (supported API) | Orca's private `last-status.db` (can break on an update) |
 | Shortcut | Built in: `Cmd+Shift+U`, plus a status bar counter | Bind it yourself (macOS Shortcuts, "Run Shell Script") |
-| Pane focus | `orca terminal switch` from the worker, else opens the workspace | `orca terminal switch` |
-| Sees agents already waiting at start | No: only changes after it loads | Yes |
+| Pane focus | host `terminal.focus`, else opens the workspace | `orca terminal switch` |
+| Sees agents already waiting at start | Yes (`agents.list` at start, since 0.2.0) | Yes |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

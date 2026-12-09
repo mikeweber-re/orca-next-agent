@@ -2,34 +2,59 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.1.0",
-  "description": "One shortcut jumps to the agent pane that has waited longest for you: blocked prompts first, then questions, then finished turns.",
+  "version": "0.2.0",
+  "description": "One shortcut jumps to the agent pane that has waited longest for you: agents asking first, oldest first, then finished turns if you turn them on.",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.301"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
   "capabilities": [
-    { "kind": "agent:read" },
-    { "kind": "workspace:read" },
-    { "kind": "workspace:write" },
-    { "kind": "settings:own" }
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "settings:own"
+    }
   ],
   "contributes": {
     "commands": [
-      { "id": "next", "title": "Next Agent: jump to the next agent that needs you", "when": "global" }
+      {
+        "id": "next",
+        "title": "Next Agent: jump to the next agent that needs you",
+        "when": "global"
+      }
     ],
     "keybindings": [
-      { "command": "next", "key": "Mod+Shift+U", "when": "global" }
+      {
+        "command": "next",
+        "key": "Mod+Shift+U",
+        "when": "global"
+      }
     ],
     "events": [
-      { "on": "agent.status.changed" },
-      { "on": "workspace.removed" }
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.removed"
+      }
     ],
     "statusBarItems": [
-      { "id": "needs-you", "icon": "bell", "tone": "accent", "command": "next" }
+      {
+        "id": "needs-you",
+        "icon": "bell",
+        "tone": "accent",
+        "command": "next"
+      }
     ],
     "settings": [
       {
@@ -38,19 +63,6 @@
         "description": "Also jump to agents whose turn ended (done), not only blocked or waiting ones. Off by default: idle agents report done after every turn.",
         "type": "boolean",
         "default": false
-      },
-      {
-        "key": "focusPane",
-        "title": "Focus the exact pane",
-        "description": "Run `orca terminal switch` to focus the pane. Off: only open its workspace.",
-        "type": "boolean",
-        "default": true
-      },
-      {
-        "key": "orcaCli",
-        "title": "Orca CLI path",
-        "type": "string",
-        "default": "/Applications/Orca.app/Contents/Resources/bin/orca"
       }
     ]
   }
