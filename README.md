@@ -1,0 +1,43 @@
+# orca-next-agent
+
+Two trials of one idea: a key that jumps Orca to the next agent pane that needs you.
+Trial status (2026-11-10): the plugin is loaded in Orca as a development folder and running.
+The script is not bound to anything.
+
+| | `plugin/` | `script/next-agent` |
+|---|---|---|
+| Source of status | Orca's `agent.status.changed` events (supported API) | Orca's private `last-status.db` (can break on an update) |
+| Shortcut | Built in: `Cmd+Shift+U`, plus a status bar counter | Bind it yourself (macOS Shortcuts, "Run Shell Script") |
+| Pane focus | `orca terminal switch` from the worker, else opens the workspace | `orca terminal switch` |
+| Sees agents already waiting at start | No: only changes after it loads | Yes |
+| Setup | `orca plugin dev watch plugin` (approval prompt) | none |
+
+## Trial
+
+Script, list only (switches nothing):
+
+```sh
+script/next-agent --list            # every waiting pane, finished turns included
+script/next-agent --list --no-done  # only blocked or waiting agents
+script/next-agent [--no-done]       # switch to the next one; repeat to cycle
+```
+
+Plugin: `orca plugin dev watch plugin`, approve the access it lists, then press `Cmd+Shift+U`.
+
+## Open questions for the trial
+
+1. Does `orca terminal switch` focus the exact split pane, or only bring its tab forward?
+2. ~~Is the plugin event's `terminalId` the same handle the CLI takes?~~ Yes: events carry `term_...`.
+3. Is "done" (turn ended) useful, or just noise from idle roles? Today 8 of 8 waiting panes were
+   done-state roles.
+4. Can a trusted worker run `orca` through `child_process`? If not, the plugin only opens the
+   workspace.
+
+## Gotcha: `.orca/` breaks the approval
+
+`orca plugin dev load` writes typings into `plugin/.orca/` *after* it hashes the folder for the
+approval. The worker then fails its integrity check ("content hash mismatch") and Orca marks it
+errored. Fix: move `plugin/.orca/` out of the folder, then `orca plugin enable local.next-agent
+--approve <fingerprint>` and `orca plugin restart local.next-agent`. Don't re-run `dev load` while
+the plugin is loaded; to get typings for `tsc`, run `orca plugin types` and move them out again
+before Orca reloads. (A backup of the typings sits in the session scratchpad.)
