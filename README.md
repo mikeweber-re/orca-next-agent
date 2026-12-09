@@ -8,7 +8,7 @@ The script is not bound to anything.
 |---|---|---|
 | Source of status | Orca's `agent.status.changed` events (supported API) | Orca's private `last-status.db` (can break on an update) |
 | Shortcut | Built in: `Cmd+Shift+U`, plus a status bar counter | Bind it yourself (macOS Shortcuts, "Run Shell Script") |
-| Pane focus | host `terminal.focus`, else opens the workspace | `orca terminal switch` |
+| Pane focus | runtime `terminal.reveal` (workspace, tab, pane; since 0.2.1), else `workspace.open` + host `terminal.focus` | `orca terminal switch` (focuses the pane, does not bring its tab forward) |
 | Sees agents already waiting at start | Yes (`agents.list` at start, since 0.2.0) | Yes |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
@@ -26,7 +26,8 @@ Plugin: `orca plugin dev watch plugin`, approve the access it lists, then press 
 
 ## Open questions for the trial
 
-1. Does `orca terminal switch` focus the exact split pane, or only bring its tab forward?
+1. ~~Does `orca terminal switch` focus the exact split pane, or only bring its tab forward?~~ It
+   focuses the pane inside its tab and does not bring the workspace or tab forward (1.4.301).
 2. ~~Is the plugin event's `terminalId` the same handle the CLI takes?~~ Yes: events carry `term_...`.
 3. Is "done" (turn ended) useful, or just noise from idle roles? Today 8 of 8 waiting panes were
    done-state roles.

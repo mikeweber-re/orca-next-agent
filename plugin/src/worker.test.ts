@@ -1,6 +1,7 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 
-import * as main from './worker'
+import { makeActivate } from './worker'
+import type { RevealResult } from './reveal'
 import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type StatusEvent } from './queue'
 
 const ev = (paneKey: string, state: StatusEvent['state'], at: number, extra: Partial<StatusEvent> = {}): StatusEvent => ({
@@ -76,6 +77,13 @@ test('seeded agents join the line; a later event for the same terminal replaces 
   assert.equal(after.size, 0)
 })
 
+/** A stand-in for Orca's runtime tab reveal: records each terminal and answers with `answer`. */
+const fakeReveal = (answer: RevealResult) => {
+  const calls: string[] = []
+  const main = { default: makeActivate({ revealTab: async (terminalId) => (calls.push(terminalId), answer), preloadReveal: async () => null }) }
+  return { calls, main }
+}
+
 const liveHost = () =>
   mockHost({
     results: {
@@ -90,8 +98,9 @@ const liveHost = () =>
     }
   })
 
-test('the worker seeds waiting agents, prunes a closed terminal, and focuses oldest first', async () => {
-  const worker = await mountWorker(main, { host: liveHost() })
+test('the worker seeds waiting agents, prunes a closed terminal, and brings tabs forward oldest first', async () => {
+  const reveal = fakeReveal({ ok: true })
+  const worker = await mountWorker(reveal.main, { host: liveHost() })
   await new Promise((r) => setTimeout(r, 20))
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'idle', terminalId: 'term_idle', title: 'idle', state: 'done', receivedAt: 2 })
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'gone', terminalId: 'term_gone', title: 'gone', state: 'blocked', receivedAt: 3 })
@@ -99,12 +108,15 @@ test('the worker seeds waiting agents, prunes a closed terminal, and focuses old
   assert.equal(await worker.command('next'), 'Jumped to old (waiting)')
   assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
   assert.equal(await worker.command('next'), 'Jumped to old (waiting)')
-  assert.deepEqual(worker.host.callsOf('terminal.focus'), [{ terminalId: 'term_old' }, { terminalId: 'term_live' }, { terminalId: 'term_old' }])
+  assert.deepEqual(reveal.calls, ['term_old', 'term_live', 'term_old'])
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [])
+  assert.deepEqual(worker.host.callsOf('workspace.open'), [])
+  assert.ok(worker.logs.includes('activate tab term_old ok'))
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
 
-test('the command opens the workspace when focus fails or there is no terminal id', async () => {
+test('the command opens the workspace when the tab reveal and focus fail, or there is no terminal id', async () => {
   const host = mockHost({
     results: {
       'workspace.list': () => {
@@ -117,14 +129,32 @@ test('the command opens the workspace when focus fails or there is no terminal i
       'workspace.open': { opened: true }
     }
   })
-  const worker = await mountWorker(main, { host })
+  const reveal = fakeReveal({ ok: false, reason: 'runtime gone' })
+  const worker = await mountWorker(reveal.main, { host })
   assert.equal(await worker.command('next'), 'No agent needs you right now')
   await worker.emit('agent.status.changed', { workspaceId: 'ws-1', paneKey: 'tab:leaf', title: 'REN-1', state: 'blocked', receivedAt: 1 })
   assert.equal(await worker.command('next'), 'Opened the workspace for REN-1 (blocked); pane focus was not available')
   await worker.emit('agent.status.changed', { workspaceId: 'ws-1', paneKey: 'tab:leaf', terminalId: 'term_a', title: 'REN-1', state: 'blocked', receivedAt: 2 })
   assert.equal(await worker.command('next'), 'Opened the workspace for REN-1 (blocked); pane focus was not available')
   assert.deepEqual(worker.host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
+  assert.deepEqual(reveal.calls, ['term_a'])
+  assert.ok(worker.logs.includes('activate tab term_a failed (runtime gone)'))
   assert.ok(worker.host.callsOf('statusBar.update').length >= 2)
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('when the tab reveal fails it opens the workspace first, then focuses the pane', async () => {
+  const reveal = fakeReveal({ ok: false, reason: 'Orca did not move to the tab' })
+  const worker = await mountWorker(reveal.main, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(await worker.command('next'), 'Opened the workspace for old (waiting) and focused its pane; its tab may not be in front')
+  const order = worker.host.calls.map((c) => c.method).filter((m) => m === 'workspace.open' || m === 'terminal.focus')
+  assert.deepEqual(order, ['workspace.open', 'terminal.focus'])
+  assert.deepEqual(worker.host.callsOf('workspace.open'), [{ workspaceId: 'w' }])
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [{ terminalId: 'term_old' }])
+  const steps = worker.logs.filter((l) => /^(activate tab|open workspace|focus) /.test(l))
+  assert.deepEqual(steps, ['activate tab term_old failed (Orca did not move to the tab)', 'open workspace w ok', 'focus term_old focused=true'])
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })

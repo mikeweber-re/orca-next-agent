@@ -8,8 +8,13 @@ status bar item shows how many agents need you; click it to jump.
 - `src/queue.ts`: the waiting list and the pick order. Pure, unit-tested.
 - `src/worker.ts`: listens to `agent.status.changed`, updates the status bar, runs the command.
   At start it reads the agents already waiting (`workspace.list` + `agents.list`). On each press it
-  drops panes whose terminal is gone (`terminal.list`), then focuses the pane with the host's
-  `terminal.focus` (Orca 1.4.301, host API 1.10), falling back to `workspace.open`. No CLI calls.
+  drops panes whose terminal is gone (`terminal.list`), then brings the pane's workspace, tab and
+  pane forward with Orca's runtime `terminal.reveal`.
+- `src/reveal.ts`: that tab reveal. Host API 1.10 has no call that activates a tab: host
+  `terminal.focus` (and `orca terminal switch`) focuses the pane inside its tab but leaves another
+  workspace or tab on screen. So the worker loads Orca's own CLI RuntimeClient once at start
+  (Orca internals, 1.4.301) and calls `terminal.show` then `terminal.reveal`. If that fails it
+  falls back to host `workspace.open`, then host `terminal.focus`. Each step is logged.
 
 ## Develop
 
