@@ -1,0 +1,321 @@
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+
+import { arm, COOLDOWN_MS, decideFire, DEBOUNCE_MS, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
+import type { Waiting, RuntimeAgent } from './queue'
+import type { RemoteHosts } from './reveal'
+import { makeWorker, type Schedule } from './worker'
+
+// Pure rules
+
+const waiting = (extra: Partial<Waiting> = {}): Waiting => ({
+  paneKey: 'tab:leaf',
+  workspaceId: 'w',
+  terminalId: 'term_a',
+  title: 'a',
+  state: 'waiting',
+  since: 1,
+  ...extra
+})
+
+const armedAt = (extra: Partial<Armed> = {}): Armed => ({ ...arm(waiting(), 'term_a', 0), ...extra })
+
+test('only asking to working starts the timer; a rest state cancels it', () => {
+  assert.deepEqual(step(armedAt({ priorState: 'waiting' }), 'working'), { kind: 'start' })
+  assert.deepEqual(step(armedAt({ priorState: 'blocked' }), 'working'), { kind: 'start' })
+  // A done pane woken by a message is not an answer.
+  assert.deepEqual(step(armedAt({ priorState: 'done' }), 'working'), { kind: 'none' })
+  assert.deepEqual(step(armedAt(), 'waiting'), { kind: 'cancel', priorState: 'waiting' })
+  assert.deepEqual(step(armedAt(), 'done'), { kind: 'cancel', priorState: 'done' })
+})
+
+test('a local event matches the armed pane by terminal or pane key; a paired-host pane never matches events', () => {
+  assert.ok(isArmedLocal(armedAt(), { paneKey: 'other', terminalId: 'term_a' }))
+  assert.ok(isArmedLocal(armedAt(), { paneKey: 'tab:leaf' }))
+  assert.ok(!isArmedLocal(armedAt(), { paneKey: 'other', terminalId: 'term_b' }))
+  assert.ok(!isArmedLocal(armedAt({ hostId: 'runtime:x' }), { paneKey: 'tab:leaf' }))
+})
+
+test('firing: off, stale and another workspace skip; cooldown waits; else go', () => {
+  const base = { on: true, armed: armedAt(), now: 10_000, lastJumpAt: 0, workspaceId: 'w' }
+  assert.deepEqual(decideFire(base), { kind: 'go' })
+  assert.equal(decideFire({ ...base, on: false }).kind, 'skip')
+  assert.equal(decideFire({ ...base, now: STALE_MS + 1 }).kind, 'skip')
+  assert.equal(decideFire({ ...base, workspaceId: 'other' }).kind, 'skip')
+  assert.deepEqual(decideFire({ ...base, lastJumpAt: 9_000 }), { kind: 'wait', ms: COOLDOWN_MS - 1_000 })
+  // A paired host's pane whose workspace is not known yet does not block the jump.
+  assert.deepEqual(decideFire({ ...base, armed: armedAt({ workspaceId: undefined }), workspaceId: null }), { kind: 'go' })
+})
+
+test('focus reports: learn an unknown workspace, let go on a move or a closed terminal', () => {
+  assert.deepEqual(onFocus(armedAt({ workspaceId: undefined }), { workspaceId: 'w2', terminalIds: [] }), { kind: 'learn', workspaceId: 'w2' })
+  assert.deepEqual(onFocus(armedAt(), { workspaceId: 'w', terminalIds: ['term_a'] }), { kind: 'keep' })
+  assert.equal(onFocus(armedAt(), { workspaceId: 'other', terminalIds: ['term_a'] }).kind, 'disarm')
+  assert.equal(onFocus(armedAt(), { workspaceId: 'w', terminalIds: ['term_b'] }).kind, 'disarm')
+  assert.deepEqual(onFocus(armedAt(), { workspaceId: 'w', terminalIds: [] }), { kind: 'keep' })
+})
+
+test('a paired-host pane arms with its host and no workspace yet', () => {
+  const remote = waiting({ terminalId: undefined, workspaceId: null, remote: { hostId: 'runtime:x', worktreeId: 'wt', tabId: 't', leafId: 'l' } })
+  const a = arm(remote, 'runtime:x|tab:leaf', 5)
+  assert.equal(a.hostId, 'runtime:x')
+  assert.equal(a.workspaceId, undefined)
+})
+
+// The worker, with timers fired by hand
+
+/** A timer the test fires by hand: `fire` runs every live one and waits for the jump to finish. */
+const manualTimers = () => {
+  const pending: { fn: () => void; ms: number; live: boolean }[] = []
+  const schedule: Schedule = (fn, ms) => {
+    const t = { fn, ms, live: true }
+    pending.push(t)
+    return () => {
+      t.live = false
+    }
+  }
+  const live = () => pending.filter((t) => t.live)
+  const fire = async (): Promise<void> => {
+    const due = live()
+    due.forEach((t) => {
+      t.live = false
+      t.fn()
+    })
+    await settle()
+  }
+  return { schedule, live, fire }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30))
+
+const noPairedHosts: RemoteHosts = {
+  listHosts: async () => [],
+  listAgents: async () => [],
+  reveal: async () => ({ ok: false, reason: 'no paired hosts' })
+}
+
+const localSetup = (opts: { autoNext?: boolean; focused?: string } = {}) => {
+  const clock = { now: 1_000_000 }
+  const timers = manualTimers()
+  const reveals: string[] = []
+  const worker = makeWorker({
+    revealTab: async (terminalId) => (reveals.push(terminalId), { ok: true }),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: () => clock.now,
+    schedule: timers.schedule
+  })
+  const host = mockHost({
+    settings: { autoNext: opts.autoNext ?? true },
+    results: {
+      'workspace.list': { workspaces: [], truncated: false },
+      'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }], truncated: false },
+      'workspace.readContext': () => ({ workspaceId: opts.focused ?? 'w', branch: 'b', displayName: 'w', terminals: [{ id: 'term_a' }, { id: 'term_b' }] })
+    }
+  })
+  return { clock, timers, reveals, host, main: { default: worker.activate, deactivate: worker.deactivate } }
+}
+
+type Mounted = Awaited<ReturnType<typeof mountWorker>>
+
+const status = (worker: Mounted, pane: string, state: 'working' | 'waiting' | 'blocked' | 'done', at: number, workspaceId = 'w') =>
+  worker.emit('agent.status.changed', { workspaceId, paneKey: pane, terminalId: `term_${pane}`, title: pane, state, receivedAt: at })
+
+const autoItem = (worker: Mounted): { text?: string } | undefined =>
+  worker.host.callsOf('statusBar.update').filter((c) => (c as { id: string }).id === 'auto-next').at(-1) as { text?: string } | undefined
+
+/** Two agents waiting, a older than b; the command jumps to a and arms it. */
+const twoWaiting = async (setup: ReturnType<typeof localSetup>): Promise<Mounted> => {
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  await status(worker, 'a', 'waiting', 10)
+  await status(worker, 'b', 'waiting', 20)
+  assert.equal(await worker.command('next'), 'Jumped to a (waiting)')
+  return worker
+}
+
+test('answering the armed pane jumps to the next waiting one after the debounce', async () => {
+  const setup = localSetup()
+  const worker = await twoWaiting(setup)
+  await status(worker, 'a', 'working', 30)
+  assert.deepEqual(setup.timers.live().map((t) => t.ms), [DEBOUNCE_MS])
+  setup.clock.now += 5_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  assert.ok(worker.logs.includes('auto: jump from term_a to term_b'))
+  // The new pane is armed: answering it with no one else waiting lets go and says so.
+  await status(worker, 'b', 'working', 40)
+  setup.clock.now += 5_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  assert.equal(autoItem(worker)?.text, 'Auto: on (no one else waiting)')
+  assert.ok(worker.logs.includes('auto: let go of term_b (no one else is waiting)'))
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('a working flicker shorter than the debounce does not jump; a real answer later does', async () => {
+  const setup = localSetup()
+  const worker = await twoWaiting(setup)
+  await status(worker, 'a', 'working', 30)
+  await status(worker, 'a', 'waiting', 31)
+  assert.equal(setup.timers.live().length, 0)
+  setup.clock.now += 5_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  // Still armed from waiting: the next answer counts.
+  await status(worker, 'a', 'working', 40)
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  await worker.deactivate()
+})
+
+test('within the cooldown the jump waits for the rest of it instead of being dropped', async () => {
+  const setup = localSetup()
+  const worker = await twoWaiting(setup)
+  await status(worker, 'a', 'working', 30)
+  setup.clock.now += 2_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  assert.deepEqual(setup.timers.live().map((t) => t.ms), [COOLDOWN_MS - 2_000])
+  setup.clock.now += 1_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  await worker.deactivate()
+})
+
+test('an empty line: answering the only waiting agent jumps nowhere', async () => {
+  const setup = localSetup()
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  await status(worker, 'a', 'waiting', 10)
+  await worker.command('next')
+  await status(worker, 'a', 'working', 20)
+  setup.clock.now += 5_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  assert.equal(autoItem(worker)?.text, 'Auto: on (no one else waiting)')
+  await worker.deactivate()
+})
+
+test('another workspace in front when the timer fires: no jump', async () => {
+  const setup = localSetup({ focused: 'elsewhere' })
+  const worker = await twoWaiting(setup)
+  await status(worker, 'a', 'working', 30)
+  setup.clock.now += 5_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  assert.ok(worker.logs.includes('auto: let go of term_a (you moved to another workspace)'))
+  await worker.deactivate()
+})
+
+test('moving to another workspace after the jump lets go before any answer', async () => {
+  const setup = localSetup()
+  const worker = await twoWaiting(setup)
+  await worker.emit('workspace.changed', { context: { workspaceId: 'elsewhere', branch: 'x', displayName: 'x', terminals: [] } })
+  await status(worker, 'a', 'working', 30)
+  assert.equal(setup.timers.live().length, 0)
+  assert.deepEqual(setup.reveals, ['term_a'])
+  await worker.deactivate()
+})
+
+test('auto jump off: the command still jumps, answering does not', async () => {
+  const setup = localSetup({ autoNext: false })
+  const worker = await twoWaiting(setup)
+  await status(worker, 'a', 'working', 30)
+  assert.equal(setup.timers.live().length, 0)
+  assert.equal(autoItem(worker)?.text, 'Auto: off')
+  await worker.deactivate()
+})
+
+test('the toggle flips the saved setting and the status bar item; a new worker starts with it', async () => {
+  const setup = localSetup({ autoNext: false })
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  assert.equal(autoItem(worker)?.text, 'Auto: off')
+  assert.match(String(await worker.command('toggle-auto')), /^Auto jump on/)
+  assert.equal(worker.host.data().settings.autoNext, true)
+  assert.equal(autoItem(worker)?.text, 'Auto: on')
+  await worker.deactivate()
+
+  // A restart reads the saved value.
+  const again = localSetup({ autoNext: true })
+  const restarted = await mountWorker(again.main, { host: again.host })
+  await settle()
+  assert.equal(autoItem(restarted)?.text, 'Auto: on')
+  assert.equal(await restarted.command('toggle-auto'), 'Auto jump off')
+  assert.equal(restarted.host.data().settings.autoNext, false)
+  assert.equal(autoItem(restarted)?.text, 'Auto: off')
+  await restarted.deactivate()
+})
+
+test('turning auto jump off while armed drops the pending jump', async () => {
+  const setup = localSetup()
+  const worker = await twoWaiting(setup)
+  await status(worker, 'a', 'working', 30)
+  assert.equal(setup.timers.live().length, 1)
+  await worker.command('toggle-auto')
+  assert.equal(setup.timers.live().length, 0)
+  setup.clock.now += 5_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  await worker.deactivate()
+})
+
+// Paired hosts
+
+const HOST = 'runtime:env-a'
+const row = (paneKey: string, state: RuntimeAgent['state'], updatedAt: number): RuntimeAgent => ({
+  paneKey,
+  worktreeId: `wt-${paneKey}`,
+  agent: 'claude',
+  title: `remote ${paneKey}`,
+  state,
+  updatedAt
+})
+
+test('a paired-host pane arms like a local one: its poll showing working jumps to the next agent', async () => {
+  const clock = { now: 1_000_000 }
+  const timers = manualTimers()
+  const agents = { rows: [row('t1:l1', 'waiting', 5)] }
+  const remoteReveals: string[] = []
+  const localReveals: string[] = []
+  const worker = makeWorker({
+    revealTab: async (terminalId) => (localReveals.push(terminalId), { ok: true }),
+    preloadReveal: async () => null,
+    remote: {
+      listHosts: async () => [HOST],
+      listAgents: async () => agents.rows,
+      reveal: async (pane) => (remoteReveals.push(`${pane.tabId}:${pane.leafId}`), { ok: true })
+    },
+    pollMs: 5,
+    now: () => clock.now,
+    schedule: timers.schedule
+  })
+  const host = mockHost({
+    settings: { autoNext: true },
+    results: {
+      'workspace.list': { workspaces: [], truncated: false },
+      'terminal.list': { terminals: [{ id: 'term_b' }], truncated: false },
+      'workspace.readContext': { workspaceId: 'remote-ws', branch: 'b', displayName: 'r', terminals: [] }
+    }
+  })
+  const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
+  await settle()
+  await status(mounted, 'b', 'waiting', 50)
+  assert.equal(await mounted.command('next'), 'Jumped to remote t1:l1 (waiting)')
+  // Orca reports the workspace the reveal brought forward; the armed pane learns it.
+  await mounted.emit('workspace.changed', { context: { workspaceId: 'remote-ws', branch: 'b', displayName: 'r', terminals: [] } })
+
+  agents.rows = [row('t1:l1', 'working', 60)]
+  clock.now += 10
+  await settle()
+  assert.deepEqual(timers.live().map((t) => t.ms), [DEBOUNCE_MS])
+  clock.now += 5_000
+  await timers.fire()
+  assert.deepEqual(remoteReveals, ['t1:l1'])
+  assert.deepEqual(localReveals, ['term_b'])
+  assert.ok(mounted.logs.includes(`auto: jump from ${HOST}|t1:l1 to term_b`))
+  assert.deepEqual(mounted.host.refusals, [])
+  await mounted.deactivate()
+})
