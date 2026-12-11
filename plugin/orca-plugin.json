@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.2.2",
-  "description": "One shortcut jumps to the agent pane that has waited longest for you: agents asking first, oldest first, then finished turns if you turn them on.",
+  "version": "0.3.0",
+  "description": "One shortcut jumps to the agent pane that has waited longest for you: agents asking first, oldest first. Auto jump (off by default) moves on by itself after you answer.",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.301"
@@ -31,12 +31,22 @@
         "id": "next",
         "title": "Next Agent: jump to the next agent that needs you",
         "when": "global"
+      },
+      {
+        "id": "toggle-auto",
+        "title": "Next Agent: turn auto jump on or off",
+        "when": "global"
       }
     ],
     "keybindings": [
       {
         "command": "next",
         "key": "Mod+Shift+U",
+        "when": "global"
+      },
+      {
+        "command": "toggle-auto",
+        "key": "Mod+Shift+Alt+U",
         "when": "global"
       }
     ],
@@ -46,6 +56,9 @@
       },
       {
         "on": "workspace.removed"
+      },
+      {
+        "on": "workspace.changed"
       }
     ],
     "statusBarItems": [
@@ -54,6 +67,12 @@
         "icon": "bell",
         "tone": "accent",
         "command": "next"
+      },
+      {
+        "id": "auto-next",
+        "icon": "pause",
+        "tone": "neutral",
+        "command": "toggle-auto"
       }
     ],
     "settings": [
@@ -61,6 +80,13 @@
         "key": "includeDone",
         "title": "Count finished turns",
         "description": "Also jump to agents whose turn ended (done), not only blocked or waiting ones. Off by default: idle agents report done after every turn.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "autoNext",
+        "title": "Auto jump",
+        "description": "After you answer the agent the plugin put in front of you and it keeps working for 1.5 s, jump to the next agent that needs you. Only when you are still in the same workspace, and at most once every 3 s. Toggle with Cmd+Shift+Alt+U or the status bar item.",
         "type": "boolean",
         "default": false
       }

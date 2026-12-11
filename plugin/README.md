@@ -29,6 +29,30 @@ server, any number of them) count in the same badge and are jump targets like lo
   (Orca internals, 1.4.301) and calls `terminal.show` then `terminal.reveal`. If that fails it
   falls back to host `workspace.open`, then host `terminal.focus`. Each step is logged.
 
+## Auto jump (since 0.3.0)
+
+Off by default. Turn it on or off with `Cmd+Shift+Alt+U`, by clicking the "Auto: on/off" status
+bar item, or with the `autoNext` switch in Orca Settings. The choice is saved and changes at once,
+no reload.
+
+When it is on, each jump (by key, click or auto) arms the pane it brought forward. When that pane
+goes from asking (`blocked` or `waiting`) to `working` and stays working for 1.5 s, the plugin
+jumps to the next agent in line. That switch is the sign you answered it: the plugin API has no
+keystroke or focused-pane event.
+
+It does nothing when:
+
+- the pane flips back to resting within 1.5 s (a flicker; it stays armed for your real answer);
+- you moved to another workspace since the jump, or its terminal closed (it lets go of the pane);
+- the pane was `done`, not asking (a message waking an idle agent is not an answer);
+- no one else is waiting (the item shows "no one else waiting" and lets go);
+- the pane got no answer for 10 min.
+
+Within 3 s of the previous jump it waits out the rest of the 3 s, then jumps. Paired-host panes
+work the same way; their state comes from the 5 s poll, so the jump can come up to about 5 s
+after you answer. `src/auto.ts` holds these rules (pure, unit-tested); `src/worker.ts` holds the
+armed pane and its timer.
+
 ## Develop
 
 ```sh
@@ -37,6 +61,6 @@ orca plugin test .
 orca plugin dev watch .    # loads this folder into Orca (asks for approval); Ctrl-C unloads it
 ```
 
-Settings (Orca Settings, under the plugin): `includeDone`.
+Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`.
 
 Keep `.orca/` (typings from `orca plugin types`) out of this folder; see the top README.

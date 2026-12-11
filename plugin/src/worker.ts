@@ -15,12 +15,15 @@ import {
   replaceHost,
   seed,
   summary,
+  type AgentState,
   type Queue,
   type Waiting
 } from './queue'
 import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
+import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 
 const STATUS_ID = 'needs-you'
+const AUTO_ID = 'auto-next'
 /** How often paired hosts are polled for their agents; they send no events. */
 const POLL_MS = 5_000
 /** How often the list of paired hosts is read again. */
@@ -45,6 +48,17 @@ const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
   // Off unless turned on: an idle Claude pane reports done after every turn, so done filled the queue with idle panes.
   (await orca.settings.get()).includeDone === true
 
+const readAutoNext = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoNext === true
+
+/** Runs `fn` once after `ms`; the returned function cancels it. */
+export type Schedule = (fn: () => void, ms: number) => () => void
+
+const realSchedule: Schedule = (fn, ms) => {
+  const timer = setTimeout(fn, ms)
+  ;(timer as unknown as { unref?: () => void }).unref?.()
+  return () => clearTimeout(timer)
+}
+
 const errorText = (error: unknown): string =>
   error instanceof Error ? `${(error as { code?: string }).code ?? 'error'}: ${error.message}` : String(error)
 
@@ -55,12 +69,15 @@ export type Deps = {
   /** Poll interval for paired hosts (ms). 0 turns the timer off; presses still poll. */
   pollMs: number
   now: () => number
+  /** Timer for the auto jump; tests pass one they fire by hand. Defaults to `setTimeout`. */
+  schedule?: Schedule
 }
 
 export type Worker = { activate: (orca: OrcaWorkerApi) => void; deactivate: () => void }
 
 export const makeWorker = (deps: Deps): Worker => {
   let stop: () => void = () => undefined
+  const schedule = deps.schedule ?? realSchedule
   const activate = (orca: OrcaWorkerApi): void => {
     let queue: Queue = new Map()
     let lastKey: string | null = null
@@ -68,6 +85,10 @@ export const makeWorker = (deps: Deps): Worker => {
     let discoveredAt = Number.NEGATIVE_INFINITY
     let lastHostError: string | null = null
     let polling: Promise<void> | null = null
+    /** Auto jump: the pane the plugin last put in front of you, its pending timer, and when the last jump was. */
+    let armed: Armed | null = null
+    let cancelTimer: (() => void) | null = null
+    let lastJumpAt = Number.NEGATIVE_INFINITY
 
     const refreshStatusBar = async (): Promise<void> => {
       const { count, asking } = summary(queue)
@@ -78,6 +99,29 @@ export const makeWorker = (deps: Deps): Worker => {
         tooltip: 'Click or press Cmd+Shift+U to jump to the one that has waited longest.',
         visible: count > 0
       })
+    }
+
+    const refreshAutoItem = async (on: boolean, note?: string): Promise<void> => {
+      await orca.host.call('statusBar.update', {
+        id: AUTO_ID,
+        text: `Auto: ${on ? 'on' : 'off'}${note ? ` (${note})` : ''}`,
+        icon: on ? 'play' : 'pause',
+        tone: on ? 'success' : 'neutral',
+        tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click or press Cmd+Shift+Alt+U to turn it ${on ? 'off' : 'on'}.`,
+        visible: true
+      })
+    }
+
+    const stopTimer = (): void => {
+      cancelTimer?.()
+      cancelTimer = null
+    }
+
+    const disarm = (reason: string): void => {
+      if (armed === null) return
+      orca.log(`auto: let go of ${armed.key} (${reason})`)
+      stopTimer()
+      armed = null
     }
 
     /** Agents already waiting when the worker starts: events only report changes after it loads. */
@@ -143,6 +187,11 @@ export const makeWorker = (deps: Deps): Worker => {
         const agents = await deps.remote.listAgents(hostId)
         if (!hosts.has(hostId)) return
         queue = replaceHost(queue, hostId, agents, includeDone)
+        if (armed?.hostId === hostId) {
+          const pane = agents.find((a) => a.paneKey === armed?.paneKey)
+          if (pane) onArmedState(pane.state)
+          else disarm('its paired host no longer lists it')
+        }
         if (failures > 0) orca.log(`host ${hostId} answers again after ${failures} failed poll(s)`)
         next({ failures: 0, nextAt: now + deps.pollMs })
       } catch (error) {
@@ -224,36 +273,137 @@ export const makeWorker = (deps: Deps): Worker => {
       return `${label} needs you, but Orca did not tie it to a workspace or terminal`
     }
 
+    /** Shared by the command and the auto jump: drop stale entries, read paired hosts (briefly), refresh the badge. */
+    const prepareQueue = async (): Promise<void> => {
+      queue = keepCounted(queue, await readIncludeDone(orca))
+      await pruneClosed()
+      await Promise.race([refreshRemote(), new Promise((resolve) => setTimeout(resolve, PRESS_WAIT_MS))])
+      await refreshStatusBar()
+    }
+
+    /** Jumps, then arms the new pane when auto jump is on. */
+    const jumpTo = async (target: Waiting): Promise<string> => {
+      const key = entryKey(target)
+      lastKey = key
+      lastJumpAt = deps.now()
+      stopTimer()
+      armed = (await readAutoNext(orca)) ? arm(target, key, lastJumpAt) : null
+      const message = await jump(target)
+      orca.log(message)
+      return message
+    }
+
+    const startTimer = (owner: Armed, ms: number): void => {
+      stopTimer()
+      cancelTimer = schedule(() => {
+        cancelTimer = null
+        // A newer jump or a let-go since the timer started: this one no longer counts.
+        if (armed !== owner) return
+        void fire(owner).catch((error: unknown) => orca.log(`auto: jump failed (${errorText(error)})`))
+      }, ms)
+    }
+
+    /** The armed pane's new state, from an event (this machine) or a poll (paired host). */
+    const onArmedState = (state: AgentState): void => {
+      if (armed === null) return
+      if (isStale(armed, deps.now())) return disarm('no answer for 10 min')
+      const next = step(armed, state)
+      if (next.kind === 'cancel') {
+        if (cancelTimer) orca.log(`auto: ${armed.key} went ${state} before ${DEBOUNCE_MS} ms; no jump`)
+        stopTimer()
+        armed = { ...armed, priorState: next.priorState }
+      } else if (next.kind === 'start' && cancelTimer === null) {
+        orca.log(`auto: ${armed.key} started working; jumping in ${DEBOUNCE_MS} ms if it keeps working`)
+        startTimer(armed, DEBOUNCE_MS)
+      }
+    }
+
+    const fire = async (owner: Armed): Promise<void> => {
+      const context = await orca.host.call('workspace.readContext', {})
+      if (armed !== owner) return
+      const decision = decideFire({
+        on: await readAutoNext(orca),
+        armed: owner,
+        now: deps.now(),
+        lastJumpAt,
+        workspaceId: context?.workspaceId ?? null
+      })
+      if (decision.kind === 'skip') return disarm(decision.reason)
+      if (decision.kind === 'wait') {
+        orca.log(`auto: cooldown, jumping in ${decision.ms} ms`)
+        return startTimer(owner, decision.ms)
+      }
+      await prepareQueue()
+      if (armed !== owner) return
+      const others: Queue = new Map([...queue].filter(([k]) => k !== owner.key))
+      const target = pickNext(others, null)
+      if (!target) {
+        disarm('no one else is waiting')
+        await refreshAutoItem(true, 'no one else waiting')
+        return
+      }
+      orca.log(`auto: jump from ${owner.key} to ${entryKey(target)}`)
+      await jumpTo(target)
+      await refreshAutoItem(true)
+    }
+
+    const setAutoNext = async (on: boolean): Promise<void> => {
+      if (!on) disarm('auto jump turned off')
+      await refreshAutoItem(on)
+    }
+
     orca.events.on('agent.status.changed', async (event) => {
       queue = applyEvent(queue, event, await readIncludeDone(orca))
       orca.log(
         `status ${event.state} main=${event.mainAgent?.state ?? '-'} -> ${effectiveState(event).state} pane=${event.paneKey} terminal=${event.terminalId ?? '-'} queue=${queue.size}`
       )
+      if (armed && isArmedLocal(armed, event)) onArmedState(effectiveState(event).state)
       await refreshStatusBar()
     })
 
     orca.events.on('workspace.removed', async ({ workspaceId }) => {
       queue = dropWorkspace(queue, workspaceId)
+      if (armed?.workspaceId === workspaceId) disarm('its workspace was removed')
       await refreshStatusBar()
     })
 
+    orca.events.on('workspace.changed', ({ context }) => {
+      if (armed === null) return
+      const focus = onFocus(armed, {
+        workspaceId: context?.workspaceId ?? null,
+        terminalIds: context?.terminals.map((t) => t.id) ?? []
+      })
+      if (focus.kind === 'learn') armed = { ...armed, workspaceId: focus.workspaceId }
+      else if (focus.kind === 'disarm') disarm(focus.reason)
+    })
+
     orca.commands.register('next', async () => {
-      queue = keepCounted(queue, await readIncludeDone(orca))
-      await pruneClosed()
-      await Promise.race([refreshRemote(), new Promise((resolve) => setTimeout(resolve, PRESS_WAIT_MS))])
-      await refreshStatusBar()
+      await prepareQueue()
       const now = Date.now()
       orca.log(
         `queue: ${ordered(queue).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
       )
       const target = pickNext(queue, lastKey)
       if (!target) return 'No agent needs you right now'
-      lastKey = entryKey(target)
-      const message = await jump(target)
-      orca.log(message)
-      return message
+      return jumpTo(target)
     })
 
+    orca.commands.register('toggle-auto', async () => {
+      const on = !(await readAutoNext(orca))
+      await orca.settings.set('autoNext', on)
+      await setAutoNext(on)
+      orca.log(`auto: turned ${on ? 'on' : 'off'}`)
+      return on ? 'Auto jump on: after you answer the agent in front of you, Orca moves to the next one' : 'Auto jump off'
+    })
+
+    // Also hears the switch in Orca Settings.
+    orca.settings.onDidChange(({ key }) => {
+      if (key === 'autoNext') void readAutoNext(orca).then(setAutoNext)
+    })
+
+    void readAutoNext(orca)
+      .then((on) => refreshAutoItem(on))
+      .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
     void refreshStatusBar()
       .then(seedFromHost)
       .then(() => refreshRemote())
@@ -264,6 +414,11 @@ export const makeWorker = (deps: Deps): Worker => {
       // Node timers keep the process alive; the worker should not.
       ;(timer as unknown as { unref?: () => void }).unref?.()
       stop = () => clearInterval(timer)
+    }
+    const stopPolls = stop
+    stop = () => {
+      stopPolls()
+      stopTimer()
     }
   }
   return {
