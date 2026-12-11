@@ -10,6 +10,7 @@ The script is not bound to anything.
 | Shortcut | Built in: `Cmd+Shift+U`, plus a status bar counter | Bind it yourself (macOS Shortcuts, "Run Shell Script") |
 | Pane focus | runtime `terminal.reveal` (workspace, tab, pane; since 0.2.1), else `workspace.open` + host `terminal.focus` | `orca terminal switch` (focuses the pane, does not bring its tab forward) |
 | Sees agents already waiting at start | Yes (`agents.list` at start, since 0.2.0) | Yes |
+| Agents on paired Orca hosts | Yes: polled every 5 s, same badge, revealed with the host id (since 0.2.2) | No |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

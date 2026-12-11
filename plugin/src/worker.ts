@@ -29,6 +29,8 @@ const DISCOVER_EVERY_MS = 30_000
 const MAX_BACKOFF_MS = 120_000
 /** A host whose polls fail this many times in a row drops out of the line until it answers again. */
 const DROP_AFTER_FAILURES = 2
+/** A press waits this long at most for a paired-host poll, so a slow or sleeping host never holds up a jump. */
+const PRESS_WAIT_MS = 250
 
 /** Wait before the next poll of a host after `failures` failed polls in a row. */
 export const backoffMs = (pollMs: number, failures: number): number =>
@@ -152,17 +154,18 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     /**
-     * Polls the paired hosts that are due. A press also polls every host that answered last time, so
-     * the line is current when it picks; hosts that are failing wait out their backoff either way.
-     * One refresh runs at a time; a second caller waits for it.
+     * Polls the paired hosts that are due: answered more than `pollMs` ago, or failing and past their
+     * backoff. A paired host takes about half a second to answer, so a press does not poll a host the
+     * timer just read; the line it picks from is at most `pollMs` old. One refresh runs at a time; a
+     * second caller waits for it.
      */
-    const refreshRemote = (onPress: boolean): Promise<void> =>
+    const refreshRemote = (): Promise<void> =>
       (polling ??= (async () => {
         const now = deps.now()
         if (now - discoveredAt >= DISCOVER_EVERY_MS) await discoverHosts(now)
         const includeDone = await readIncludeDone(orca)
         const before = lineup(queue)
-        const due = [...hosts].filter(([, h]) => h.nextAt <= now || (onPress && h.failures === 0))
+        const due = [...hosts].filter(([, h]) => h.nextAt <= now)
         await Promise.all(due.map(([id]) => pollHost(id, includeDone, now)))
         if (lineup(queue) !== before) await refreshStatusBar()
       })().finally(() => {
@@ -237,7 +240,7 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.commands.register('next', async () => {
       queue = keepCounted(queue, await readIncludeDone(orca))
       await pruneClosed()
-      await refreshRemote(true)
+      await Promise.race([refreshRemote(), new Promise((resolve) => setTimeout(resolve, PRESS_WAIT_MS))])
       await refreshStatusBar()
       const now = Date.now()
       orca.log(
@@ -253,11 +256,11 @@ export const makeWorker = (deps: Deps): Worker => {
 
     void refreshStatusBar()
       .then(seedFromHost)
-      .then(() => refreshRemote(false))
+      .then(() => refreshRemote())
       .catch((error: unknown) => orca.log(`start failed (${errorText(error)})`))
     void deps.preloadReveal().then((error) => orca.log(error ? `tab reveal unavailable (${error}); presses fall back to host focus` : 'tab reveal ready'))
     if (deps.pollMs > 0) {
-      const timer = setInterval(() => void refreshRemote(false).catch((error: unknown) => orca.log(`poll failed (${errorText(error)})`)), deps.pollMs)
+      const timer = setInterval(() => void refreshRemote().catch((error: unknown) => orca.log(`poll failed (${errorText(error)})`)), deps.pollMs)
       // Node timers keep the process alive; the worker should not.
       ;(timer as unknown as { unref?: () => void }).unref?.()
       stop = () => clearInterval(timer)
