@@ -1,7 +1,7 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 
-import { makeActivate } from './worker'
-import type { RevealResult } from './reveal'
+import { makeWorker } from './worker'
+import type { RemoteHosts, RevealResult } from './reveal'
 import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type StatusEvent } from './queue'
 
 const ev = (paneKey: string, state: StatusEvent['state'], at: number, extra: Partial<StatusEvent> = {}): StatusEvent => ({
@@ -77,10 +77,24 @@ test('seeded agents join the line; a later event for the same terminal replaces 
   assert.equal(after.size, 0)
 })
 
+/** No paired hosts: this machine only. */
+const noPairedHosts: RemoteHosts = {
+  listHosts: async () => [],
+  listAgents: async () => [],
+  reveal: async () => ({ ok: false, reason: 'no paired hosts' })
+}
+
 /** A stand-in for Orca's runtime tab reveal: records each terminal and answers with `answer`. */
 const fakeReveal = (answer: RevealResult) => {
   const calls: string[] = []
-  const main = { default: makeActivate({ revealTab: async (terminalId) => (calls.push(terminalId), answer), preloadReveal: async () => null }) }
+  const worker = makeWorker({
+    revealTab: async (terminalId: string) => (calls.push(terminalId), answer),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: Date.now
+  })
+  const main = { default: worker.activate, deactivate: worker.deactivate }
   return { calls, main }
 }
 

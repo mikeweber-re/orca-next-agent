@@ -11,9 +11,31 @@ export type Waiting = {
   readonly state: RestState
   /** When the agent entered this state (ms). Oldest goes first. */
   readonly since: number
+  /** Set for a pane on a paired host (another Orca runtime); absent for this machine's panes. */
+  readonly remote?: RemotePane
 }
 
-/** Keyed by terminal id when Orca names one, else by pane key (see `entryKey`). */
+/** Where a pane on a paired host lives, as that host's `agent.list` and the desktop's `terminal.reveal` name it. */
+export type RemotePane = {
+  /** Orca's execution host id, `runtime:<encoded environment id>`. */
+  readonly hostId: string
+  readonly worktreeId: string
+  readonly tabId: string
+  readonly leafId: string | null
+}
+
+/** One row of a runtime's `agent.list` (the fields Next Agent uses). */
+export type RuntimeAgent = {
+  readonly paneKey: string
+  readonly worktreeId: string | null
+  /** The provider (claude, codex, gemini, ...). Informational: the queue goes by state only. */
+  readonly agent?: string | null
+  readonly title?: string | null
+  readonly state: AgentState
+  readonly updatedAt: number
+}
+
+/** Keyed by terminal id when Orca names one, else by pane key; host and pane key for paired hosts (see `entryKey`). */
 export type Queue = ReadonlyMap<string, Waiting>
 
 export type StatusEvent = {
@@ -59,13 +81,15 @@ export const effectiveState = (event: StatusEvent): { state: AgentState; since: 
 
 const keyOf = (paneKey: string, terminalId: string | undefined): string => terminalId ?? paneKey
 
-export const entryKey = (w: Waiting): string => keyOf(w.paneKey, w.terminalId)
+export const entryKey = (w: Waiting): string => (w.remote ? remoteKey(w.remote.hostId, w.paneKey) : keyOf(w.paneKey, w.terminalId))
 
 export const applyEvent = (queue: Queue, event: StatusEvent, includeDone: boolean): Queue => {
   const key = keyOf(event.paneKey, event.terminalId)
-  const prior = queue.get(key) ?? [...queue.values()].find((w) => w.paneKey === event.paneKey)
+  const samePane = (w: Waiting): boolean => w.remote === undefined && w.paneKey === event.paneKey
+  const prior = queue.get(key) ?? [...queue.values()].find(samePane)
   // One entry per pane: drop any older entry for this pane or terminal before adding the new one.
-  const next = new Map([...queue].filter(([k, w]) => k !== key && w.paneKey !== event.paneKey))
+  // Events come from this machine only, so a paired host's pane with the same key stays.
+  const next = new Map([...queue].filter(([k, w]) => k !== key && !samePane(w)))
   const { state, since } = effectiveState(event)
   if (!needsYou(state, includeDone)) return next
   next.set(key, {
@@ -96,6 +120,48 @@ export const seed = (queue: Queue, workspaceId: string, agents: readonly ListedA
   })
   return next
 }
+
+/** A `tab:leaf` pane key split into its tab and leaf. */
+export const splitPaneKey = (paneKey: string): { tabId: string; leafId: string | null } => {
+  const at = paneKey.indexOf(':')
+  return at < 0 ? { tabId: paneKey, leafId: null } : { tabId: paneKey.slice(0, at), leafId: paneKey.slice(at + 1) || null }
+}
+
+/** Queue key of a paired host's pane: the host id keeps panes on different hosts apart. */
+export const remoteKey = (hostId: string, paneKey: string): string => `${hostId}|${paneKey}`
+
+/**
+ * Replaces one paired host's entries with what its `agent.list` reports now. There are no events for
+ * paired hosts, so each poll is the whole truth for that host: panes it no longer lists, or lists as
+ * working, leave the line. A pane still in the same state keeps its place. Other hosts and this
+ * machine's panes are untouched.
+ */
+export const replaceHost = (queue: Queue, hostId: string, agents: readonly RuntimeAgent[], includeDone: boolean): Queue => {
+  const onHost = (w: Waiting): boolean => w.remote?.hostId === hostId
+  const next = new Map([...queue].filter(([, w]) => !onHost(w)))
+  agents.forEach((a) => {
+    if (a.worktreeId === null || !needsYou(a.state, includeDone)) return
+    const key = remoteKey(hostId, a.paneKey)
+    const prior = queue.get(key)
+    const kept = next.get(key)
+    // The same pane listed twice: keep the older entry.
+    if (kept && kept.since <= a.updatedAt) return
+    next.set(key, {
+      paneKey: a.paneKey,
+      workspaceId: null,
+      terminalId: undefined,
+      title: a.title ?? undefined,
+      state: a.state,
+      since: prior && prior.state === a.state ? Math.min(prior.since, a.updatedAt) : a.updatedAt,
+      remote: { hostId, worktreeId: a.worktreeId, ...splitPaneKey(a.paneKey) }
+    })
+  })
+  return next
+}
+
+/** Drops panes on paired hosts Orca no longer lists. This machine's panes stay. */
+export const keepHosts = (queue: Queue, hostIds: ReadonlySet<string>): Queue =>
+  new Map([...queue].filter(([, w]) => w.remote === undefined || hostIds.has(w.remote.hostId)))
 
 /** Drops entries the current settings no longer count (done, after `includeDone` was turned off). */
 export const keepCounted = (queue: Queue, includeDone: boolean): Queue =>
