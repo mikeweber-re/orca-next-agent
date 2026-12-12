@@ -1,6 +1,6 @@
 # Next Agent
 
-One shortcut (`Cmd+Shift+U`) jumps to the agent pane that has waited longest for you. Agents
+One shortcut (`Ctrl+Shift+U`, or `Cmd+Shift+U` on macOS) jumps to the agent pane that has waited longest for you. Agents
 waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished turns (`done`) come
 after them only when the `includeDone` setting is on (off by default). Press again to cycle. A
 status bar item shows how many agents need you; click it to jump.
@@ -29,9 +29,42 @@ server, any number of them) count in the same badge and are jump targets like lo
   (Orca internals, 1.4.301) and calls `terminal.show` then `terminal.reveal`. If that fails it
   falls back to host `workspace.open`, then host `terminal.focus`. Each step is logged.
 
+## Shortcuts
+
+| Key | macOS | Linux, Windows |
+|---|---|---|
+| Jump to the next agent (`next`) | `Cmd+Shift+U` or `Ctrl+Shift+U` | `Ctrl+Shift+U` (also `Super+Shift+U`) |
+| Auto jump on or off (`toggle-auto`) | `Cmd+Shift+Alt+U` or `Ctrl+Shift+Alt+U` | `Ctrl+Shift+Alt+U` (also `Super+Shift+Alt+U`) |
+
+The literal `Ctrl` keys (since 0.3.1) are for a PC keyboard on a Mac, where the Windows key acts
+as Cmd, and for any machine off macOS. The manifest spells the Mac keys `Cmd`, not `Mod`: Orca
+reads `Mod` as Cmd on macOS and Ctrl elsewhere, and its validator rejects a manifest where two
+keys land on the same chord on any platform (`Mod+Shift+U` next to `Ctrl+Shift+U` fails with
+"duplicate keybinding: ctrl+shift+u"). Off macOS, `Cmd` is the Super (Windows) key, which the
+desktop usually takes for itself. `src/manifest.test.ts` checks both keys per command and that no
+two collide on any platform.
+
+### When a terminal pane has focus
+
+Orca runs plugin shortcuts in a capture-phase key listener on the window, before the terminal
+sees the key, and calls `preventDefault` on a match. Inside a focused terminal that happens only
+under Orca's default terminal shortcut setting (`terminalShortcutPolicy: orca-first`). With
+`terminal-first` the terminal gets the key, because plugin shortcuts are not marked as allowed in
+terminals. Found in Orca 1.4.305's renderer bundle (the plugin keybinding matcher and the
+`orca-first` / `terminal-first` check), not in Orca's docs.
+
+- macOS: no system use of `Ctrl+Shift+U`; Orca takes it with the default setting. Orca only
+  calls `preventDefault`, so the terminal's own key handler still runs. A plain shell gets nothing
+  from it (Ctrl with Shift on a letter sends no control character); a program that turned on the
+  kitty keyboard protocol may also receive the key.
+- Linux: GTK and IBus use `Ctrl+Shift+U` to start Unicode input. When IBus handles it, Chromium
+  hands Orca a "Process" key, which Orca's shortcut code skips, so the shortcut does not fire. Use
+  the status bar item, or turn off IBus's Unicode hotkey. Not tried on a Linux machine.
+- Windows: no system use known.
+
 ## Auto jump (since 0.3.0)
 
-Off by default. Turn it on or off with `Cmd+Shift+Alt+U`, by clicking the "Auto: on/off" status
+Off by default. Turn it on or off with `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS), by clicking the "Auto: on/off" status
 bar item, or with the `autoNext` switch in Orca Settings. The choice is saved and changes at once,
 no reload.
 

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "One shortcut jumps to the agent pane that has waited longest for you: agents asking first, oldest first. Auto jump (off by default) moves on by itself after you answer.",
   "license": "MIT",
   "engines": {
@@ -41,12 +41,22 @@
     "keybindings": [
       {
         "command": "next",
-        "key": "Mod+Shift+U",
+        "key": "Cmd+Shift+U",
+        "when": "global"
+      },
+      {
+        "command": "next",
+        "key": "Ctrl+Shift+U",
         "when": "global"
       },
       {
         "command": "toggle-auto",
-        "key": "Mod+Shift+Alt+U",
+        "key": "Cmd+Shift+Alt+U",
+        "when": "global"
+      },
+      {
+        "command": "toggle-auto",
+        "key": "Ctrl+Shift+Alt+U",
         "when": "global"
       }
     ],
@@ -86,7 +96,7 @@
       {
         "key": "autoNext",
         "title": "Auto jump",
-        "description": "After you answer the agent the plugin put in front of you and it keeps working for 1.5 s, jump to the next agent that needs you. Only when you are still in the same workspace, and at most once every 3 s. Toggle with Cmd+Shift+Alt+U or the status bar item.",
+        "description": "After you answer the agent the plugin put in front of you and it keeps working for 1.5 s, jump to the next agent that needs you. Only when you are still in the same workspace, and at most once every 3 s. Toggle with Ctrl+Shift+Alt+U (also Cmd+Shift+Alt+U on macOS) or the status bar item.",
         "type": "boolean",
         "default": false
       }

@@ -96,7 +96,7 @@ export const makeWorker = (deps: Deps): Worker => {
         id: STATUS_ID,
         text: count === 1 ? '1 agent needs you' : `${count} agents need you`,
         tone: asking > 0 ? 'warning' : 'accent',
-        tooltip: 'Click or press Cmd+Shift+U to jump to the one that has waited longest.',
+        tooltip: 'Click or press Ctrl+Shift+U (or Cmd+Shift+U on macOS) to jump to the one that has waited longest.',
         visible: count > 0
       })
     }
@@ -107,7 +107,7 @@ export const makeWorker = (deps: Deps): Worker => {
         text: `Auto: ${on ? 'on' : 'off'}${note ? ` (${note})` : ''}`,
         icon: on ? 'play' : 'pause',
         tone: on ? 'success' : 'neutral',
-        tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click or press Cmd+Shift+Alt+U to turn it ${on ? 'off' : 'on'}.`,
+        tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click or press Ctrl+Shift+Alt+U (or Cmd+Shift+Alt+U on macOS) to turn it ${on ? 'off' : 'on'}.`,
         visible: true
       })
     }
