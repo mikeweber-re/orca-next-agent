@@ -50,6 +50,11 @@ const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
 
 const readAutoNext = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoNext === true
 
+/** On unless turned off: the shortcuts work out of the box. */
+export const shortcutsOn = (settings: Readonly<Record<string, unknown>>): boolean => settings.shortcuts !== false
+
+const readShortcuts = async (orca: OrcaWorkerApi): Promise<boolean> => shortcutsOn(await orca.settings.get())
+
 /** Runs `fn` once after `ms`; the returned function cancels it. */
 export type Schedule = (fn: () => void, ms: number) => () => void
 
@@ -92,22 +97,24 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const refreshStatusBar = async (): Promise<void> => {
       const { count, asking } = summary(queue)
+      const keys = await readShortcuts(orca)
       await orca.host.call('statusBar.update', {
         id: STATUS_ID,
         text: count === 1 ? '1 agent needs you' : `${count} agents need you`,
         tone: asking > 0 ? 'warning' : 'accent',
-        tooltip: 'Click or press Ctrl+Shift+U (or Cmd+Shift+U on macOS) to jump to the one that has waited longest.',
+        tooltip: `Click${keys ? ' or press Ctrl+Shift+U (or Cmd+Shift+U on macOS)' : ''} to jump to the one that has waited longest.`,
         visible: count > 0
       })
     }
 
     const refreshAutoItem = async (on: boolean, note?: string): Promise<void> => {
+      const keys = await readShortcuts(orca)
       await orca.host.call('statusBar.update', {
         id: AUTO_ID,
         text: `Auto: ${on ? 'on' : 'off'}${note ? ` (${note})` : ''}`,
         icon: on ? 'play' : 'pause',
         tone: on ? 'success' : 'neutral',
-        tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click or press Ctrl+Shift+Alt+U (or Cmd+Shift+Alt+U on macOS) to turn it ${on ? 'off' : 'on'}.`,
+        tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click${keys ? ' or press Ctrl+Shift+Alt+U (or Cmd+Shift+Alt+U on macOS)' : ''} to turn it ${on ? 'off' : 'on'}.`,
         visible: true
       })
     }
@@ -377,7 +384,7 @@ export const makeWorker = (deps: Deps): Worker => {
       else if (focus.kind === 'disarm') disarm(focus.reason)
     })
 
-    orca.commands.register('next', async () => {
+    const runNext = async (): Promise<string> => {
       await prepareQueue()
       const now = Date.now()
       orca.log(
@@ -386,19 +393,44 @@ export const makeWorker = (deps: Deps): Worker => {
       const target = pickNext(queue, lastKey)
       if (!target) return 'No agent needs you right now'
       return jumpTo(target)
-    })
+    }
 
-    orca.commands.register('toggle-auto', async () => {
+    const runToggleAuto = async (): Promise<string> => {
       const on = !(await readAutoNext(orca))
       await orca.settings.set('autoNext', on)
       await setAutoNext(on)
       orca.log(`auto: turned ${on ? 'on' : 'off'}`)
       return on ? 'Auto jump on: after you answer the agent in front of you, Orca moves to the next one' : 'Auto jump off'
-    })
+    }
+
+    /**
+     * The keys run their own commands so the `shortcuts` setting can switch them off while the
+     * palette and status bar keep working. A command handler can't tell a key press from a palette
+     * pick, and a plugin can't change its keybindings at runtime, so Orca still takes the key.
+     */
+    const keyOnly =
+      (id: string, run: () => Promise<string>) =>
+      async (): Promise<string | undefined> => {
+        if (await readShortcuts(orca)) return run()
+        orca.log(`${id}: shortcuts are off; key ignored`)
+        return undefined
+      }
+
+    orca.commands.register('next', runNext)
+    orca.commands.register('toggle-auto', runToggleAuto)
+    orca.commands.register('next-key', keyOnly('next-key', runNext))
+    orca.commands.register('toggle-auto-key', keyOnly('toggle-auto-key', runToggleAuto))
 
     // Also hears the switch in Orca Settings.
     orca.settings.onDidChange(({ key }) => {
       if (key === 'autoNext') void readAutoNext(orca).then(setAutoNext)
+      // Tooltips name the keys only while they work.
+      if (key === 'shortcuts') {
+        void readAutoNext(orca)
+          .then((on) => refreshAutoItem(on))
+          .then(refreshStatusBar)
+          .catch((error: unknown) => orca.log(`tooltip refresh failed (${errorText(error)})`))
+      }
     })
 
     void readAutoNext(orca)

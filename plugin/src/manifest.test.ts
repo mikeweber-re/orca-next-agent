@@ -2,10 +2,15 @@ import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
 type Keybinding = { readonly command: string; readonly key: string }
+type Setting = { readonly key: string; readonly title: string; readonly description: string; readonly default: unknown }
 type Platform = 'darwin' | 'linux' | 'win32'
 
 const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as {
-  readonly contributes: { readonly keybindings: readonly Keybinding[] }
+  readonly contributes: {
+    readonly keybindings: readonly Keybinding[]
+    readonly commands: readonly { readonly id: string }[]
+    readonly settings: readonly Setting[]
+  }
 }
 const bindings = manifest.contributes.keybindings
 
@@ -27,12 +32,27 @@ const chordOn = (key: string, platform: Platform): string => {
   ].join('+')
 }
 
-test('next has the Cmd key for macOS and a literal Ctrl key for every platform', () => {
-  assert.deepEqual(keysFor('next').sort(), ['Cmd+Shift+U', 'Ctrl+Shift+U'])
+test('next-key has the Cmd key for macOS and a literal Ctrl key for every platform', () => {
+  assert.deepEqual(keysFor('next-key').sort(), ['Cmd+Shift+U', 'Ctrl+Shift+U'])
 })
 
-test('toggle-auto has the Cmd key for macOS and a literal Ctrl key for every platform', () => {
-  assert.deepEqual(keysFor('toggle-auto').sort(), ['Cmd+Shift+Alt+U', 'Ctrl+Shift+Alt+U'])
+test('toggle-auto-key has the Cmd key for macOS and a literal Ctrl key for every platform', () => {
+  assert.deepEqual(keysFor('toggle-auto-key').sort(), ['Cmd+Shift+Alt+U', 'Ctrl+Shift+Alt+U'])
+})
+
+test('the palette commands carry no key, so the shortcuts setting never blocks them', () => {
+  assert.deepEqual(keysFor('next'), [])
+  assert.deepEqual(keysFor('toggle-auto'), [])
+  const ids = manifest.contributes.commands.map((c) => c.id)
+  assert.deepEqual(ids, ['next', 'toggle-auto', 'next-key', 'toggle-auto-key'])
+})
+
+test('the shortcuts setting is on by default and names every key', () => {
+  const setting = manifest.contributes.settings.find((s) => s.key === 'shortcuts')
+  assert.ok(setting)
+  assert.equal(setting.default, true)
+  const text = `${setting.title} ${setting.description}`
+  bindings.forEach((b) => assert.ok(text.includes(b.key), `missing ${b.key}`))
 })
 
 test('no two keybindings land on the same chord on any platform', () => {

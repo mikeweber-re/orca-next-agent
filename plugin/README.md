@@ -33,8 +33,8 @@ server, any number of them) count in the same badge and are jump targets like lo
 
 | Key | macOS | Linux, Windows |
 |---|---|---|
-| Jump to the next agent (`next`) | `Cmd+Shift+U` or `Ctrl+Shift+U` | `Ctrl+Shift+U` (also `Super+Shift+U`) |
-| Auto jump on or off (`toggle-auto`) | `Cmd+Shift+Alt+U` or `Ctrl+Shift+Alt+U` | `Ctrl+Shift+Alt+U` (also `Super+Shift+Alt+U`) |
+| Jump to the next agent (`next-key`) | `Cmd+Shift+U` or `Ctrl+Shift+U` | `Ctrl+Shift+U` (also `Super+Shift+U`) |
+| Auto jump on or off (`toggle-auto-key`) | `Cmd+Shift+Alt+U` or `Ctrl+Shift+Alt+U` | `Ctrl+Shift+Alt+U` (also `Super+Shift+Alt+U`) |
 
 The literal `Ctrl` keys (since 0.3.1) are for a PC keyboard on a Mac, where the Windows key acts
 as Cmd, and for any machine off macOS. The manifest spells the Mac keys `Cmd`, not `Mod`: Orca
@@ -43,6 +43,29 @@ keys land on the same chord on any platform (`Mod+Shift+U` next to `Ctrl+Shift+U
 "duplicate keybinding: ctrl+shift+u"). Off macOS, `Cmd` is the Super (Windows) key, which the
 desktop usually takes for itself. `src/manifest.test.ts` checks both keys per command and that no
 two collide on any platform.
+
+### Turning the shortcuts off (since 0.3.2)
+
+The `shortcuts` setting ("Keyboard shortcuts" in Orca Settings, under the plugin) is on by
+default. Turn it off and the keys above do nothing. It changes at once, no reload. The palette
+commands and both status bar items keep working, and the status bar tooltips stop naming the
+keys.
+
+Orca still takes the keys while the setting is off. They do not reach the terminal or other
+apps. Orca gives a plugin no way to release its own keys at runtime:
+
+- A keybinding's `when` takes only `global` or `workspace`; it can't read a setting.
+- The host API has no call that adds, removes or changes a keybinding.
+- A command handler gets only an abort signal, so it can't tell a key press from a palette pick.
+
+So the keys run their own commands (`next-key`, `toggle-auto-key`), which return without doing
+anything when the setting is off. The palette commands (`next`, `toggle-auto`) carry no key. The
+palette lists all four; the two marked "shortcut" are the key ones.
+
+To free a key for real, clear or change it in Orca's own keyboard shortcut settings, which list
+plugin commands too. Orca keeps that choice in its `keybindings` setting under
+`plugin:<plugin key>/<command id>` (for example `plugin:local.next-agent/next-key`); an empty
+list unbinds the command. Found in Orca 1.4.305's app bundle, not in Orca's docs.
 
 ### When a terminal pane has focus
 
@@ -94,6 +117,6 @@ orca plugin test .
 orca plugin dev watch .    # loads this folder into Orca (asks for approval); Ctrl-C unloads it
 ```
 
-Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`.
+Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`, `shortcuts`.
 
 Keep `.orca/` (typings from `orca plugin types`) out of this folder; see the top README.
