@@ -228,6 +228,8 @@ default.
 | `preview.lines` | number, 1 to 60 | `12` | How many lines the preview shows. Out of range is clamped and a fraction rounded (both logged). |
 | `stats.enabled` | boolean | `true` | Record every wait and show the "Today" panel section (see Wait-time stats). |
 | `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
+| `resume.enabled` | boolean | `true` | Keep agents whose terminal closed while they waited, with Resume and Dismiss in the panel (see Stalled agents). |
+| `resume.keepMinutes` | number, at least 1 | `60` | Minutes a stalled agent stays in the panel. |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 
@@ -259,6 +261,27 @@ at start when exactly one agent is already waiting. Done panes count only when `
 `src/notify.ts` holds these rules (pure, unit-tested with a fake clock); `src/worker.ts` checks
 after every change to the line and keeps one timer for the next pane due, cleared in `deactivate`.
 Orca decides how the notification looks and whether the OS shows it; the worker logs `delivered`.
+
+## Stalled agents (since 0.5.8)
+
+When the terminal of an agent in line disappears (closed tab, crash), the worker drops it from the
+line as before, and with `resume.enabled` on it keeps the agent in the panel's "Stalled" section
+when Orca gave it a session id (`sessionId` on `agent.status.changed`, host API 1.8, or on
+`agents.list`). Each entry shows how long ago it was lost, a Resume button and a Dismiss button.
+Resume calls host `agent.resume` with the workspace, the agent kind and the session id; it needs
+the `agent:launch` capability ("Start and resume agents in your workspaces"). When Orca answers
+`started: false`, the panel says the agent already runs in another pane. Either way the entry goes.
+
+Status events do not name the agent kind, so when a pane joins the line without one the worker
+asks `agents.list` for its workspace once. An agent whose kind Orca never named, or one
+`agent.resume` does not take, gets Dismiss only. Stalled agents are not in the jump line and do
+not count in the badge. They leave after `resume.keepMinutes` (60 by default), when a status event
+names their session again, or on Resume or Dismiss. The worker notices closed terminals on a
+press and on every 5 s poll.
+
+`src/stalled.ts` holds these rules (pure, unit-tested); `src/worker.ts` makes the calls and
+answers the panel's `stalled.get`, `stalled.resume` and `stalled.dismiss`, and posts
+`stalled.changed`.
 
 ## Develop
 

@@ -2,7 +2,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 
 import { DEFAULT_CONFIG } from './config'
 import * as panel from './panel'
-import type { PanelRow } from './protocol'
+import type { PanelRow, StalledRow } from './protocol'
 import { storageKey } from './stats'
 
 const row = (key: string, extra: Partial<PanelRow> = {}): PanelRow => ({ key, title: key, state: 'waiting', since: 1, ...extra })
@@ -18,7 +18,8 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
         return { message: key === 'b' ? 'b is on a paired host and Orca did not move to it (gone)' : `Jumped to ${key} (waiting)` }
       },
       'queue.next': { message: 'Jumped to a (waiting)' },
-      'config.get': DEFAULT_CONFIG
+      'config.get': DEFAULT_CONFIG,
+      'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -47,7 +48,7 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
 
 test('a panel turned off in config.json shows only that, and comes back when turned on', async () => {
   const off = { ...DEFAULT_CONFIG, panel: { enabled: false } }
-  const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off } })
+  const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off, 'stalled.get': { stalled: [] } } })
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.find({ type: 'EmptyState' })?.props.title, 'Next Agent panel is turned off')
@@ -67,7 +68,8 @@ test('pin and snooze buttons send holds; snoozed agents show under Snoozed with 
     requests: {
       'queue.get': { rows: [row('a', { pinned: true }), row('b')], snoozed: [{ ...row('c'), until: Date.now() + 300_000 }] },
       'queue.hold': ({ key, action }) => (holds.push(`${action} ${key}`), { ok: true, message: 'done' }),
-      'config.get': DEFAULT_CONFIG
+      'config.get': DEFAULT_CONFIG,
+      'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -105,7 +107,8 @@ test('each card shows its terminal preview, a refresh re-reads it, and preview.e
         snoozed: []
       },
       'preview.refresh': ({ key }) => (refreshed.push(key), { ok: true }),
-      'config.get': DEFAULT_CONFIG
+      'config.get': DEFAULT_CONFIG,
+      'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -135,7 +138,7 @@ test('the collapsed Today section sums the waits that ended today, and goes away
   const wait = (title: string, duration: number) => ({ title, workspace: 'w', state: 'waiting', start: now - duration, end: now, duration })
   const host = mockHost({
     storage: { [key]: [wait('a', 60_000), wait('b', 180_000), wait('a', 120_000)] },
-    requests: { 'queue.get': { rows: [] }, 'config.get': DEFAULT_CONFIG }
+    requests: { 'queue.get': { rows: [] }, 'config.get': DEFAULT_CONFIG, 'stalled.get': { stalled: [] } }
   })
   const view = await mount(panel, { host })
   await view.settled()
@@ -155,6 +158,40 @@ test('the collapsed Today section sums the waits that ended today, and goes away
 
   await view.post('config.changed', { ...DEFAULT_CONFIG, stats: { enabled: false, days: 7 } })
   assert.equal(view.find({ type: 'Collapsible' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('stalled agents show under Stalled with Resume (when the agent is known) and Dismiss', async () => {
+  const lost = (key: string, resumable: boolean): StalledRow => ({ key, title: key, lostAt: 1, resumable })
+  const resumed: string[] = []
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [], snoozed: [] },
+      'config.get': DEFAULT_CONFIG,
+      'stalled.get': { stalled: [lost('s1', true), lost('s2', false)] },
+      'stalled.resume': ({ key }) => (resumed.push(key), { message: `${key} already runs in another pane` }),
+      'stalled.dismiss': ({ key }) => ({ stalled: [lost('s1', true), lost('s2', false)].filter((s) => s.key !== key) })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ text: 'Stalled' }))
+  assert.equal(view.find({ testId: 's2' })?.props.description, 'terminal closed · Orca did not say which agent, so no Resume')
+  // Only the known agent gets a Resume button; both get Dismiss.
+  assert.equal(view.findAll({ text: 'Resume' }).length, 1)
+  assert.equal(view.findAll({ text: 'Dismiss' }).length, 2)
+
+  await view.press({ text: 'Resume' })
+  assert.deepEqual(resumed, ['s1'])
+  assert.ok(view.find({ text: 's1 already runs in another pane' }))
+
+  await view.press({ text: 'Dismiss' })
+  assert.equal(view.find({ testId: 's1' }), null)
+  assert.ok(view.find({ testId: 's2' }))
+
+  await view.post('stalled.changed', { stalled: [] })
+  assert.equal(view.find({ text: 'Stalled' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

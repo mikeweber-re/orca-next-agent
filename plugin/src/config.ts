@@ -53,6 +53,12 @@ export type Config = {
     /** How many days of waits to keep, today included (at least 1). */
     readonly days: number
   }
+  readonly resume: {
+    /** Keep agents whose terminal closed while they waited, and offer Resume in the panel. */
+    readonly enabled: boolean
+    /** Minutes a lost agent stays in the panel's Stalled section (at least 1). */
+    readonly keepMinutes: number
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -64,7 +70,8 @@ export const DEFAULT_CONFIG: Config = {
   snooze: { enabled: true, minutes: 10 },
   pin: { enabled: true },
   preview: { enabled: true, lines: 12 },
-  stats: { enabled: true, days: 7 }
+  stats: { enabled: true, days: 7 },
+  resume: { enabled: true, keepMinutes: 60 }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
@@ -87,7 +94,8 @@ const SPEC: Spec = {
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
   pin: { enabled: bool },
   preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 } },
-  stats: { enabled: bool, days: { kind: 'number', min: 1 } }
+  stats: { enabled: bool, days: { kind: 'number', min: 1 } },
+  resume: { enabled: bool, keepMinutes: { kind: 'number', min: 1 } }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }

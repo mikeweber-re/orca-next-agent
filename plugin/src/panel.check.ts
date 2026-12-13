@@ -32,6 +32,19 @@ export default defineCheck({
           { key: 'b', title: 'docs pass', state: 'waiting', since: at - 120_000 }
         ],
         snoozed: [{ key: 'c', title: 'flaky test hunt', state: 'waiting', since: at - 60_000, until: at + 420_000 }]
+      },
+      'stalled.get': { stalled: [] }
+    }
+  },
+  stalled: {
+    requests: {
+      'config.get': DEFAULT_CONFIG,
+      'queue.get': { rows: [{ key: 'b', title: 'docs pass', state: 'waiting', since: at - 120_000 }], snoozed: [] },
+      'stalled.get': {
+        stalled: [
+          { key: 't1', title: 'REN-7 migration', lostAt: at - 300_000, resumable: true },
+          { key: 't2', title: 'scratch agent', lostAt: at - 1_800_000, resumable: false }
+        ]
       }
     }
   },

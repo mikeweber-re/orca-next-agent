@@ -18,6 +18,10 @@ export type Waiting = {
   readonly since: number
   /** Set for a pane on a paired host (another Orca runtime); absent for this machine's panes. */
   readonly remote?: RemotePane
+  /** The agent's session, what host `agent.resume` takes (status events from host API 1.8, `agents.list`). */
+  readonly sessionId?: string
+  /** The agent kind (claude, codex, ...), from `agents.list`; status events do not say. */
+  readonly agent?: string
 }
 
 /** Where a pane on a paired host lives, as that host's `agent.list` and the desktop's `terminal.reveal` name it. */
@@ -52,6 +56,7 @@ export type StatusEvent = {
   readonly state: AgentState
   readonly receivedAt: number
   readonly mainAgent?: { readonly state: AgentState; readonly stateStartedAt: number }
+  readonly sessionId?: string
 }
 
 /** One row of the host's `agents.list`, for the agents already waiting when the plugin starts. */
@@ -60,6 +65,8 @@ export type ListedAgent = {
   readonly title: string | null
   readonly state: AgentState
   readonly stateStartedAt: number
+  readonly agent?: string | null
+  readonly sessionId?: string | null
 }
 
 /**
@@ -104,6 +111,8 @@ export const applyEvent = (queue: Queue, event: StatusEvent, includeDone: boolea
     workspaceListId: event.workspaceListId ?? prior?.workspaceListId,
     terminalId: event.terminalId ?? prior?.terminalId,
     title: event.title ?? prior?.title,
+    sessionId: event.sessionId ?? prior?.sessionId,
+    agent: prior?.agent,
     state,
     // A repeat of the same state keeps its place in line.
     since: prior && prior.state === state ? Math.min(prior.since, since) : since
@@ -124,11 +133,25 @@ export const seed = (queue: Queue, workspaceId: string, agents: readonly ListedA
       terminalId: a.terminalId,
       title: a.title ?? undefined,
       state: a.state,
-      since: a.stateStartedAt
+      since: a.stateStartedAt,
+      sessionId: a.sessionId ?? undefined,
+      agent: a.agent ?? undefined
     })
   })
   return next
 }
+
+/** Fills in the agent kind and session `agents.list` gives for panes already in line (events carry no kind). */
+export const learnAgents = (queue: Queue, agents: readonly ListedAgent[]): Queue =>
+  new Map(
+    [...queue].map(([key, w]) => {
+      const listed = w.remote ? undefined : agents.find((a) => a.terminalId !== null && a.terminalId === w.terminalId)
+      return [
+        key,
+        listed ? { ...w, agent: w.agent ?? listed.agent ?? undefined, sessionId: w.sessionId ?? listed.sessionId ?? undefined } : w
+      ]
+    })
+  )
 
 /** A `tab:leaf` pane key split into its tab and leaf. */
 export const splitPaneKey = (paneKey: string): { tabId: string; leafId: string | null } => {

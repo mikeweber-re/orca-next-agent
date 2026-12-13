@@ -10,6 +10,7 @@ import {
   keepCounted,
   keepHosts,
   keepLive,
+  learnAgents,
   ordered,
   pickNext,
   replaceHost,
@@ -20,7 +21,8 @@ import {
   type Waiting
 } from './queue'
 import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
-import type { HoldAction, PanelLine } from './protocol'
+import type { HoldAction, PanelLine, StalledRow } from './protocol'
+import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from './config'
@@ -78,6 +80,9 @@ export const toLine = (queue: Queue, holds: Holds, now: number, pending: Pending
   snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending), until: w.until }))
 })
 
+export const toStalledRows = (stalled: StalledMap): StalledRow[] =>
+  orderedStalled(stalled).map((s) => ({ key: s.key, title: s.title, lostAt: s.lostAt, resumable: s.agent !== null }))
+
 const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
   // Off unless turned on: an idle Claude pane reports done after every turn, so done filled the queue with idle panes.
   (await orca.settings.get()).includeDone === true
@@ -133,6 +138,9 @@ export const makeWorker = (deps: Deps): Worker => {
     let lastJumpAt = Number.NEGATIVE_INFINITY
     /** What open panels last heard, so an unchanged line is not posted again. */
     let posted = ''
+    /** Agents whose terminal closed while they waited (`resume`), and what open panels last heard of them. */
+    let stalled: StalledMap = new Map()
+    let postedStalled = ''
     let config: Config = DEFAULT_CONFIG
     /** The tool call each terminal's agent announced and has not finished (`pendingTool`). */
     let pending: PendingCalls = new Map()
@@ -236,6 +244,17 @@ export const makeWorker = (deps: Deps): Worker => {
       posted = sent
       orca.panels.post('queue.changed', payload)
     }
+
+    // ponytail: expiry runs on each refresh and poll, not on its own timer; an entry can outlive keepMinutes by one quiet spell.
+    const postStalled = (): void => {
+      stalled = expire(stalled, deps.now(), config.resume.keepMinutes)
+      if (!config.panel.enabled) return
+      const rows = toStalledRows(stalled)
+      const sent = JSON.stringify(rows)
+      if (sent === postedStalled) return
+      postedStalled = sent
+      orca.panels.post('stalled.changed', { stalled: rows })
+    }
     /** The newest lines of a pane's terminal, or null when it has none Orca can read. */
     const readTerminal = async (target: Waiting, maxLines: number): Promise<readonly string[] | null> => {
       if (target.remote) return deps.remote.readTail(target.remote, maxLines)
@@ -269,6 +288,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const refreshStatusBar = async (): Promise<void> => {
       pruneHolds()
       postRows()
+      postStalled()
       await checkNotify()
       const { count, asking } = summary(line())
       const keys = await readShortcuts(orca)
@@ -314,7 +334,7 @@ export const makeWorker = (deps: Deps): Worker => {
         for (const w of withTerminals) {
           try {
             const { agents } = await orca.host.call('agents.list', { workspaceId: w.id })
-            setQueue(seed(queue, w.id, agents, includeDone))
+            setQueue(learnAgents(seed(queue, w.id, agents, includeDone), agents))
           } catch (error) {
             orca.log(`seed: agents.list ${w.name} failed (${errorText(error)})`)
           }
@@ -326,8 +346,12 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     }
 
-    /** Drops panes whose terminal Orca no longer lists. A workspace Orca can't answer for keeps its panes. */
-    const pruneClosed = async (): Promise<void> => {
+    /**
+     * Drops panes whose terminal Orca no longer lists; with `resume` on, keeps the resumable ones as
+     * stalled. A workspace Orca can't answer for keeps its panes. Answers whether anything was dropped.
+     */
+    const pruneClosed = async (): Promise<boolean> => {
+      const was = queue
       const before = queue.size
       const workspaceIds = [...new Set([...queue.values()].flatMap((w) => (w.workspaceId && w.terminalId ? [w.workspaceId] : [])))]
       for (const workspaceId of workspaceIds) {
@@ -338,7 +362,24 @@ export const makeWorker = (deps: Deps): Worker => {
           orca.log(`prune: terminal.list ${workspaceId} failed (${errorText(error)})`)
         }
       }
-      if (queue.size !== before) orca.log(`pruned ${before - queue.size} pane(s) whose terminal is gone`)
+      if (queue.size === before) return false
+      const dropped = [...was].filter(([key]) => !queue.has(key)).map(([, w]) => w)
+      if (config.resume.enabled) stalled = stallPruned(stalled, dropped, deps.now())
+      orca.log(`pruned ${dropped.length} pane(s) whose terminal is gone; stalled=${stalled.size}`)
+      return true
+    }
+
+    /** Status events carry no agent kind: ask `agents.list` once for a pane that joins the line without one. */
+    const learnKind = async (terminalId: string | undefined, workspaceListId: string | undefined): Promise<void> => {
+      if (!config.resume.enabled || !terminalId || !workspaceListId) return
+      const pane = queue.get(terminalId)
+      if (!pane || pane.agent) return
+      try {
+        const { agents } = await orca.host.call('agents.list', { workspaceId: workspaceListId })
+        setQueue(learnAgents(queue, agents))
+      } catch (error) {
+        orca.log(`resume: agents.list ${workspaceListId} failed (${errorText(error)})`)
+      }
     }
 
     /** Reads the paired hosts again; their panes leave the line when Orca stops listing them. */
@@ -539,6 +580,9 @@ export const makeWorker = (deps: Deps): Worker => {
       const wasInLine = event.terminalId !== undefined && queue.has(event.terminalId)
       setQueue(applyEvent(queue, event, await readIncludeDone(orca)))
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
+      // The session runs again somewhere: it is no longer stalled.
+      if (event.sessionId) stalled = dropSession(stalled, event.sessionId)
+      await learnKind(event.terminalId, event.workspaceListId)
       orca.log(
         `status ${event.state} main=${event.mainAgent?.state ?? '-'} -> ${effectiveState(event).state} pane=${event.paneKey} terminal=${event.terminalId ?? '-'} queue=${queue.size}`
       )
@@ -625,7 +669,11 @@ export const makeWorker = (deps: Deps): Worker => {
         }
         const { config: next, problems } = parseConfigText(text ?? defaultConfigText())
         if (problems.length > 0) orca.log(`config: ${problems.length} problem(s), defaults kept for those: ${problems.join('; ')}`)
-        if (next.panel.enabled && !config.panel.enabled) posted = ''
+        if (next.panel.enabled && !config.panel.enabled) {
+          posted = ''
+          postedStalled = ''
+        }
+        if (!next.resume.enabled) stalled = new Map()
         if (!next.pendingTool.enabled) pending = new Map()
         // Another line count, or previews back on: read every pane again.
         if (next.preview.lines !== config.preview.lines || (next.preview.enabled && !config.preview.enabled)) previews = new Map()
@@ -666,6 +714,30 @@ export const makeWorker = (deps: Deps): Worker => {
       await prepareQueue()
       const target = queue.get(key)
       return { message: target ? await jumpTo(target) : 'That agent no longer needs you' }
+    })
+    orca.panels.handle('stalled.get', () => {
+      postStalled()
+      return { stalled: toStalledRows(stalled) }
+    })
+    orca.panels.handle('stalled.dismiss', ({ key }) => {
+      stalled = new Map([...stalled].filter(([k]) => k !== key))
+      postStalled()
+      return { stalled: toStalledRows(stalled) }
+    })
+    orca.panels.handle('stalled.resume', async ({ key }) => {
+      const lost = stalled.get(key)
+      if (!lost) return { message: 'That agent is no longer stalled' }
+      if (lost.agent === null) return { message: `Orca did not say which agent ${lost.title} is, so it cannot be resumed` }
+      try {
+        const { started, terminalId } = await orca.host.call('agent.resume', { workspaceId: lost.workspaceId, agent: lost.agent, sessionId: lost.sessionId })
+        orca.log(`resume: ${lost.title} ${lost.agent} ${lost.sessionId} started=${started} terminal=${terminalId}`)
+        stalled = dropSession(stalled, lost.sessionId)
+        postStalled()
+        return { message: started ? `Resumed ${lost.title} in a new terminal` : `${lost.title} already runs in another pane` }
+      } catch (error) {
+        orca.log(`resume: ${lost.title} failed (${errorText(error)})`)
+        return { message: `Could not resume ${lost.title} (${errorText(error)})` }
+      }
     })
 
     // Observe only: always pass the call on unchanged, at once. Only Claude Code waits on this hook.
@@ -715,7 +787,13 @@ export const makeWorker = (deps: Deps): Worker => {
       .catch((error: unknown) => orca.log(`start failed (${errorText(error)})`))
     void deps.preloadReveal().then((error) => orca.log(error ? `tab reveal unavailable (${error}); presses fall back to host focus` : 'tab reveal ready'))
     if (deps.pollMs > 0) {
-      const timer = setInterval(() => void refreshRemote().catch((error: unknown) => orca.log(`poll failed (${errorText(error)})`)), deps.pollMs)
+      const tick = async (): Promise<void> => {
+        // Closed terminals leave the line (and become stalled) without waiting for a press.
+        if (await pruneClosed()) await refreshStatusBar()
+        else postStalled()
+        await refreshRemote()
+      }
+      const timer = setInterval(() => void tick().catch((error: unknown) => orca.log(`poll failed (${errorText(error)})`)), deps.pollMs)
       // Node timers keep the process alive; the worker should not.
       ;(timer as unknown as { unref?: () => void }).unref?.()
       stop = () => clearInterval(timer)

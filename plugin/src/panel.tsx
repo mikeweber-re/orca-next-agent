@@ -23,11 +23,13 @@ import {
   type PanelContext
 } from 'orca'
 import { DEFAULT_CONFIG, type Config } from './config'
-import type { HoldAction, PanelLine, PanelRow } from './protocol'
+import type { HoldAction, PanelLine, PanelRow, StalledRow } from './protocol'
 import { aggregate, dayOf, formatDuration, parseWaits, storageKey, type DayStats } from './stats'
 
 /** null until the worker first answers. */
 const line = atom<PanelLine | null>(null)
+/** Agents whose terminal closed while they waited. */
+const stalled = atom<readonly StalledRow[]>([])
 const auto = atom(false)
 /** `~/.orca-next-agent/config.json`; the defaults until the worker answers. */
 const config = atom<Config>(DEFAULT_CONFIG)
@@ -42,7 +44,7 @@ const loadToday = async (): Promise<void> => {
   set(today, aggregate(parseWaits(await storage.get(storageKey(now))), dayOf(now)))
 }
 
-const showResult = ({ message }: { message: string }): void => set(note, message.startsWith('Jumped to') ? null : message)
+const showResult = ({ message }: { message: string }): void => set(note, /^(Jumped to|Resumed) /.test(message) ? null : message)
 
 const showHold = ({ ok, message }: { ok: boolean; message: string }): void => set(note, ok ? null : message)
 
@@ -54,10 +56,12 @@ export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(
     plugin.on('queue.changed', (payload) => set(line, payload)),
     plugin.on('config.changed', (next) => set(config, next)),
+    plugin.on('stalled.changed', (payload) => set(stalled, payload.stalled)),
     settings.onDidChange(({ key }) => void (key === 'autoNext' && loadAuto())),
     storage.onDidChange(({ key }) => void (key === storageKey(Date.now()) && loadToday()))
   )
   void plugin.request('queue.get').then((answer) => set(line, answer))
+  void plugin.request('stalled.get').then((answer) => set(stalled, answer.stalled))
   void plugin.request('config.get').then((next) => set(config, next))
   void loadAuto()
   void loadToday()
@@ -197,6 +201,37 @@ export default function Panel() {
             ))}
           </List>
         </Collapsible>
+      )}
+      {read(stalled).length > 0 && (
+        <Stack gap="sm">
+          <Text weight="semibold">Stalled</Text>
+          <List label="Agents whose terminal closed while they waited">
+            {read(stalled).map((lost) => (
+              <ListItem
+                key={lost.key}
+                icon="agent"
+                title={lost.title}
+                description={lost.resumable ? 'terminal closed' : 'terminal closed · Orca did not say which agent, so no Resume'}
+              >
+                <Row gap="xs" align="center">
+                  <RelativeTime at={lost.lostAt} format="short" muted />
+                  {lost.resumable && (
+                    <Button size="sm" onPress={() => plugin.request('stalled.resume', { key: lost.key }).then(showResult)}>
+                      Resume
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => plugin.request('stalled.dismiss', { key: lost.key }).then((answer) => set(stalled, answer.stalled))}
+                  >
+                    Dismiss
+                  </Button>
+                </Row>
+              </ListItem>
+            ))}
+          </List>
+        </Stack>
       )}
       {message && (
         <Text size="xs" tone="warning">

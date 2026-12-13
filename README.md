@@ -19,6 +19,7 @@ The script is not bound to anything.
 | Desktop notifications | Yes: once per wait after an agent has waited 10 min (`notify.afterMinutes`), optionally when the line goes from empty to one (since 0.5.3) | No |
 | Snooze and pin | Yes: panel buttons snooze an agent out of the line for `snooze.minutes` (default 10) or pin it to the front; kept in memory only (since 0.5.5) | No |
 | Terminal preview in the panel | Yes: the last lines of each waiting agent's terminal under its card, paired hosts included, with a refresh button; `preview.enabled` and `preview.lines` in the config (since 0.5.6) | No |
+| Resume a lost agent | Yes: an agent whose terminal closed while it waited stays in the panel's Stalled section for 60 min (`resume.keepMinutes`) with Resume (host `agent.resume`) and Dismiss (since 0.5.8) | No |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

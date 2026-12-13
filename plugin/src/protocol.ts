@@ -33,6 +33,16 @@ export type PanelLine = { rows: PanelRow[]; snoozed: SnoozedRow[] }
 
 export type HoldAction = 'snooze' | 'unsnooze' | 'pin' | 'unpin'
 
+/** An agent whose terminal closed while it waited (see src/stalled.ts). */
+export type StalledRow = {
+  readonly key: string
+  readonly title: string
+  /** When the plugin noticed its terminal was gone (ms). */
+  readonly lostAt: number
+  /** False when Orca never said which agent it is: Dismiss only. */
+  readonly resumable: boolean
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** Everyone in line, in jump order, and who is snoozed. */
@@ -47,11 +57,19 @@ declare module 'orca' {
     'preview.refresh': { input: { key: string }; output: { ok: boolean } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
     'config.get': { output: Config }
+    /** Agents whose terminal closed while they waited, newest loss first. */
+    'stalled.get': { output: { stalled: StalledRow[] } }
+    /** Resumes one with host `agent.resume`; answers what happened. */
+    'stalled.resume': { input: { key: string }; output: { message: string } }
+    /** Forgets one. */
+    'stalled.dismiss': { input: { key: string }; output: { stalled: StalledRow[] } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
     'queue.changed': PanelLine
     /** Posted to every open panel when `config.json` changes. */
     'config.changed': Config
+    /** Posted to every open panel when the stalled agents change. */
+    'stalled.changed': { stalled: StalledRow[] }
   }
 }

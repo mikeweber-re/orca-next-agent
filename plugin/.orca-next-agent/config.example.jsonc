@@ -90,5 +90,18 @@
     // number, at least 1. Default: 7.
     // How many days of waits to keep, today included. Older days are deleted.
     "days": 7
+  },
+
+  "resume": {
+    // boolean. Default: true.
+    // When the terminal of an agent that was waiting on you closes (closed tab, crash), keep the
+    // agent in a "Stalled" section of the panel with Resume and Dismiss buttons, instead of
+    // dropping it. Only agents Orca gave a session id; Resume only for agents whose kind Orca
+    // named (agents.list). Stalled agents are not in the jump line and do not count in the badge.
+    "enabled": true,
+
+    // number, at least 1. Default: 60.
+    // Minutes a stalled agent stays in the panel before it is dropped.
+    "keepMinutes": 60
   }
 }

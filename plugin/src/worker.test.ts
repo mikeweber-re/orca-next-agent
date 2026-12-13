@@ -431,3 +431,69 @@ test('a wait that ends is stored under the day it ended; stats.enabled false sto
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
+
+test('a waiting agent whose terminal closes becomes stalled, leaves the line, and resumes through agent.resume', async () => {
+  const file = memoryConfigFiles()
+  let now = 1_000
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: () => now, configFiles: file.files })
+  let terminals = [{ id: 'term_old' }, { id: 'term_live' }]
+  let started = true
+  const host = mockHost({
+    results: {
+      'workspace.list': { workspaces: [{ id: 'w', kind: 'worktree', name: 'w', path: '/w', branch: 'b', hostId: 'local', status: { state: 'permission', unread: false, terminalCount: 2, lastActivityAt: null } }], truncated: false },
+      'agents.list': {
+        agents: [
+          { terminalId: 'term_old', title: 'old', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 'sess-old' },
+          { terminalId: 'term_live', title: 'live', agent: 'codex', state: 'working', stateStartedAt: 1, sessionId: 'sess-live' }
+        ]
+      },
+      'terminal.list': () => ({ terminals, truncated: false }),
+      'agent.resume': () => ({ terminalId: 'term_new', started })
+    }
+  })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await new Promise((r) => setTimeout(r, 20))
+  // The event names no kind: the worker asks agents.list for it.
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-w', workspaceListId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4, sessionId: 'sess-live' })
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-w', workspaceListId: 'w', paneKey: 'x', terminalId: 'term_x', title: 'x', state: 'waiting', receivedAt: 5, sessionId: 'sess-x' })
+
+  terminals = []
+  assert.equal(await worker.command('next'), 'No agent needs you right now')
+  assert.deepEqual(await worker.request('stalled.get'), {
+    stalled: [
+      { key: 'term_old', title: 'old', lostAt: 1_000, resumable: true },
+      { key: 'term_live', title: 'live', lostAt: 1_000, resumable: true },
+      { key: 'term_x', title: 'x', lostAt: 1_000, resumable: false }
+    ]
+  })
+  assert.deepEqual(worker.posts.filter((p) => p.event === 'stalled.changed').at(-1)?.payload, await worker.request('stalled.get'))
+  const badge = worker.host.callsOf('statusBar.update').filter((c) => c.id === 'needs-you').at(-1)
+  assert.equal(badge?.visible, false)
+
+  assert.deepEqual(await worker.request('stalled.resume', { key: 'term_x' }), { message: 'Orca did not say which agent x is, so it cannot be resumed' })
+  assert.deepEqual(await worker.request('stalled.resume', { key: 'term_old' }), { message: 'Resumed old in a new terminal' })
+  assert.deepEqual(worker.host.callsOf('agent.resume'), [{ workspaceId: 'w', agent: 'claude', sessionId: 'sess-old' }])
+  started = false
+  assert.deepEqual(await worker.request('stalled.resume', { key: 'term_live' }), { message: 'live already runs in another pane' })
+  assert.deepEqual(worker.host.callsOf('agent.resume').at(-1), { workspaceId: 'w', agent: 'codex', sessionId: 'sess-live' })
+  assert.deepEqual((await worker.request('stalled.dismiss', { key: 'term_x' })).stalled, [])
+
+  // Expiry after keepMinutes, and turning resume off drops what is kept.
+  terminals = [{ id: 'term_y' }]
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-w', workspaceListId: 'w', paneKey: 'y', terminalId: 'term_y', title: 'y', state: 'waiting', receivedAt: 6, sessionId: 'sess-y' })
+  terminals = []
+  await worker.command('next')
+  assert.equal((await worker.request('stalled.get')).stalled.length, 1)
+  now += 60 * 60_000
+  assert.deepEqual((await worker.request('stalled.get')).stalled, [])
+
+  file.change(JSON.stringify({ resume: { enabled: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  terminals = [{ id: 'term_z' }]
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-w', workspaceListId: 'w', paneKey: 'z', terminalId: 'term_z', title: 'z', state: 'waiting', receivedAt: 7, sessionId: 'sess-z' })
+  terminals = []
+  await worker.command('next')
+  assert.deepEqual((await worker.request('stalled.get')).stalled, [])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
