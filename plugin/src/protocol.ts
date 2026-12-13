@@ -1,5 +1,6 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
 import type { Config, ConfigPatch } from './config'
+import type { Feed, PanelAnswerKind } from './feed'
 
 /** One agent in line, as the panel draws it. */
 export type PanelRow = {
@@ -74,7 +75,13 @@ declare module 'orca' {
      * Types `text` into this pane's terminal (then Enter when `enter`); this machine's panes only.
      * Answers what happened. The pane leaves the line by itself when its agent starts working.
      */
-    'queue.answer': { input: { key: string; text: string; enter: boolean }; output: { ok: boolean; message: string } }
+    'queue.answer': {
+      /** `as`: sent by a feed button (needs `feed.enabled` instead of `answers.enabled`); the Resolved list says so. */
+      input: { key: string; text: string; enter: boolean; as?: PanelAnswerKind }
+      output: { ok: boolean; message: string }
+    }
+    /** The feed: requests blocking on you, oldest first, and the resolved ones, newest first. */
+    'feed.get': { output: Feed }
     /** Reads this pane's terminal again for its preview; the new text arrives with `queue.changed`. */
     'preview.refresh': { input: { key: string }; output: { ok: boolean } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
@@ -98,5 +105,7 @@ declare module 'orca' {
     'config.changed': Config
     /** Posted to every open panel when the stalled agents change. */
     'stalled.changed': { stalled: StalledRow[] }
+    /** Posted to every open panel when the feed or its history changes. */
+    'feed.changed': Feed
   }
 }

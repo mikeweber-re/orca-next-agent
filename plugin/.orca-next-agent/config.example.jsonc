@@ -177,5 +177,30 @@
     //   { "action": "approve", "tool": "Bash", "match": "^Bash `npm test`$" },
     //   { "action": "approve", "agent": "claude", "tool": "Read" }
     "list": []
+  },
+
+  "feed": {
+    // boolean. Default: true.
+    // Show two tabs at the top of the panel: "Feed" (every request blocking on you, oldest first,
+    // with Approve, Deny, Reply and Jump, and a collapsed "Resolved" list) and "Line" (the
+    // per-agent cards). false: the panel shows the line alone, as before.
+    "enabled": true,
+
+    // "feed" | "line". Default: "feed".
+    // The tab the panel opens on.
+    "defaultTab": "feed",
+
+    // whole number, 0 to 200. Default: 30.
+    // How many resolved requests the "Resolved" list keeps. Worker memory only: a restart clears it.
+    "historySize": 30,
+
+    // { "text": string, "enter": boolean }. Default: "1", no Enter.
+    // What Approve types into the agent's terminal. Claude Code's permission menu takes 1 for Yes.
+    "approveAnswer": { "text": "1", "enter": false },
+
+    // { "text": string, "enter": boolean }. Default: Esc ("\u001b"), no Enter.
+    // What Deny types. Claude Code's No is 3 or 4 depending on the menu, so Deny sends Esc, which
+    // cancels any menu.
+    "denyAnswer": { "text": "\u001b", "enter": false }
   }
 }

@@ -21,11 +21,14 @@ import {
   Stack,
   storage,
   Switch,
+  Tab,
+  Tabs,
   Text,
   update,
   type PanelContext
 } from 'orca'
-import { DEFAULT_CONFIG, GROUP_BY, type Config, type GroupBy } from './config'
+import { DEFAULT_CONFIG, FEED_TABS, GROUP_BY, type Config, type FeedTab, type GroupBy, type TypedAnswer } from './config'
+import { RESOLUTION_LABEL, type Feed, type FeedItem, type PanelAnswerKind, type ResolvedItem } from './feed'
 import { groupRows } from './grouping'
 import type { HoldAction, PanelLine, PanelRow, StalledRow } from './protocol'
 import { aggregate, dayOf, formatDuration, parseWaits, storageKey, type DayStats } from './stats'
@@ -64,6 +67,23 @@ const reply = (key: string, text: string): void => {
   answer(key, text, true)
 }
 
+/** The feed; null until the worker first answers. */
+const feed = atom<Feed | null>(null)
+/** The tab picked this session; null shows `feed.defaultTab`. */
+const tab = atom<FeedTab | null>(null)
+const isFeedTab = (value: string): value is FeedTab => (FEED_TABS as readonly string[]).includes(value)
+
+const feedAnswer = (key: string, { text, enter }: TypedAnswer, as: PanelAnswerKind): void =>
+  void plugin.request('queue.answer', { key, text, enter, as }).then(showHold)
+
+const feedReply = (key: string, text: string): void => {
+  if (text.trim() === '') return
+  update(drafts, (all) => ({ ...all, [`feed:${key}`]: '' }))
+  feedAnswer(key, { text, enter: true }, 'replied')
+}
+
+const jumpTo = (key: string): void => void plugin.request('queue.jump', { key }).then(showResult)
+
 const hold = (key: string, action: HoldAction): void => void plugin.request('queue.hold', { key, action }).then(showHold)
 
 const loadAuto = async (): Promise<void> => set(auto, (await settings.get('autoNext')) === true)
@@ -73,12 +93,14 @@ export function setup(ctx: PanelContext): void {
     plugin.on('queue.changed', (payload) => set(line, payload)),
     plugin.on('config.changed', (next) => set(config, next)),
     plugin.on('stalled.changed', (payload) => set(stalled, payload.stalled)),
+    plugin.on('feed.changed', (next) => set(feed, next)),
     settings.onDidChange(({ key }) => void (key === 'autoNext' && loadAuto())),
     storage.onDidChange(({ key }) => void (key === storageKey(Date.now()) && loadToday()))
   )
   void plugin.request('queue.get').then((answer) => set(line, answer))
   void plugin.request('stalled.get').then((answer) => set(stalled, answer.stalled))
   void plugin.request('config.get').then((next) => set(config, next))
+  void plugin.request('feed.get').then((next) => set(feed, next))
   void loadAuto()
   void loadToday()
 }
@@ -196,7 +218,7 @@ const agentCard = (row: PanelRow, config: Config) => {
             size="sm"
             icon="next"
             tooltip={`Jump to ${row.title}`}
-            onPress={() => plugin.request('queue.jump', { key: row.key }).then(showResult)}
+            onPress={() => jumpTo(row.key)}
           >
             Jump
           </Button>
@@ -208,6 +230,77 @@ const agentCard = (row: PanelRow, config: Config) => {
   </Card>
   )
 }
+
+/** What the request wants: one line as text, the terminal's last lines in a code box. */
+const wantsBody = (item: FeedItem) => {
+  if (item.wants === '') return <Text size="xs" muted>No preview yet: jump to read it.</Text>
+  if (!item.wants.includes('\n')) return <Text size="sm">{item.kind === 'permission' ? `Wants to run: ${item.wants}` : item.wants}</Text>
+  return <CodeView code={item.wants} label={`What ${item.title} asks`} maxHeight="sm" />
+}
+
+/** One request: who, where, how long, what it wants, and the buttons that unblock it. */
+const feedCard = (item: FeedItem, { feed: options }: Config) => (
+  <Card key={`feed:${item.key}`} title={item.title} description={[item.kind, item.place].filter(Boolean).join(' · ')}>
+    <Stack gap="sm">
+      <RelativeTime at={item.since} format="short" muted />
+      {wantsBody(item)}
+      <Row gap="xs" wrap>
+        {item.local && item.kind === 'permission' && (
+          <Button key={`approve:${item.key}`} size="sm" tone="success" tooltip={`Approve: type into ${item.title}`} onPress={() => feedAnswer(item.key, options.approveAnswer, 'approved')}>
+            Approve
+          </Button>
+        )}
+        {item.local && item.kind === 'permission' && (
+          <Button key={`deny:${item.key}`} size="sm" variant="outline" tone="danger" tooltip={`Deny: type into ${item.title}`} onPress={() => feedAnswer(item.key, options.denyAnswer, 'denied')}>
+            Deny
+          </Button>
+        )}
+        <Button key={`feed-jump:${item.key}`} size="sm" variant="ghost" icon="next" tooltip={`Jump to ${item.title}`} onPress={() => jumpTo(item.key)}>
+          Jump
+        </Button>
+      </Row>
+      {item.local && (
+        <Input
+          key={`feed-reply:${item.key}`}
+          label={`Reply to ${item.title}`}
+          labelHidden
+          placeholder="Reply, then Enter"
+          value={read(drafts)[`feed:${item.key}`] ?? ''}
+          onChange={(text) => update(drafts, (all) => ({ ...all, [`feed:${item.key}`]: text }))}
+          onSubmit={(text) => feedReply(item.key, text)}
+        />
+      )}
+    </Stack>
+  </Card>
+)
+
+const resolvedItem = (item: ResolvedItem) => (
+  <ListItem
+    key={`resolved:${item.key}:${item.at}`}
+    icon={item.how === 'denied' || item.how === 'rule-denied' ? 'close' : 'check'}
+    title={item.title}
+    description={[RESOLUTION_LABEL[item.how], item.wants.split('\n')[0]].filter(Boolean).join(' · ')}
+  >
+    <RelativeTime at={item.at} format="short" muted />
+  </ListItem>
+)
+
+/** Every request blocking on you, oldest first (the jump order), then what was resolved. */
+const FeedView = ({ current, config }: { current: Feed | null; config: Config }) => (
+  <Stack gap="md">
+    <Text weight="semibold">{current === null ? 'Loading…' : `${current.items.length} waiting on you · oldest first`}</Text>
+    {current?.items.length === 0 ? (
+      <EmptyState icon="check" title="Nothing is waiting on you" />
+    ) : (
+      <Stack gap="sm">{(current?.items ?? []).map((item) => feedCard(item, config))}</Stack>
+    )}
+    {(current?.history.length ?? 0) > 0 && (
+      <Collapsible title={`Resolved (${current?.history.length})`} defaultOpen={false}>
+        <List label="Resolved requests">{current?.history.map(resolvedItem)}</List>
+      </Collapsible>
+    )}
+  </Stack>
+)
 
 const Today = ({ stats }: { stats: DayStats | null }) => (
   <Collapsible title="Today" defaultOpen={false}>
@@ -232,7 +325,7 @@ const Today = ({ stats }: { stats: DayStats | null }) => (
 
 export default function Panel() {
   // Orca cannot remove a manifest panel at runtime, so a turned-off panel says so instead.
-  const { panel, snooze, stats } = read(config)
+  const { panel, snooze, stats, feed: feedOptions } = read(config)
   if (!panel.enabled) {
     return (
       <EmptyState
@@ -242,11 +335,11 @@ export default function Panel() {
       />
     )
   }
-  const current = read(line)
-  const list = current?.rows ?? null
-  const snoozed = snooze.enabled ? (current?.snoozed ?? []) : []
+  const inLine = read(line)
+  const list = inLine?.rows ?? null
+  const snoozed = snooze.enabled ? (inLine?.snoozed ?? []) : []
   const message = read(note)
-  return (
+  const lineView = (
     <Stack gap="md">
       <Row justify="between">
         <Text weight="semibold">{list === null ? 'Loading…' : `${list.length} need${list.length === 1 ? 's' : ''} you`}</Text>
@@ -264,9 +357,9 @@ export default function Panel() {
           </Stack>
         ))
       )}
-      {(current?.autoApproved ?? []).length > 0 && (
+      {(inLine?.autoApproved ?? []).length > 0 && (
         <List label="Calls approve rules answered">
-          {(current?.autoApproved ?? []).map((done) => (
+          {(inLine?.autoApproved ?? []).map((done) => (
             <ListItem
               key={`approved:${done.at}:${done.title}`}
               icon="check"
@@ -327,11 +420,6 @@ export default function Panel() {
           </List>
         </Stack>
       )}
-      {message && (
-        <Text size="xs" tone="warning">
-          {message}
-        </Text>
-      )}
       <Select
         label="Group by"
         value={panel.groupBy}
@@ -340,6 +428,33 @@ export default function Panel() {
       />
       <Switch label="Auto jump after you answer" checked={read(auto)} onChange={(on) => void settings.set('autoNext', on)} />
       {stats.enabled && <Today stats={read(today)} />}
+    </Stack>
+  )
+  const warning = message && (
+    <Text size="xs" tone="warning">
+      {message}
+    </Text>
+  )
+  if (!feedOptions.enabled) {
+    return (
+      <Stack gap="md">
+        {lineView}
+        {warning}
+      </Stack>
+    )
+  }
+  const current = read(feed)
+  return (
+    <Stack gap="md">
+      <Tabs label="Next Agent view" value={read(tab) ?? feedOptions.defaultTab} onChange={(value) => isFeedTab(value) && set(tab, value)}>
+        <Tab value="feed" label={current ? `Feed (${current.items.length})` : 'Feed'}>
+          <FeedView current={current} config={read(config)} />
+        </Tab>
+        <Tab value="line" label="Line">
+          {lineView}
+        </Tab>
+      </Tabs>
+      {warning}
     </Stack>
   )
 }

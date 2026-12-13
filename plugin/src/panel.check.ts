@@ -1,9 +1,13 @@
 // Scenarios for `orca plugin check` and `orca plugin shot . --scenario <name>`.
 import { defineCheck } from 'orca/testing'
 
-import { DEFAULT_CONFIG, type GroupBy } from './config'
+import { DEFAULT_CONFIG as BASE_CONFIG, type Config, type GroupBy } from './config'
+import { toItems } from './feed'
 import type { PanelRow } from './protocol'
 import { storageKey } from './stats'
+
+/** The line scenarios open on the Line tab; "feed" shows the Feed tab. */
+const DEFAULT_CONFIG: Config = { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, defaultTab: 'line' } }
 
 const at = Date.now()
 const wait = (title: string, minutes: number) => ({ title, workspace: 'w', state: 'waiting', start: at - minutes * 60_000, end: at, duration: minutes * 60_000 })
@@ -91,7 +95,7 @@ export default defineCheck({
       'queue.get': { rows: withPreviews.map(({ preview: _, ...row }) => row), snoozed: [] }
     }
   },
-  stats: { storage: { [storageKey(at)]: [wait('REN-1', 4), wait('REN-2', 12.5), wait('REN-1', 2), wait('docs', 1)] } },
+  stats: { requests: { 'config.get': DEFAULT_CONFIG }, storage: { [storageKey(at)]: [wait('REN-1', 4), wait('REN-2', 12.5), wait('REN-1', 2), wait('docs', 1)] } },
   byWorkspace: groupedBy('workspace'),
   byProject: groupedBy('project'),
   flat: groupedBy('none'),
@@ -102,6 +106,22 @@ export default defineCheck({
         rows: grouped.slice(0, 2),
         snoozed: [],
         autoApproved: [{ title: 'Run the e2e suite', summary: 'Bash `npm test`', answer: 'Yes', at: ago(0.5) }]
+      }
+    }
+  },
+  feed: {
+    requests: {
+      'config.get': BASE_CONFIG,
+      'queue.get': { rows: withPreviews, snoozed: [] },
+      'feed.get': {
+        items: toItems(
+          withPreviews.map((row) => ({ ...row, workspace: row.host ? undefined : 'orca-next-agent' })),
+          new Set(['term_a', 'term_c'])
+        ),
+        history: [
+          { key: 'term_z', title: 'Bump deps', since: ago(30), kind: 'permission', wants: 'Bash `pnpm up`', local: true, how: 'approved', at: ago(12) },
+          { key: 'term_y', title: 'Lint fixes', since: ago(40), kind: 'question', wants: 'Keep the old rule?', local: true, how: 'terminal', at: ago(20) }
+        ]
       }
     }
   }

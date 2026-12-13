@@ -33,6 +33,7 @@ import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-f
 import { answerTarget } from './answer'
 import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
 import { cleanPreview, keepKeys, keysToRead, readLines, type Preview } from './preview'
+import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 
 const STATUS_ID = 'needs-you'
@@ -293,11 +294,54 @@ export const makeWorker = (deps: Deps): Worker => {
       return recent.length > 0 ? { ...base, autoApproved: [...recent] } : base
     }
 
+    /** The feed (`feed`): kept in memory, history included. */
+    let feed: Feed = EMPTY_FEED
+    let postedFeed = ''
+    /** The last feed button pressed per queue key, so the Resolved list can say so. */
+    let answered: ReadonlyMap<string, { kind: PanelAnswerKind | 'rule-approved'; at: number }> = new Map()
+    /** Keys that left because their terminal closed or their workspace went away. */
+    let closed: ReadonlySet<string> = new Set()
+    /** The focused workspace's id, from `workspace.changed`. */
+    let focusedWorkspace: string | null = null
+    /** The queue as the feed last saw it, so a request that left still has its workspace. */
+    let known: Queue = new Map()
+
+    /** Moves requests that left the line into the history, then posts the feed when it changed. */
+    const stepAndPostFeed = (line: PanelLine): void => {
+      const all = [...line.rows, ...line.snoozed]
+      const local = new Set(all.filter((row) => answerTarget(queue, row.key).ok).map((row) => row.key))
+      const now = deps.now()
+      const before = feed.items
+      feed = stepFeed(
+        feed,
+        toItems(all, local),
+        (item) => {
+          const pane = known.get(item.key)
+          const workspace = pane && !pane.remote ? (pane.workspaceListId ?? pane.workspaceId) : null
+          return resolutionOf({ answered: answered.get(item.key), closed: closed.has(item.key), focused: workspace !== null && workspace === focusedWorkspace }, now)
+        },
+        now,
+        config.feed.historySize
+      )
+      const still = new Set(feed.items.map((item) => item.key))
+      const left = before.filter((item) => !still.has(item.key)).map((item) => item.key)
+      if (left.length > 0) {
+        answered = new Map([...answered].filter(([key]) => !left.includes(key)))
+        closed = new Set([...closed].filter((key) => !left.includes(key)))
+      }
+      known = new Map(queue)
+      const sent = JSON.stringify(feed)
+      if (sent === postedFeed) return
+      postedFeed = sent
+      orca.panels.post('feed.changed', feed)
+    }
+
     const postRows = (): void => {
       if (!config.panel.enabled) return
       refreshOnMiss()
       if (config.preview.enabled) readPreviews(keysToRead(panelLine().rows, previews, reading))
       const payload = panelLine()
+      if (config.feed.enabled) stepAndPostFeed(payload)
       const sent = JSON.stringify(payload)
       if (sent === posted) return
       posted = sent
@@ -358,6 +402,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text: button.text, enter: button.enter })
         orca.log(`rules: auto-approved ${candidate.summary} in ${target.label} with "${button.label}" accepted=${accepted}`)
         if (!accepted) return
+        answered = new Map([...answered, [terminalId, { kind: 'rule-approved', at: deps.now() }]])
         approved = [{ title: target.label, summary: candidate.summary, answer: button.label, at: deps.now() }, ...approved].slice(0, 20)
         schedule(() => postRows(), AUTO_APPROVED_SHOW_MS + 1)
       } catch (error) {
@@ -444,6 +489,7 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       if (queue.size === before) return false
       const dropped = [...was].filter(([key]) => !queue.has(key)).map(([, w]) => w)
+      closed = new Set([...closed, ...dropped.map(entryKey)])
       if (config.resume.enabled) stalled = stallPruned(stalled, dropped, deps.now())
       orca.log(`pruned ${dropped.length} pane(s) whose terminal is gone; stalled=${stalled.size}`)
       return true
@@ -678,6 +724,7 @@ export const makeWorker = (deps: Deps): Worker => {
     })
 
     orca.events.on('workspace.removed', async ({ workspaceId, workspaceListId }) => {
+      closed = new Set([...closed, ...[...queue].filter(([, w]) => w.workspaceId === workspaceId).map(([key]) => key)])
       setQueue(dropWorkspace(queue, workspaceId))
       if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
       await refreshNames()
@@ -687,6 +734,7 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.events.on('workspace.created', () => refreshNames())
 
     orca.events.on('workspace.changed', ({ context }) => {
+      focusedWorkspace = context?.workspaceId ?? null
       // A rename or a new branch shows up here.
       void refreshNames()
       if (armed === null) return
@@ -768,6 +816,9 @@ export const makeWorker = (deps: Deps): Worker => {
         if (!next.resume.enabled) stalled = new Map()
         if (!next.pendingTool.enabled) pending = new Map()
         if (!next.rules.enabled) candidates = new Map()
+        if (!next.feed.enabled) feed = EMPTY_FEED
+        else feed = { ...feed, history: feed.history.slice(0, next.feed.historySize) }
+        if (next.panel.enabled && !config.panel.enabled) postedFeed = ''
         // Another line count or cleanup, or previews back on: read every pane again.
         const { lines, cleanup, enabled } = next.preview
         if (lines !== config.preview.lines || cleanup !== config.preview.cleanup || (enabled && !config.preview.enabled)) previews = new Map()
@@ -788,6 +839,10 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.panels.handle('config.get', () => config)
+    orca.panels.handle('feed.get', () => {
+      if (config.panel.enabled && config.feed.enabled) stepAndPostFeed(panelLine())
+      return feed
+    })
     orca.panels.handle('queue.get', () => {
       pruneHolds()
       return panelLine()
@@ -817,13 +872,15 @@ export const makeWorker = (deps: Deps): Worker => {
       return { ok: true as const, config }
     })
     // The pane stays in line: it leaves by itself when its agent goes working, as after a typed answer.
-    orca.panels.handle('queue.answer', async ({ key, text, enter }) => {
-      if (!config.answers.enabled) return { ok: false, message: 'Answers are turned off (answers.enabled in config.json)' }
+    orca.panels.handle('queue.answer', async ({ key, text, enter, as }) => {
+      if (as && !config.feed.enabled) return { ok: false, message: 'The feed is turned off (feed.enabled in config.json)' }
+      if (!as && !config.answers.enabled) return { ok: false, message: 'Answers are turned off (answers.enabled in config.json)' }
       const target = answerTarget(queue, key)
       if (!target.ok) return target
       try {
         const { accepted } = await orca.host.call('terminal.sendText', { terminalId: target.terminalId, text, enter })
         orca.log(`answer: ${target.terminalId} ${text.length} char(s)${enter ? ' + Enter' : ''} accepted=${accepted}`)
+        if (accepted && as) answered = new Map([...answered, [key, { kind: as, at: deps.now() }]])
         return accepted
           ? { ok: true, message: `Answered ${target.label}` }
           : { ok: false, message: `Orca did not take the answer for ${target.label}` }
@@ -868,6 +925,25 @@ export const makeWorker = (deps: Deps): Worker => {
       const rule = config.rules.enabled ? decide(config.rules.list, { agent: event.agent, tool: event.tool, summary: ruleSummary(event.tool, event.input) }) : null
       if (rule?.action === 'deny') {
         orca.log(`rules: denied ${event.agent} ${formatToolCall(event.tool, event.input)} (${denyReason(rule)})`)
+        if (config.feed.enabled) {
+          const pane = event.terminalId ? queue.get(event.terminalId) : undefined
+          const now = deps.now()
+          feed = addResolved(
+            feed,
+            {
+              key: event.terminalId ?? event.callId ?? `${event.agent}:${now}`,
+              title: pane?.title ?? event.agent,
+              since: now,
+              kind: 'permission',
+              wants: formatToolCall(event.tool, event.input),
+              local: false,
+              how: 'rule-denied',
+              at: now
+            },
+            config.feed.historySize
+          )
+          postRows()
+        }
         return { deny: denyReason(rule) }
       }
       if (rule?.action === 'approve' && event.terminalId) {

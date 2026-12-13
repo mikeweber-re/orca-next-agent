@@ -9,8 +9,9 @@ The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists ever
 jump order, with how long each has waited and the paired host for remote panes. Press a card's
 Jump button to jump to that agent, or "Jump to next" to do what the shortcut does. Its switch turns auto jump on
 or off. `src/panel.tsx` draws it; `src/protocol.ts` types the worker requests it makes
-(`queue.get`, `queue.jump`, `queue.next`, `queue.hold`, `queue.answer`, `preview.refresh`) and the `queue.changed` post the worker sends when the
-line changes.
+(`queue.get`, `queue.jump`, `queue.next`, `queue.hold`, `queue.answer`, `preview.refresh`, `feed.get`) and the `queue.changed` and `feed.changed` posts the worker sends when the
+line or the feed changes. With the feed on (default since 0.5.13), the panel has two tabs: Feed and Line (the
+per-agent cards).
 
 ### Terminal preview (since 0.5.6)
 
@@ -267,6 +268,39 @@ and `rules.list` is empty by default: the plugin approves nothing without a rule
   expression is reported by the config parser and skipped; the other rules stay.
 - `src/rules.ts` holds the matching (pure, unit-tested).
 
+## Feed (since 0.5.13)
+
+The panel's Feed tab is one stream of every request blocking on you, across all agents, with the
+buttons to unblock it on each item, and a collapsed "Resolved" list of what was resolved. The
+Line tab is the per-agent view described above. `feed.defaultTab` picks the tab the panel opens
+on (default `"feed"`); `feed.enabled: false` drops the tabs and shows the line alone.
+
+- Items: every agent in line that is `blocked` or `waiting` (snoozed ones too; finished turns are
+  not requests), oldest first, the same order as the jump. Each item shows the agent's title, its
+  workspace (or paired host), how long it has waited, and what it wants: the pending tool call
+  (see Pending tool call) when there is one, else the last 3 lines of its terminal preview.
+- Kinds: an item with a pending tool call, or in the `blocked` state, is a permission request;
+  any other is a question.
+- Buttons: Approve and Deny on permission requests, a reply box on every item, and Jump. Approve
+  types `feed.approveAnswer` (default `1`, no Enter: Claude Code's Yes) and Deny types
+  `feed.denyAnswer` (default Esc, no Enter: cancels any Claude Code menu), through the same
+  `queue.answer` the answer buttons use, with `as: "approved" | "denied" | "replied"`. The reply
+  box types its text and presses Enter. Feed buttons need `feed.enabled`, not `answers.enabled`.
+- Paired-host items get Jump only, as with the answer buttons: host `terminal.sendText` reaches
+  this machine's terminals only. A local pane with no terminal id gets Jump only too.
+- Resolved: when an item leaves the line, it moves to the top of "Resolved" with when and how:
+  "approved / denied / replied in panel" (a feed button pressed for it in the last 2 minutes),
+  "terminal closed" (its terminal or workspace went away), "answered in the terminal" (its
+  workspace was the focused one when it went on), or "agent went on by itself" (otherwise).
+  Orca does not say who typed into a terminal, so the last two go by focus. The worker keeps the
+  last `feed.historySize` (default 30) in memory; a restart clears them.
+- Rules (see Approve and deny rules): a request an approve rule answered reads "auto-approved by
+  a rule". A call a deny rule refused never waits on you, so it goes straight to "Resolved" as
+  "denied by a rule".
+- `src/feed.ts` builds the items, moves the ones that left into the history, and picks how each
+  was resolved (pure, unit-tested); the worker keeps the feed and posts `feed.changed` when it
+  changes.
+
 ## Snooze and pin (since 0.5.5)
 
 Each agent in the panel has a Snooze button and a Pin button.
@@ -345,6 +379,11 @@ default.
 | `answers.reply` | boolean | `true` | Show a text box that types its text and presses Enter. |
 | `rules.enabled` | boolean | `false` | Apply `rules.list` (see Approve and deny rules). |
 | `rules.list` | array of `{ action: "approve" \| "deny"; agent?: string; tool: string; match?: string; reason?: string; answer?: string }` | `[]` | Approve and deny rules; deny wins. A bad rule or invalid `match` regex is logged and skipped. |
+| `feed.enabled` | boolean | `true` | Show the panel's Feed and Line tabs (see Feed). `false`: the line alone, and the worker refuses feed buttons. |
+| `feed.defaultTab` | `"feed"` or `"line"` | `"feed"` | The tab the panel opens on. |
+| `feed.historySize` | number, 0 to 200 | `30` | How many resolved requests the feed keeps, in worker memory. |
+| `feed.approveAnswer` | `{ text: string; enter: boolean }` | `1`, no Enter | What Approve types (Claude Code's Yes). |
+| `feed.denyAnswer` | `{ text: string; enter: boolean }` | Esc, no Enter | What Deny types (cancels any Claude Code menu). |
 | `preview.cleanup` | boolean | `true` | Drop agent chrome from the preview; a finished turn shows the agent's last message (see Readable previews). |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.

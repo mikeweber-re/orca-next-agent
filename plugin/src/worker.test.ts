@@ -739,3 +739,101 @@ test('rules: deny refuses at once, approve presses Yes once when the same pane a
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
+
+test('feed: requests oldest first; leaving moves them to Resolved as approved in panel, answered in the terminal, by itself or closed', async () => {
+  const file = memoryConfigFiles()
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  const status = (paneKey: string, state: StatusEvent['state'], receivedAt: number) =>
+    worker.emit('agent.status.changed', { workspaceId: 'w', workspaceListId: 'w', paneKey, terminalId: `term_${paneKey}`, title: paneKey, state, receivedAt })
+  await status('live', 'blocked', 4)
+  await status('other', 'waiting', 5)
+  await worker.hooks.fire('agent.tool.before', { agent: 'claude', workspaceId: 'w', terminalId: 'term_live', tool: 'Bash', input: { command: 'make' } })
+  const feed = await worker.request('feed.get')
+  assert.deepEqual(
+    feed.items.map((i) => [i.key, i.kind, i.wants, i.local]),
+    [
+      ['term_old', 'question', 'term_old asks', true],
+      ['term_live', 'permission', 'Bash `make`', true],
+      ['term_other', 'question', 'term_other asks', true]
+    ]
+  )
+
+  // Approve from the feed, then the agent goes working.
+  assert.deepEqual(await worker.request('queue.answer', { key: 'term_live', text: '1', enter: false, as: 'approved' }), { ok: true, message: 'Answered live' })
+  await status('live', 'working', 6)
+  // Its workspace focused: answered in the terminal.
+  await worker.emit('workspace.changed', { context: { workspaceId: 'w', branch: 'b', displayName: 'w', terminals: [] } })
+  await status('other', 'working', 7)
+  // Focus elsewhere: by itself.
+  await worker.emit('workspace.changed', { context: null })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'working', receivedAt: 8 })
+  const after = await worker.request('feed.get')
+  assert.deepEqual(after.items, [])
+  assert.deepEqual(
+    after.history.map((h) => [h.key, h.how]),
+    [
+      ['term_old', 'self'],
+      ['term_other', 'terminal'],
+      ['term_live', 'approved']
+    ]
+  )
+  assert.deepEqual(worker.posts.filter((p) => p.event === 'feed.changed').at(-1)?.payload, after)
+
+  // A closed terminal; and the history keeps feed.historySize.
+  await status('gone', 'waiting', 9)
+  file.change(JSON.stringify({ feed: { historySize: 2 } }))
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.command('next')
+  const closed = await worker.request('feed.get')
+  assert.deepEqual(closed.history.map((h) => [h.key, h.how]), [['term_gone', 'closed'], ['term_old', 'self']])
+
+  // Feed buttons need feed.enabled; the feed empties when it is off.
+  file.change(JSON.stringify({ feed: { enabled: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(await worker.request('feed.get'), { items: [], history: [] })
+  await status('live', 'blocked', 10)
+  assert.deepEqual(await worker.request('queue.answer', { key: 'term_live', text: '1', enter: false, as: 'approved' }), {
+    ok: false,
+    message: 'The feed is turned off (feed.enabled in config.json)'
+  })
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('feed: a call a deny rule refused goes straight to Resolved; one an approve rule answered reads auto-approved', async () => {
+  const file = memoryConfigFiles()
+  file.change(
+    JSON.stringify({
+      rules: {
+        enabled: true,
+        list: [
+          { action: 'deny', tool: 'Bash', match: 'git push' },
+          { action: 'approve', tool: 'Bash', match: '^Bash `npm test`$' }
+        ]
+      }
+    })
+  )
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  const status = (state: StatusEvent['state'], receivedAt: number) =>
+    worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state, receivedAt })
+  const push = { agent: 'claude', workspaceId: 'w', terminalId: 'term_live', tool: 'Bash', input: { command: 'git push' } }
+  await worker.hooks.fire('agent.tool.before', push)
+  await worker.hooks.fire('agent.tool.before', { ...push, input: { command: 'npm test' } })
+  await status('blocked', 5)
+  assert.deepEqual(worker.host.callsOf('terminal.sendText').at(-1), { terminalId: 'term_live', text: '1', enter: false })
+  await status('working', 6)
+  const { history } = await worker.request('feed.get')
+  assert.deepEqual(
+    history.map((h) => [h.key, h.how, h.wants]),
+    [
+      ['term_live', 'rule-approved', 'Bash `npm test`'],
+      ['term_live', 'rule-denied', 'Bash `git push`']
+    ]
+  )
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})

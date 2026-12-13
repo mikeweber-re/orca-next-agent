@@ -15,6 +15,13 @@ import { ruleProblem, type Rule } from './rules'
 /** A quick-answer button: `text` is typed into the agent's terminal, then Enter when `enter`. */
 export type AnswerButton = { readonly label: string; readonly text: string; readonly enter: boolean }
 
+/** What a feed button types into the agent's terminal: `text`, then Enter when `enter`. */
+export type TypedAnswer = { readonly text: string; readonly enter: boolean }
+
+/** The panel's tabs when the feed is on. */
+export const FEED_TABS = ['feed', 'line'] as const
+export type FeedTab = (typeof FEED_TABS)[number]
+
 export type Config = {
   /** Shape version, so a later shape can migrate an older file. */
   readonly version: 1
@@ -86,6 +93,18 @@ export type Config = {
     /** Approve and deny rules; deny wins (see src/rules.ts). */
     readonly list: readonly Rule[]
   }
+  readonly feed: {
+    /** Show the panel's Feed and Line tabs. Off: the panel shows the line alone. */
+    readonly enabled: boolean
+    /** The tab the panel opens on. */
+    readonly defaultTab: FeedTab
+    /** How many resolved requests the feed keeps, in worker memory (0 to 200). */
+    readonly historySize: number
+    /** What Approve types. The default fits Claude Code's permission menu (1 is Yes). */
+    readonly approveAnswer: TypedAnswer
+    /** What Deny types. The default is Esc, which cancels every Claude Code permission menu. */
+    readonly denyAnswer: TypedAnswer
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -111,7 +130,14 @@ export const DEFAULT_CONFIG: Config = {
     ],
     reply: true
   },
-  rules: { enabled: false, list: [] }
+  rules: { enabled: false, list: [] },
+  feed: {
+    enabled: true,
+    defaultTab: 'feed',
+    historySize: 30,
+    approveAnswer: { text: '1', enter: false },
+    denyAnswer: { text: '\u001b', enter: false }
+  }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
@@ -122,9 +148,11 @@ type Leaf =
   | { readonly kind: 'int'; readonly min: number; readonly max: number }
   | { readonly kind: 'buttons' }
   | { readonly kind: 'rules' }
+  | { readonly kind: 'string' }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
+const typed: Spec = { text: { kind: 'string' }, enter: bool }
 
 /** Mirrors `Config`; `parseConfig` checks a file against it. */
 const SPEC: Spec = {
@@ -139,7 +167,14 @@ const SPEC: Spec = {
   stats: { enabled: bool, days: { kind: 'number', min: 1 } },
   resume: { enabled: bool, keepMinutes: { kind: 'number', min: 1 } },
   answers: { enabled: bool, buttons: { kind: 'buttons' }, reply: bool },
-  rules: { enabled: bool, list: { kind: 'rules' } }
+  rules: { enabled: bool, list: { kind: 'rules' } },
+  feed: {
+    enabled: bool,
+    defaultTab: { kind: 'oneOf', values: FEED_TABS },
+    historySize: { kind: 'int', min: 0, max: 200 },
+    approveAnswer: typed,
+    denyAnswer: typed
+  }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
@@ -172,6 +207,7 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
     const bad = value.findIndex((item) => !isButton(item))
     return bad === -1 ? { value } : { problem: `${path}[${bad}]: expected { label: non-empty string, text: string, enter: boolean }` }
   }
+  if (leaf.kind === 'string') return typeof value === 'string' ? { value } : { problem: `${path}: expected a string, got ${typeName(value)}` }
   if (leaf.kind === 'boolean') return typeof value === 'boolean' ? { value } : { problem: `${path}: expected a boolean, got ${typeName(value)}` }
   if (leaf.kind === 'int') {
     if (typeof value !== 'number' || !Number.isFinite(value)) return { problem: `${path}: expected a number, got ${typeName(value)}` }

@@ -1,9 +1,13 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 
-import { DEFAULT_CONFIG } from './config'
+import { DEFAULT_CONFIG as BASE_CONFIG, type Config } from './config'
+import { EMPTY_FEED } from './feed'
 import * as panel from './panel'
 import type { PanelRow, StalledRow } from './protocol'
 import { storageKey } from './stats'
+
+/** These tests read the Line tab; the feed's own tests are at the end. */
+const DEFAULT_CONFIG: Config = { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, defaultTab: 'line' } }
 
 const row = (key: string, extra: Partial<PanelRow> = {}): PanelRow => ({ key, title: key, state: 'waiting', since: 1, ...extra })
 
@@ -18,7 +22,7 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
         return { message: key === 'b' ? 'b is on a paired host and Orca did not move to it (gone)' : `Jumped to ${key} (waiting)` }
       },
       'queue.next': { message: 'Jumped to a (waiting)' },
-      'config.get': DEFAULT_CONFIG,
+      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
@@ -48,7 +52,7 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
 
 test('a finished turn shows its last message marked finished, unless cleanup is off', async () => {
   const host = mockHost({
-    requests: { 'queue.get': { rows: [row('a', { state: 'done', preview: '⏺ All tests pass.' })], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'stalled.get': { stalled: [] } }
+    requests: { 'queue.get': { rows: [row('a', { state: 'done', preview: '⏺ All tests pass.' })], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } }
   })
   const view = await mount(panel, { host })
   await view.settled()
@@ -63,7 +67,7 @@ test('a finished turn shows its last message marked finished, unless cleanup is 
 
 test('a panel turned off in config.json shows only that, and comes back when turned on', async () => {
   const off = { ...DEFAULT_CONFIG, panel: { enabled: false, groupBy: 'workspace' as const } }
-  const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off, 'stalled.get': { stalled: [] } } })
+  const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } } })
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.find({ type: 'EmptyState' })?.props.title, 'Next Agent panel is turned off')
@@ -83,7 +87,7 @@ test('pin and snooze buttons send holds; snoozed agents show under Snoozed with 
     requests: {
       'queue.get': { rows: [row('a', { pinned: true }), row('b')], snoozed: [{ ...row('c'), until: Date.now() + 300_000 }] },
       'queue.hold': ({ key, action }) => (holds.push(`${action} ${key}`), { ok: true, message: 'done' }),
-      'config.get': DEFAULT_CONFIG,
+      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
@@ -122,7 +126,7 @@ test('each card shows its terminal preview, a refresh re-reads it, and preview.e
         snoozed: []
       },
       'preview.refresh': ({ key }) => (refreshed.push(key), { ok: true }),
-      'config.get': DEFAULT_CONFIG,
+      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
@@ -153,7 +157,7 @@ test('the collapsed Today section sums the waits that ended today, and goes away
   const wait = (title: string, duration: number) => ({ title, workspace: 'w', state: 'waiting', start: now - duration, end: now, duration })
   const host = mockHost({
     storage: { [key]: [wait('a', 60_000), wait('b', 180_000), wait('a', 120_000)] },
-    requests: { 'queue.get': { rows: [] }, 'config.get': DEFAULT_CONFIG, 'stalled.get': { stalled: [] } }
+    requests: { 'queue.get': { rows: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } }
   })
   const view = await mount(panel, { host })
   await view.settled()
@@ -183,7 +187,7 @@ test('stalled agents show under Stalled with Resume (when the agent is known) an
   const host = mockHost({
     requests: {
       'queue.get': { rows: [], snoozed: [] },
-      'config.get': DEFAULT_CONFIG,
+      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [lost('s1', true), lost('s2', false)] },
       'stalled.resume': ({ key }) => (resumed.push(key), { message: `${key} already runs in another pane` }),
       'stalled.dismiss': ({ key }) => ({ stalled: [lost('s1', true), lost('s2', false)].filter((s) => s.key !== key) })
@@ -220,7 +224,7 @@ test('groups the line by workspace with a count each, and the Group by menu asks
         rows: [row('a', { since: 5, workspace: 'api', project: 'orca' }), row('b', { since: 2, workspace: 'web', project: 'orca' }), row('c', { since: 9, workspace: 'api', project: 'orca' })],
         snoozed: []
       },
-      'config.get': grouped('workspace'),
+      'config.get': grouped('workspace'), 'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] },
       'config.set': ({ patch }) => {
         patches.push(patch)
@@ -256,7 +260,7 @@ test('answer buttons and the reply box type into local agents; paired-host cards
     requests: {
       'queue.get': { rows: [row('a'), row('b', { host: 'runtime:ffdell' })], snoozed: [] },
       'queue.answer': ({ key, text, enter }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter}`), { ok: key !== 'x', message: 'Answered' }),
-      'config.get': DEFAULT_CONFIG,
+      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
@@ -295,7 +299,7 @@ test('calls approve rules answered show as auto-approved until a post drops them
   const host = mockHost({
     requests: {
       'queue.get': { rows: [], snoozed: [], autoApproved: [{ title: 'live', summary: 'Bash `npm test`', answer: 'Yes', at: 1 }] },
-      'config.get': DEFAULT_CONFIG,
+      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
@@ -306,6 +310,87 @@ test('calls approve rules answered show as auto-approved until a post drops them
   assert.equal(item?.props.description, 'live · pressed Yes')
   await view.post('queue.changed', { rows: [], snoozed: [] })
   assert.equal(view.find({ testId: 'approved:1:live' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+const feedItems = {
+  items: [
+    { key: 't_old', title: 'Auth fix', place: 'api', since: 1, kind: 'permission' as const, wants: 'Bash `git push --force`', local: true },
+    { key: 'far', title: 'E2E run', place: 'runtime:ffdell', since: 2, kind: 'permission' as const, wants: 'Edit a.ts', local: false },
+    { key: 't_q', title: 'Docs', since: 3, kind: 'question' as const, wants: 'Which tone?\n> ', local: true }
+  ],
+  history: [{ key: 't_x', title: 'Old one', since: 0, kind: 'permission' as const, wants: 'Bash `ls`', local: true, how: 'denied' as const, at: 5 }]
+}
+
+test('the Feed tab opens first: Approve and Deny type the configured answers, Reply types with Enter, paired hosts get Jump only', async () => {
+  const answers: string[] = []
+  const jumped: string[] = []
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('t_old')], snoozed: [] },
+      'queue.answer': ({ key, text, enter, as }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter} ${as}`), { ok: true, message: 'Answered' }),
+      'queue.jump': ({ key }) => (jumped.push(key), { message: `Jumped to ${key} (waiting)` }),
+      'config.get': BASE_CONFIG,
+      'feed.get': feedItems,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.valueOf({ type: 'Tabs' }), 'feed')
+  assert.ok(view.find({ text: '3 waiting on you · oldest first' }))
+  assert.equal(view.find({ testId: 'feed:t_old' })?.props.description, 'permission · api')
+  assert.ok(view.find({ text: 'Wants to run: Bash `git push --force`' }))
+  assert.equal(view.find({ label: 'What Docs asks' })?.props.code, 'Which tone?\n> ')
+  // Paired host: Jump only. A question: no Approve or Deny.
+  assert.equal(view.find({ testId: 'approve:far' }), null)
+  assert.equal(view.find({ label: 'Reply to E2E run' }), null)
+  assert.equal(view.find({ testId: 'approve:t_q' }), null)
+  assert.ok(view.find({ label: 'Reply to Docs' }))
+
+  await view.press({ testId: 'approve:t_old' })
+  await view.press({ testId: 'deny:t_old' })
+  await view.type({ label: 'Reply to Docs' }, 'friendly', { submit: true })
+  await view.press({ testId: 'feed-jump:far' })
+  assert.deepEqual(answers, ['t_old "1" false approved', 't_old "\\u001b" false denied', 't_q "friendly" true replied'])
+  assert.deepEqual(jumped, ['far'])
+
+  // Resolved is collapsed until opened.
+  assert.equal(view.find({ text: 'Old one' }), null)
+  assert.equal(view.find({ type: 'Collapsible' })?.props.title, 'Resolved (1)')
+  await view.toggle({ type: 'Collapsible' })
+  assert.equal(view.find({ testId: 'resolved:t_x:5' })?.props.description, 'denied in panel · Bash `ls`')
+
+  // Custom answers are what the buttons type.
+  await view.post('config.changed', { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, approveAnswer: { text: 'y', enter: true } } })
+  await view.press({ testId: 'approve:t_old' })
+  assert.equal(answers.at(-1), 't_old "y" true approved')
+
+  await view.post('feed.changed', { items: [], history: [] })
+  assert.ok(view.find({ text: 'Nothing is waiting on you' }))
+  await view.select({ type: 'Tabs' }, 'line')
+  assert.ok(view.find({ testId: 't_old' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('feed.enabled false shows the line without tabs; defaultTab line opens on the line', async () => {
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a')], snoozed: [] },
+      'config.get': { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, enabled: false } },
+      'feed.get': feedItems,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.find({ type: 'Tabs' }), null)
+  assert.ok(view.find({ testId: 'a' }))
+  await view.post('config.changed', DEFAULT_CONFIG)
+  assert.equal(view.valueOf({ type: 'Tabs' }), 'line')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
