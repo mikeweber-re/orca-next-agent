@@ -136,6 +136,25 @@ pane leaves the line for `working` (you answered it).
 - The hooks need no capability beyond `agent:read`, but adding them to `contributes.hooks` changes
   what the plugin asks for, so Orca asks to approve the plugin again on the next load.
 
+## Snooze and pin (since 0.5.5)
+
+Each agent in the panel has a Snooze button and a Pin button.
+
+- Snooze hides the agent from the line for `snooze.minutes` (default 10). A snoozed agent does
+  not count in the badge, and the shortcut and auto jump skip it. It shows in the panel's
+  collapsed "Snoozed" section with the time left and an Unsnooze button. The snooze ends early
+  when the agent changes state: it went back to work by itself, or asked something new (its
+  state or the time it entered that state changed).
+- Pin puts the agent at the front of the line. Pinned agents go first, oldest first among them,
+  then everyone else in the usual order. The pin ends when the agent leaves the line or you
+  unpin it.
+
+Snoozes and pins live in the worker's memory only: a worker restart (an Orca restart, a plugin
+reload, or Orca restarting the worker after a file in the plugin folder changes) clears them.
+`snooze.enabled` and `pin.enabled` in the config file hide the buttons and clear what is held.
+`src/holds.ts` holds the rules (pure, unit-tested); `src/worker.ts` holds the state and the timer
+that brings an agent back when its snooze runs out; the panel sends `queue.hold`.
+
 ## Client config (since 0.5.0)
 
 `~/.orca-next-agent/config.json` (in your home folder, since 0.5.1) turns parts of the plugin on
@@ -157,6 +176,9 @@ default.
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
 | `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |
 | `notify.onFirst` | boolean | `false` | Also notify when the line goes from empty to one agent. |
+| `snooze.enabled` | boolean | `true` | Show the panel's Snooze buttons. `false` clears every snooze. |
+| `snooze.minutes` | number, at least 1 | `10` | How many minutes a snooze lasts. |
+| `pin.enabled` | boolean | `true` | Show the panel's Pin buttons. `false` clears every pin. |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 

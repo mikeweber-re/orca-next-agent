@@ -58,3 +58,11 @@ test('notify.afterMinutes takes a number of at least 1; anything else keeps 10',
   })
   assert.deepEqual(parseConfig({ notify: { afterMinutes: '5' } }).problems, ['notify.afterMinutes: expected a number, got string'])
 })
+
+test('snooze.minutes takes a number of at least 1', () => {
+  assert.deepEqual(parseConfig({ snooze: { minutes: 2.5 } }).config.snooze, { enabled: true, minutes: 2.5 })
+  const bad = parseConfig({ snooze: { minutes: 0 }, pin: { enabled: 'yes' } })
+  assert.deepEqual(bad.config, DEFAULT_CONFIG)
+  assert.deepEqual(bad.problems, ['snooze.minutes: expected at least 1, got 0', 'pin.enabled: expected a boolean, got string'])
+  assert.equal(parseConfig({ snooze: { minutes: '5' } }).problems[0], 'snooze.minutes: expected a number, got string')
+})

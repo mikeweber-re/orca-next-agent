@@ -48,5 +48,23 @@
     // boolean. Default: false.
     // Also notify when the line goes from empty to one agent.
     "onFirst": false
+  },
+
+  "snooze": {
+    // boolean. Default: true.
+    // Show a Snooze button on each agent in the panel. A snoozed agent leaves the line (badge,
+    // shortcut, auto jump) and shows under "Snoozed" until its time runs out or it changes state.
+    "enabled": true,
+
+    // number, at least 1. Default: 10.
+    // How many minutes a snooze lasts.
+    "minutes": 10
+  },
+
+  "pin": {
+    // boolean. Default: true.
+    // Show a Pin button on each agent in the panel. Pinned agents go to the front of the line,
+    // oldest first among them, until they leave the line or are unpinned.
+    "enabled": true
   }
 }

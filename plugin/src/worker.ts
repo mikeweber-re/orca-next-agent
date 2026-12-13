@@ -20,7 +20,8 @@ import {
   type Waiting
 } from './queue'
 import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
-import type { PanelRow } from './protocol'
+import type { HoldAction, PanelLine } from './protocol'
+import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from './config'
 import { noticeText, planNotify } from './notify'
@@ -49,19 +50,27 @@ type HostPoll = { readonly failures: number; readonly nextAt: number }
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
 
-/** The line as the panel draws it, in jump order, with the tool call each local pane is waiting to run. */
-export const toRows = (queue: Queue, pending: PendingCalls = new Map()): PanelRow[] =>
-  ordered(queue).map((w) => {
-    const call = w.terminalId && !w.remote ? pending.get(w.terminalId) : undefined
-    return {
-      key: entryKey(w),
-      title: w.title ?? w.paneKey,
-      state: w.state,
-      since: w.since,
-      ...(w.remote ? { host: w.remote.hostId } : {}),
-      ...(call ? { pending: call.summary } : {})
-    }
-  })
+const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls) => {
+  const call = w.terminalId && !w.remote ? pending.get(w.terminalId) : undefined
+  return {
+    key: entryKey(w),
+    title: w.title ?? w.paneKey,
+    state: w.state,
+    since: w.since,
+    ...(w.remote ? { host: w.remote.hostId } : {}),
+    ...(call ? { pending: call.summary } : {}),
+    ...(pinned.has(entryKey(w)) ? { pinned: true as const } : {})
+  }
+}
+
+/**
+ * The line as the panel draws it, in jump order, with the tool call each local pane is waiting to
+ * run, and the snoozed agents, soonest back first.
+ */
+export const toLine = (queue: Queue, holds: Holds, now: number, pending: PendingCalls = new Map()): PanelLine => ({
+  rows: ordered(awake(queue, holds, now), holds.pinned).map((w) => toRow(w, holds.pinned, pending)),
+  snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending), until: w.until }))
+})
 
 const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
   // Off unless turned on: an idle Claude pane reports done after every turn, so done filled the queue with idle panes.
@@ -143,8 +152,10 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Sends the notifications that are due and sets the timer for the next one. Never throws. */
     const checkNotify = async (): Promise<void> => {
       const now = deps.now()
-      const plan = planNotify({ settings: config.notify, queue, previousCount: lastCount, notified, now })
-      lastCount = queue.size
+      // Snoozed agents are not in line, so they are not notified about.
+      const waiting = line()
+      const plan = planNotify({ settings: config.notify, queue: waiting, previousCount: lastCount, notified, now })
+      lastCount = waiting.size
       notified = plan.notified
       cancelNotify?.()
       cancelNotify =
@@ -165,19 +176,41 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     }
 
+    /** Snoozes and pins. Memory only: a worker restart clears them. */
+    let holds: Holds = NO_HOLDS
+    let cancelExpiry: (() => void) | null = null
+
+    /** The line without snoozed agents: what the badge, the shortcut and auto jump use. */
+    const line = (): Queue => awake(queue, holds, deps.now())
+
+    /** Drops holds that ended, and sets a timer for the next snooze to run out. */
+    const pruneHolds = (): void => {
+      holds = prune(holds, queue, deps.now())
+      cancelExpiry?.()
+      const at = nextExpiry(holds)
+      cancelExpiry =
+        at === null
+          ? null
+          : schedule(() => {
+              cancelExpiry = null
+              void refreshStatusBar().catch((error: unknown) => orca.log(`snooze expiry refresh failed (${errorText(error)})`))
+            }, Math.max(0, at - deps.now()) + 1)
+    }
+
     const postRows = (): void => {
       if (!config.panel.enabled) return
-      const rows = toRows(queue, pending)
-      const sent = JSON.stringify(rows)
+      const payload = toLine(queue, holds, deps.now(), pending)
+      const sent = JSON.stringify(payload)
       if (sent === posted) return
       posted = sent
-      orca.panels.post('queue.changed', { rows })
+      orca.panels.post('queue.changed', payload)
     }
 
     const refreshStatusBar = async (): Promise<void> => {
+      pruneHolds()
       postRows()
       await checkNotify()
-      const { count, asking } = summary(queue)
+      const { count, asking } = summary(line())
       const keys = await readShortcuts(orca)
       await orca.host.call('statusBar.update', {
         id: STATUS_ID,
@@ -423,8 +456,8 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       await prepareQueue()
       if (armed !== owner) return
-      const others: Queue = new Map([...queue].filter(([k]) => k !== owner.key))
-      const target = pickNext(others, null)
+      const others: Queue = new Map([...line()].filter(([k]) => k !== owner.key))
+      const target = pickNext(others, null, holds.pinned)
       if (!target) {
         disarm('no one else is waiting')
         await refreshAutoItem(true, 'no one else waiting')
@@ -473,11 +506,29 @@ export const makeWorker = (deps: Deps): Worker => {
       await prepareQueue()
       const now = Date.now()
       orca.log(
-        `queue: ${ordered(queue).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
+        `queue: ${ordered(line(), holds.pinned).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
       )
-      const target = pickNext(queue, lastKey)
+      const target = pickNext(line(), lastKey, holds.pinned)
       if (!target) return 'No agent needs you right now'
       return jumpTo(target)
+    }
+
+    const hold = (key: string, action: HoldAction): { ok: boolean; message: string } => {
+      const w = queue.get(key)
+      if (!w) return { ok: false, message: 'That agent no longer needs you' }
+      const label = w.title ?? w.paneKey
+      const snoozing = action === 'snooze' || action === 'unsnooze'
+      if (snoozing && !config.snooze.enabled) return { ok: false, message: 'Snooze is turned off (snooze.enabled in config.json)' }
+      if (!snoozing && !config.pin.enabled) return { ok: false, message: 'Pin is turned off (pin.enabled in config.json)' }
+      const minutes = config.snooze.minutes
+      const [next, message] = {
+        snooze: () => [snooze(holds, queue, key, deps.now(), minutes), `Snoozed ${label} for ${minutes} min`] as const,
+        unsnooze: () => [unsnooze(holds, key), `${label} is back in line`] as const,
+        pin: () => [pin(holds, queue, key), `Pinned ${label} to the front of the line`] as const,
+        unpin: () => [unpin(holds, key), `Unpinned ${label}`] as const
+      }[action]()
+      holds = next
+      return { ok: true, message }
     }
 
     const runToggleAuto = async (): Promise<string> => {
@@ -517,6 +568,10 @@ export const makeWorker = (deps: Deps): Worker => {
         if (next.panel.enabled && !config.panel.enabled) posted = ''
         if (!next.pendingTool.enabled) pending = new Map()
         config = next
+        holds = {
+          snoozed: config.snooze.enabled ? holds.snoozed : new Map(),
+          pinned: config.pin.enabled ? holds.pinned : new Set()
+        }
       } catch (error) {
         orca.log(`config: read failed (${errorText(error)}); keeping the last config`)
       }
@@ -529,7 +584,16 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.panels.handle('config.get', () => config)
-    orca.panels.handle('queue.get', () => ({ rows: toRows(queue, pending) }))
+    orca.panels.handle('queue.get', () => {
+      pruneHolds()
+      return toLine(queue, holds, deps.now(), pending)
+    })
+    orca.panels.handle('queue.hold', async ({ key, action }) => {
+      const answer = hold(key, action)
+      if (answer.ok) orca.log(`hold: ${answer.message}`)
+      await refreshStatusBar()
+      return answer
+    })
     orca.panels.handle('queue.next', async () => ({ message: await runNext() }))
     orca.panels.handle('queue.jump', async ({ key }) => {
       await prepareQueue()
@@ -596,6 +660,7 @@ export const makeWorker = (deps: Deps): Worker => {
       stopWatch()
       cancelNotify?.()
       cancelNotify = null
+      cancelExpiry?.()
     }
   }
   return {

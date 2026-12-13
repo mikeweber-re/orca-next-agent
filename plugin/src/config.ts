@@ -31,6 +31,16 @@ export type Config = {
     /** Also notify when the line goes from empty to one agent. */
     readonly onFirst: boolean
   }
+  readonly snooze: {
+    /** Show the panel's Snooze button. Off: no agent is snoozed. */
+    readonly enabled: boolean
+    /** How long a snooze hides an agent, in minutes (at least 1). */
+    readonly minutes: number
+  }
+  readonly pin: {
+    /** Show the panel's Pin button. Off: no agent is pinned. */
+    readonly enabled: boolean
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -38,7 +48,9 @@ export const DEFAULT_CONFIG: Config = {
   statusBar: { needsYou: true, autoJump: true },
   panel: { enabled: true },
   pendingTool: { enabled: true },
-  notify: { enabled: true, afterMinutes: 10, onFirst: false }
+  notify: { enabled: true, afterMinutes: 10, onFirst: false },
+  snooze: { enabled: true, minutes: 10 },
+  pin: { enabled: true }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals. */
@@ -56,7 +68,9 @@ const SPEC: Spec = {
   statusBar: { needsYou: bool, autoJump: bool },
   panel: { enabled: bool },
   pendingTool: { enabled: bool },
-  notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool }
+  notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool },
+  snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
+  pin: { enabled: bool }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }

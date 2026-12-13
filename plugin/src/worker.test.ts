@@ -184,7 +184,8 @@ test('panels get the line in jump order, hear when it changes, and jump by key',
     rows: [
       { key: 'term_old', title: 'old', state: 'waiting', since: 1 },
       { key: 'term_live', title: 'live', state: 'blocked', since: 4 }
-    ]
+    ],
+    snoozed: []
   })
   assert.deepEqual(worker.posts.at(-1), { event: 'queue.changed', payload: await worker.request('queue.get') })
   // The same line again is not posted again.
@@ -273,6 +274,60 @@ test('agent.tool.before shows the call on the pane row, passes it on unchanged, 
   assert.equal(await pendingOf('term_live'), undefined)
   assert.deepEqual(await worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
   assert.equal(await pendingOf('term_old'), undefined)
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go first, a snooze runs out', async () => {
+  let now = 1_000
+  const timers: { fn: () => void; at: number }[] = []
+  const reveal: string[] = []
+  const file = memoryConfigFiles()
+  const main = makeWorker({
+    revealTab: async (id) => (reveal.push(id), { ok: true }),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: () => now,
+    schedule: (fn, ms) => {
+      const timer = { fn, at: now + ms }
+      timers.push(timer)
+      return () => void timers.splice(timers.indexOf(timer), 1)
+    },
+    configFiles: file.files
+  })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'waiting', receivedAt: 4 })
+  const badge = (): unknown => worker.host.callsOf('statusBar.update').filter((c) => c.id === 'needs-you').at(-1)?.text
+
+  assert.deepEqual(await worker.request('queue.hold', { key: 'term_old', action: 'snooze' }), { ok: true, message: 'Snoozed old for 10 min' })
+  assert.equal(badge(), '1 agent needs you')
+  const line = await worker.request('queue.get')
+  assert.deepEqual(line.rows.map((r) => r.key), ['term_live'])
+  assert.deepEqual(line.snoozed, [{ key: 'term_old', title: 'old', state: 'waiting', since: 1, until: 1_000 + 600_000 }])
+  assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
+  assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
+
+  // Pin: front of the line once old is back.
+  assert.deepEqual(await worker.request('queue.hold', { key: 'term_live', action: 'pin' }), { ok: true, message: 'Pinned live to the front of the line' })
+  // The snooze runs out on its timer: old is counted again, live stays first.
+  now = 1_000 + 600_000
+  timers.find((t) => t.at > now)?.fn()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(badge(), '2 agents need you')
+  assert.deepEqual((await worker.request('queue.get')).rows.map((r) => [r.key, r.pinned ?? false]), [['term_live', true], ['term_old', false]])
+  assert.deepEqual(worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload.snoozed, [])
+
+  // Turned off in config.json: holds are cleared and refused.
+  file.change(JSON.stringify({ snooze: { enabled: false }, pin: { enabled: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual((await worker.request('queue.get')).rows.map((r) => r.pinned ?? false), [false, false])
+  assert.deepEqual(await worker.request('queue.hold', { key: 'term_old', action: 'snooze' }), {
+    ok: false,
+    message: 'Snooze is turned off (snooze.enabled in config.json)'
+  })
+  assert.deepEqual(await worker.request('queue.hold', { key: 'nope', action: 'pin' }), { ok: false, message: 'That agent no longer needs you' })
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })

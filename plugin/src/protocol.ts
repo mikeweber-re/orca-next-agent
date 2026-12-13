@@ -13,22 +13,37 @@ export type PanelRow = {
   readonly host?: string
   /** The tool call the agent is waiting to run, e.g. "Bash `git push --force`" (see src/pending.ts). */
   readonly pending?: string
+  /** Pinned to the front of the line. */
+  readonly pinned?: true
 }
+
+/** A snoozed agent, as the panel's "Snoozed" section draws it. */
+export type SnoozedRow = PanelRow & {
+  /** When the snooze runs out (ms). */
+  readonly until: number
+}
+
+/** The line and the snoozed agents, as `queue.get` answers and `queue.changed` posts. */
+export type PanelLine = { rows: PanelRow[]; snoozed: SnoozedRow[] }
+
+export type HoldAction = 'snooze' | 'unsnooze' | 'pin' | 'unpin'
 
 declare module 'orca' {
   interface PluginRequests {
-    /** Everyone in line, in jump order. */
-    'queue.get': { output: { rows: PanelRow[] } }
+    /** Everyone in line, in jump order, and who is snoozed. */
+    'queue.get': { output: PanelLine }
     /** Jumps to the pane with this key; answers what happened. */
     'queue.jump': { input: { key: string }; output: { message: string } }
     /** Same as the `next` command. */
     'queue.next': { output: { message: string } }
+    /** Snoozes, unsnoozes, pins or unpins the agent with this key; answers what happened. */
+    'queue.hold': { input: { key: string; action: HoldAction }; output: { ok: boolean; message: string } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
     'config.get': { output: Config }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
-    'queue.changed': { rows: PanelRow[] }
+    'queue.changed': PanelLine
     /** Posted to every open panel when `config.json` changes. */
     'config.changed': Config
   }
