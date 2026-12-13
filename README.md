@@ -23,6 +23,7 @@ The script is not bound to anything.
 | Resume a lost agent | Yes: an agent whose terminal closed while it waited stays in the panel's Stalled section for 60 min (`resume.keepMinutes`) with Resume (host `agent.resume`) and Dismiss (since 0.5.8) | No |
 | Readable previews | Yes: the preview drops Claude Code's input box, status and footer lines, spinners and key hints, and a finished turn shows the agent's last message, marked "finished"; `preview.cleanup` in the config (since 0.5.10) | No |
 | Answer from the panel | Yes: Yes / Yes, always / No buttons and a reply box on each local agent's card type into its terminal (`answers.*` in the config); not for paired-host agents (since 0.5.11) | No |
+| Approve and deny rules | Yes, off by default: `rules.list` in the config refuses matching tool calls (Claude Code only) and presses Yes when a matching call's pane asks; the panel shows each "auto-approved: ..." (since 0.5.12) | No |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

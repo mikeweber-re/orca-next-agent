@@ -54,12 +54,12 @@ export const rememberCall = (calls: PendingCalls, event: ToolEvent): PendingCall
     : calls
 
 /** Forgets the terminal's call when it finished; with a call id on both sides, only that call. */
-export const finishCall = (calls: PendingCalls, event: ToolEvent): PendingCalls => {
+export const finishCall = <T extends PendingCall>(calls: ReadonlyMap<string, T>, event: ToolEvent): ReadonlyMap<string, T> => {
   const current = event.terminalId ? calls.get(event.terminalId) : undefined
   if (!event.terminalId || !current) return calls
   if (current.callId && event.callId && current.callId !== event.callId) return calls
   return forgetTerminal(calls, event.terminalId)
 }
 
-export const forgetTerminal = (calls: PendingCalls, terminalId: string): PendingCalls =>
+export const forgetTerminal = <T>(calls: ReadonlyMap<string, T>, terminalId: string): ReadonlyMap<string, T> =>
   calls.has(terminalId) ? new Map([...calls].filter(([id]) => id !== terminalId)) : calls

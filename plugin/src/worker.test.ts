@@ -628,3 +628,114 @@ test('queue.answer types into a local pane, refuses unknown keys and paired pane
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
+
+test('rules: deny refuses at once, approve presses Yes once when the same pane asks soon after, all off by default', async () => {
+  let now = 10_000
+  const timers: { fn: () => void; at: number }[] = []
+  const file = memoryConfigFiles()
+  const main = makeWorker({
+    revealTab: async () => ({ ok: true }),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: () => now,
+    schedule: (fn, ms) => {
+      const timer = { fn, at: now + ms }
+      timers.push(timer)
+      return () => void timers.splice(timers.indexOf(timer), 1)
+    },
+    configFiles: file.files
+  })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  const sends = (): unknown[] => worker.host.callsOf('terminal.sendText')
+  const push = { agent: 'claude', workspaceId: 'w', terminalId: 'term_live', tool: 'Bash', input: { command: 'git push --force' }, callId: 'c1' }
+  const npm = { ...push, input: { command: 'npm test' }, callId: 'c2' }
+  const status = (state: 'blocked' | 'working' | 'waiting', terminalId = 'term_live') =>
+    worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: terminalId, terminalId, title: 'live', state, receivedAt: now })
+
+  // Off by default: nothing refused, nothing typed.
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', push), { kind: 'continue', event: push })
+  await worker.hooks.fire('agent.tool.before', npm)
+  await status('blocked')
+  assert.deepEqual(sends(), [])
+
+  // Enabled with an empty list: still nothing.
+  file.change(JSON.stringify({ rules: { enabled: true } }))
+  await new Promise((r) => setTimeout(r, 20))
+  await status('working')
+  await worker.hooks.fire('agent.tool.before', npm)
+  await status('blocked')
+  assert.deepEqual(sends(), [])
+
+  file.change(
+    JSON.stringify({
+      rules: {
+        enabled: true,
+        list: [
+          { action: 'approve', tool: 'Bash' },
+          { action: 'deny', tool: 'Bash', match: 'git push (.* )?(--force|-f)[ `]', reason: 'No force pushes' },
+          { action: 'approve', tool: 'Bash', match: '^Bash `npm test`$', agent: 'claude', answer: 'Yes, always' },
+          { action: 'deny', tool: 'Bash', match: '(' }
+        ]
+      }
+    })
+  )
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(worker.logs.some((l) => l.includes('rules.list[3]: match: not a valid regular expression')))
+  await status('working')
+
+  // Deny wins over the approve-all rule.
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', push), { kind: 'deny', reason: 'No force pushes' })
+  assert.ok(worker.logs.includes('rules: denied claude Bash `git push --force` (No force pushes)'))
+
+  // Approve: the pane asks within the window, the first matching approve rule presses Yes, once.
+  await worker.hooks.fire('agent.tool.before', npm)
+  now += 1_000
+  await status('blocked')
+  assert.deepEqual(sends(), [{ terminalId: 'term_live', text: '1', enter: false }])
+  await status('blocked')
+  await status('waiting')
+  assert.equal(sends().length, 1)
+  assert.ok(worker.logs.includes('rules: auto-approved Bash `npm test` in live with "Yes" accepted=true'))
+  const line = await worker.request('queue.get')
+  assert.deepEqual(line.autoApproved, [{ title: 'live', summary: 'Bash `npm test`', answer: 'Yes', at: now }])
+
+  // It leaves the panel after a minute.
+  now += 61_000
+  timers.filter((t) => t.at <= now).forEach((t) => t.fn())
+  assert.equal((await worker.request('queue.get')).autoApproved, undefined)
+
+  // Too late: the pane asked after the window.
+  await status('working')
+  await worker.hooks.fire('agent.tool.before', npm)
+  now += 6_000
+  await status('blocked')
+  assert.equal(sends().length, 1)
+
+  // Another terminal asking does not take this terminal's approval; a finished call is forgotten.
+  await status('working')
+  await worker.hooks.fire('agent.tool.before', npm)
+  await status('blocked', 'term_old')
+  assert.equal(sends().length, 1)
+  await worker.hooks.fire('agent.tool.after', npm)
+  await status('blocked')
+  assert.equal(sends().length, 1)
+
+  // A newer call no rule approves replaces the approval on that terminal.
+  await status('working')
+  await worker.hooks.fire('agent.tool.before', npm)
+  await worker.hooks.fire('agent.tool.before', { ...push, tool: 'Edit', input: { file_path: '/w/a.ts' }, callId: 'c3' })
+  await status('blocked')
+  assert.equal(sends().length, 1)
+
+  // A per-rule answer presses that button.
+  file.change(JSON.stringify({ rules: { enabled: true, list: [{ action: 'approve', tool: 'Bash', match: '^Bash `npm test`$', answer: 'Yes, always' }] } }))
+  await new Promise((r) => setTimeout(r, 20))
+  await status('working')
+  await worker.hooks.fire('agent.tool.before', npm)
+  await status('waiting')
+  assert.deepEqual(sends().at(-1), { terminalId: 'term_live', text: '2', enter: false })
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})

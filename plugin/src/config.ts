@@ -10,6 +10,8 @@
 export const GROUP_BY = ['none', 'workspace', 'project'] as const
 export type GroupBy = (typeof GROUP_BY)[number]
 
+import { ruleProblem, type Rule } from './rules'
+
 /** A quick-answer button: `text` is typed into the agent's terminal, then Enter when `enter`. */
 export type AnswerButton = { readonly label: string; readonly text: string; readonly enter: boolean }
 
@@ -78,6 +80,12 @@ export type Config = {
     /** Show a text box that types its text into the terminal and presses Enter. */
     readonly reply: boolean
   }
+  readonly rules: {
+    /** Apply `list`. Off: no call is refused or approved by the plugin. */
+    readonly enabled: boolean
+    /** Approve and deny rules; deny wins (see src/rules.ts). */
+    readonly list: readonly Rule[]
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -102,7 +110,8 @@ export const DEFAULT_CONFIG: Config = {
       { label: 'No', text: '\u001b', enter: false }
     ],
     reply: true
-  }
+  },
+  rules: { enabled: false, list: [] }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
@@ -112,6 +121,7 @@ type Leaf =
   | { readonly kind: 'oneOf'; readonly values: readonly (string | number)[] }
   | { readonly kind: 'int'; readonly min: number; readonly max: number }
   | { readonly kind: 'buttons' }
+  | { readonly kind: 'rules' }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -128,7 +138,8 @@ const SPEC: Spec = {
   preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 }, cleanup: bool },
   stats: { enabled: bool, days: { kind: 'number', min: 1 } },
   resume: { enabled: bool, keepMinutes: { kind: 'number', min: 1 } },
-  answers: { enabled: bool, buttons: { kind: 'buttons' }, reply: bool }
+  answers: { enabled: bool, buttons: { kind: 'buttons' }, reply: bool },
+  rules: { enabled: bool, list: { kind: 'rules' } }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
@@ -140,13 +151,22 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 const typeName = (value: unknown): string => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value)
 
-/** A leaf's value (`value` set) or why it keeps the default; an out-of-range `int` gets both. */
-type LeafResult = { readonly value?: unknown; readonly problem?: string }
+/**
+ * A leaf's value (`value` set) or why it keeps the default; an out-of-range `int` gets both, and so
+ * does a rule list with bad rules (they are skipped, one problem each).
+ */
+type LeafResult = { readonly value?: unknown; readonly problem?: string | readonly string[] }
 
 const isButton = (value: unknown): value is AnswerButton =>
   isObject(value) && typeof value.label === 'string' && value.label !== '' && typeof value.text === 'string' && typeof value.enter === 'boolean'
 
 const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
+  if (leaf.kind === 'rules') {
+    if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
+    const checked = value.map((item, index) => ({ item, problem: ruleProblem(item), index }))
+    const bad = checked.flatMap(({ problem, index }) => (problem ? [`${path}[${index}]: ${problem}; rule skipped`] : []))
+    return { value: checked.filter(({ problem }) => problem === null).map(({ item }) => item), ...(bad.length > 0 ? { problem: bad } : {}) }
+  }
   if (leaf.kind === 'buttons') {
     if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
     const bad = value.findIndex((item) => !isButton(item))
@@ -180,7 +200,7 @@ const merge = (spec: Spec, defaults: Readonly<Record<string, unknown>>, raw: unk
     if (!(key in raw)) return [key, { value: defaults[key], problems: [] }]
     if (isLeaf(child)) {
       const { value, problem } = checkLeaf(child, raw[key], at(key))
-      return [key, { value: value ?? defaults[key], problems: problem ? [problem] : [] }]
+      return [key, { value: value ?? defaults[key], problems: problem === undefined ? [] : [problem].flat() }]
     }
     return [key, merge(child, defaults[key] as Readonly<Record<string, unknown>>, raw[key], at(key))]
   })

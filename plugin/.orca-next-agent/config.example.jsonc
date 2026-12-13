@@ -142,5 +142,40 @@
     // Show a text box under the buttons. Its text goes to the terminal followed by Enter, as if you
     // typed it there. Needs answers.enabled.
     "reply": true
+  },
+
+  "rules": {
+    // boolean. Default: false.
+    // Apply the rules in "list" to every tool call an agent in an Orca terminal announces (the
+    // agent.tool.before hook). Off, or with an empty list, the plugin refuses and approves nothing.
+    "enabled": false,
+
+    // array of rules. Default: [] (no rules).
+    // Each rule:
+    //   "action": "approve" | "deny"   required.
+    //   "tool":   string               required. The tool's exact name: "Bash", "Edit", "Write", ...
+    //   "agent":  string               optional. Only calls from this agent ("claude", "codex", ...).
+    //   "match":  string               optional. A JavaScript regular expression (case-sensitive),
+    //                                  tested against the call's one-line summary: Bash shows
+    //                                  Bash `<command>`, Edit and Write show "Edit <path>", other
+    //                                  tools "<Tool> <input as JSON>". Without "match" the rule takes
+    //                                  every call of that tool. In JSON, write a backslash as "\\".
+    //   "reason": string               optional, deny only. What the agent is told. Default:
+    //                                  "Refused by a Next Agent rule (<tool> matching /<match>/)".
+    //   "answer": string               optional, approve only. The label of the answers.buttons
+    //                                  entry to press. Default: "Yes".
+    // A deny rule refuses the call at once: the agent sees the reason. Only Claude Code waits on the
+    // hook; other agents (Codex, Gemini, ...) only report their calls, so deny rules cannot stop
+    // them. An approve rule does not skip the agent's question: when the same terminal goes blocked
+    // or waiting within 5 s of the matched call, the plugin presses the answer button for you, once
+    // per call, and the panel shows "auto-approved: ..." for a minute. Never for paired-host panes.
+    // When a deny rule and an approve rule both match, deny wins. A rule with a bad field or a
+    // "match" that is not a valid regular expression is reported and skipped; the others stay.
+    // Examples. Anchor approve patterns with ^ and $ so that "npm test && rm -rf ~" does not match:
+    //   { "action": "deny", "tool": "Bash", "match": "git push (.* )?(--force|-f)[ `]",
+    //     "reason": "No force pushes; push a new branch instead." },
+    //   { "action": "approve", "tool": "Bash", "match": "^Bash `npm test`$" },
+    //   { "action": "approve", "agent": "claude", "tool": "Read" }
+    "list": []
   }
 }

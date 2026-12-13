@@ -290,3 +290,22 @@ test('answer buttons and the reply box type into local agents; paired-host cards
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+test('calls approve rules answered show as auto-approved until a post drops them', async () => {
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [], snoozed: [], autoApproved: [{ title: 'live', summary: 'Bash `npm test`', answer: 'Yes', at: 1 }] },
+      'config.get': DEFAULT_CONFIG,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  const item = view.find({ testId: 'approved:1:live' })
+  assert.equal(item?.props.title, 'auto-approved: Bash `npm test`')
+  assert.equal(item?.props.description, 'live · pressed Yes')
+  await view.post('queue.changed', { rows: [], snoozed: [] })
+  assert.equal(view.find({ testId: 'approved:1:live' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

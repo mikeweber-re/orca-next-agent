@@ -264,6 +264,20 @@ export default function Panel() {
           </Stack>
         ))
       )}
+      {(current?.autoApproved ?? []).length > 0 && (
+        <List label="Calls approve rules answered">
+          {(current?.autoApproved ?? []).map((done) => (
+            <ListItem
+              key={`approved:${done.at}:${done.title}`}
+              icon="check"
+              title={`auto-approved: ${done.summary}`}
+              description={`${done.title} · pressed ${done.answer}`}
+            >
+              <RelativeTime at={done.at} format="short" muted />
+            </ListItem>
+          ))}
+        </List>
+      )}
       {snoozed.length > 0 && (
         <Collapsible title={`Snoozed (${snoozed.length})`} defaultOpen={false}>
           <List label="Snoozed agents">

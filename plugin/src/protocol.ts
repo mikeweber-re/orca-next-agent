@@ -32,8 +32,21 @@ export type SnoozedRow = PanelRow & {
   readonly until: number
 }
 
-/** The line and the snoozed agents, as `queue.get` answers and `queue.changed` posts. */
-export type PanelLine = { rows: PanelRow[]; snoozed: SnoozedRow[] }
+/** A call an approve rule answered by itself (see src/rules.ts), shown for a while. */
+export type AutoApprovedRow = {
+  readonly title: string
+  /** The call, e.g. "Bash `npm test`". */
+  readonly summary: string
+  /** The button pressed. */
+  readonly answer: string
+  readonly at: number
+}
+
+/**
+ * The line and the snoozed agents, as `queue.get` answers and `queue.changed` posts, and the calls
+ * approve rules answered in the last minute, newest first (absent when none).
+ */
+export type PanelLine = { rows: PanelRow[]; snoozed: SnoozedRow[]; autoApproved?: AutoApprovedRow[] }
 
 export type HoldAction = 'snooze' | 'unsnooze' | 'pin' | 'unpin'
 

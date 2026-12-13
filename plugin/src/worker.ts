@@ -21,16 +21,17 @@ import {
   type Waiting
 } from './queue'
 import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
-import type { HoldAction, PanelLine, StalledRow } from './protocol'
+import type { AutoApprovedRow, HoldAction, PanelLine, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, patchConfigText, type Config } from './config'
 import { hasMiss, namesFor, needsProjectList, toNames, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
-import { finishCall, forgetTerminal, rememberCall, type PendingCalls } from './pending'
+import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 import { answerTarget } from './answer'
+import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
 import { cleanPreview, keepKeys, keysToRead, readLines, type Preview } from './preview'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 
@@ -46,6 +47,8 @@ const MAX_BACKOFF_MS = 120_000
 const DROP_AFTER_FAILURES = 2
 /** A press waits this long at most for a paired-host poll, so a slow or sleeping host never holds up a jump. */
 const PRESS_WAIT_MS = 250
+/** How long the panel shows an automatic approval. */
+const AUTO_APPROVED_SHOW_MS = 60_000
 /** A pane whose workspace the name cache lacks reads `workspace.list` again, at most this often. */
 const NAME_MISS_EVERY_MS = 10_000
 
@@ -157,6 +160,10 @@ export const makeWorker = (deps: Deps): Worker => {
     let config: Config = DEFAULT_CONFIG
     /** The tool call each terminal's agent announced and has not finished (`pendingTool`). */
     let pending: PendingCalls = new Map()
+    /** Calls an approve rule matched, by terminal id, until their pane asks (`rules`). */
+    let candidates: ReadonlyMap<string, Candidate> = new Map()
+    /** Automatic approvals, newest first, for the panel. */
+    let approved: readonly AutoApprovedRow[] = []
     /** Stats writes run one after another, so two finished waits never overwrite each other's day. */
     let saving: Promise<void> = Promise.resolve()
 
@@ -279,7 +286,12 @@ export const makeWorker = (deps: Deps): Worker => {
     let previews: ReadonlyMap<string, Preview> = new Map()
     const reading = new Set<string>()
 
-    const panelLine = (): PanelLine => toLine(queue, holds, deps.now(), pending, config.preview.enabled ? previews : undefined, names)
+    const panelLine = (): PanelLine => {
+      const now = deps.now()
+      const recent = approved.filter((a) => now - a.at < AUTO_APPROVED_SHOW_MS)
+      const base = toLine(queue, holds, now, pending, config.preview.enabled ? previews : undefined, names)
+      return recent.length > 0 ? { ...base, autoApproved: [...recent] } : base
+    }
 
     const postRows = (): void => {
       if (!config.panel.enabled) return
@@ -331,6 +343,26 @@ export const makeWorker = (deps: Deps): Worker => {
             postRows()
           })
       })
+    }
+
+    /**
+     * Presses an approve rule's button in the pane that just asked about the call it matched. This
+     * machine's panes only (`answerTarget`); logs every answer and shows it in the panel for a minute.
+     */
+    const autoApprove = async (terminalId: string, candidate: Candidate): Promise<void> => {
+      const target = answerTarget(queue, terminalId)
+      if (!target.ok) return orca.log(`rules: no auto approval for ${candidate.summary} (${target.message})`)
+      const button = approvalButton(config.answers.buttons, candidate.rule)
+      if (!button) return orca.log(`rules: no answers.buttons entry named "${candidate.rule.answer ?? 'Yes'}"; ${candidate.summary} left for you`)
+      try {
+        const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text: button.text, enter: button.enter })
+        orca.log(`rules: auto-approved ${candidate.summary} in ${target.label} with "${button.label}" accepted=${accepted}`)
+        if (!accepted) return
+        approved = [{ title: target.label, summary: candidate.summary, answer: button.label, at: deps.now() }, ...approved].slice(0, 20)
+        schedule(() => postRows(), AUTO_APPROVED_SHOW_MS + 1)
+      } catch (error) {
+        orca.log(`rules: auto approval of ${candidate.summary} failed (${errorText(error)})`)
+      }
     }
 
     const refreshStatusBar = async (): Promise<void> => {
@@ -628,6 +660,13 @@ export const makeWorker = (deps: Deps): Worker => {
       const wasInLine = event.terminalId !== undefined && queue.has(event.terminalId)
       setQueue(applyEvent(queue, event, await readIncludeDone(orca)))
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
+      // Status events come from this machine's agents only; paired hosts are polled.
+      const candidate = event.terminalId ? candidates.get(event.terminalId) : undefined
+      if (config.rules.enabled && event.terminalId && approveDue(candidate, effectiveState(event).state, deps.now())) {
+        // Once per call: forgotten before typing, so a second blocked event does not answer again.
+        candidates = forgetTerminal(candidates, event.terminalId)
+        await autoApprove(event.terminalId, candidate)
+      }
       // The session runs again somewhere: it is no longer stalled.
       if (event.sessionId) stalled = dropSession(stalled, event.sessionId)
       await learnKind(event.terminalId, event.workspaceListId)
@@ -728,6 +767,7 @@ export const makeWorker = (deps: Deps): Worker => {
         }
         if (!next.resume.enabled) stalled = new Map()
         if (!next.pendingTool.enabled) pending = new Map()
+        if (!next.rules.enabled) candidates = new Map()
         // Another line count or cleanup, or previews back on: read every pane again.
         const { lines, cleanup, enabled } = next.preview
         if (lines !== config.preview.lines || cleanup !== config.preview.cleanup || (enabled && !config.preview.enabled)) previews = new Map()
@@ -823,8 +863,22 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     })
 
-    // Observe only: always pass the call on unchanged, at once. Only Claude Code waits on this hook.
+    // Passes the call on unchanged, at once, unless a deny rule refuses it. Only Claude Code waits on this hook.
     orca.hooks.on('agent.tool.before', (event, next) => {
+      const rule = config.rules.enabled ? decide(config.rules.list, { agent: event.agent, tool: event.tool, summary: ruleSummary(event.tool, event.input) }) : null
+      if (rule?.action === 'deny') {
+        orca.log(`rules: denied ${event.agent} ${formatToolCall(event.tool, event.input)} (${denyReason(rule)})`)
+        return { deny: denyReason(rule) }
+      }
+      if (rule?.action === 'approve' && event.terminalId) {
+        candidates = new Map([
+          ...candidates,
+          [event.terminalId, { summary: formatToolCall(event.tool, event.input), at: deps.now(), rule, ...(event.callId ? { callId: event.callId } : {}) }]
+        ])
+      } else if (event.terminalId) {
+        // A newer call on that terminal no rule approves: the older approval must not answer its question.
+        candidates = forgetTerminal(candidates, event.terminalId)
+      }
       if (config.pendingTool.enabled) {
         pending = rememberCall(pending, event)
         postRows()
@@ -833,6 +887,7 @@ export const makeWorker = (deps: Deps): Worker => {
     })
     orca.hooks.on('agent.tool.after', (event, next) => {
       pending = finishCall(pending, event)
+      candidates = finishCall(candidates, event)
       postRows()
       return next(event)
     })

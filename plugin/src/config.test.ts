@@ -112,3 +112,21 @@ test('answers.buttons keeps the default list when it is not an array or an item 
   assert.deepEqual(badItem.config.answers.buttons, DEFAULT_CONFIG.answers.buttons)
   assert.deepEqual(badItem.problems, ['answers.buttons[1]: expected { label: non-empty string, text: string, enter: boolean }'])
 })
+
+test('rules are off with no rules by default; bad rules and invalid regexes are reported and skipped', () => {
+  assert.deepEqual(DEFAULT_CONFIG.rules, { enabled: false, list: [] })
+  const good = { action: 'deny', tool: 'Bash', match: 'git push --force', reason: 'no' }
+  const { config, problems } = parseConfig({
+    rules: { enabled: true, list: [good, { action: 'approve', tool: 'Bash', match: '(' }, { action: 'allow', tool: 'Bash' }, 'x'] }
+  })
+  assert.deepEqual(config.rules, { enabled: true, list: [good] })
+  assert.equal(problems.length, 3)
+  assert.ok(problems[0].startsWith('rules.list[1]: match: not a valid regular expression'))
+  assert.ok(problems[0].endsWith('; rule skipped'))
+  assert.deepEqual(problems.slice(1), [
+    'rules.list[2]: action: expected "approve" or "deny", got "allow"; rule skipped',
+    'rules.list[3]: expected an object; rule skipped'
+  ])
+  assert.deepEqual(parseConfig({ rules: { list: {} } }).problems, ['rules.list: expected an array, got object'])
+  assert.equal(patchConfigText('{}', { rules: { list: [{ action: 'deny', tool: 'Bash', match: '[' }] } }).ok, false)
+})

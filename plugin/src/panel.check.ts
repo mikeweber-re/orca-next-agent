@@ -94,5 +94,15 @@ export default defineCheck({
   stats: { storage: { [storageKey(at)]: [wait('REN-1', 4), wait('REN-2', 12.5), wait('REN-1', 2), wait('docs', 1)] } },
   byWorkspace: groupedBy('workspace'),
   byProject: groupedBy('project'),
-  flat: groupedBy('none')
+  flat: groupedBy('none'),
+  autoApproved: {
+    requests: {
+      'config.get': DEFAULT_CONFIG,
+      'queue.get': {
+        rows: grouped.slice(0, 2),
+        snoozed: [],
+        autoApproved: [{ title: 'Run the e2e suite', summary: 'Bash `npm test`', answer: 'Yes', at: ago(0.5) }]
+      }
+    }
+  }
 })

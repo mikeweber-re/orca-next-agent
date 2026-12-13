@@ -224,6 +224,49 @@ No is Esc, not a digit, because Claude numbers No 3 or 4 depending on the menu. 
 - `answers.enabled: false` hides the buttons and the box and the worker refuses `queue.answer`;
   `answers.reply: false` hides only the box.
 
+## Approve and deny rules (since 0.5.12, off by default)
+
+Rules in the client config refuse or answer tool calls by themselves. `rules.enabled` is `false`
+and `rules.list` is empty by default: the plugin approves nothing without a rule you wrote.
+
+```json
+"rules": {
+  "enabled": true,
+  "list": [
+    { "action": "deny", "tool": "Bash", "match": "git push (.* )?(--force|-f)[ `]", "reason": "No force pushes; push a new branch instead." },
+    { "action": "approve", "tool": "Bash", "match": "^Bash `npm test`$" },
+    { "action": "approve", "agent": "claude", "tool": "Read", "answer": "Yes, always" }
+  ]
+}
+```
+
+- A rule takes a call when `tool` is the tool's exact name, `agent` (optional) is the hook's agent
+  (`claude`, `codex`, ...), and `match` (optional, a JavaScript regular expression,
+  case-sensitive) finds a match in the call's one-line summary. The summary is the one the panel
+  shows ("wants to run: ..."), without its 80-character cap: Bash `<command>` with whitespace
+  collapsed, "Edit <path>", "Write <path>", or "<Tool> <input as JSON>". Without `match` a rule
+  takes every call of that tool.
+- Anchor approve patterns with `^` and `$`: `npm test` alone also matches
+  `npm test && rm -rf ~`.
+- Deny wins: when a deny rule and an approve rule both take a call, the call is refused.
+- A deny rule makes the `agent.tool.before` hook return `{ deny: reason }`, so the agent sees
+  `reason` (default "Refused by a Next Agent rule (<tool> matching /<match>/)") and does not run
+  the call. Only Claude Code waits on the hook. Other agents only report their calls, so Orca
+  ignores the refusal and their calls run; deny rules cannot stop them.
+- The hook cannot approve a call: the agent still asks you. So an approve rule remembers the call
+  for its terminal, and when that same terminal goes `blocked` or `waiting` within 5 s, the worker
+  types the answer button into it with host `terminal.sendText`: the `answers.buttons` entry
+  labelled `answer`, or "Yes" (`1` with the default buttons). Once per call. A newer call on that
+  terminal that no approve rule takes, the call finishing (`agent.tool.after`), or more than 5 s
+  passing cancels it. A label no button has leaves the question for you (logged).
+- Never for paired-host panes: status events and the hook only come from this machine, and
+  `src/answer.ts` refuses paired panes as for the panel buttons.
+- The worker logs every refusal and every automatic answer (`rules: ...`), and the panel lists
+  each automatic answer as "auto-approved: <call>" for a minute.
+- A rule with a missing or bad field, an unknown key, or a `match` that is not a valid regular
+  expression is reported by the config parser and skipped; the other rules stay.
+- `src/rules.ts` holds the matching (pure, unit-tested).
+
 ## Snooze and pin (since 0.5.5)
 
 Each agent in the panel has a Snooze button and a Pin button.
@@ -300,6 +343,8 @@ default.
 | `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on each local agent's card (see Answer from the panel). |
 | `answers.buttons` | array of `{ label: string; text: string; enter: boolean }` | Yes `1`, Yes, always `2`, No Esc, none with Enter | The buttons, in order. `text` is typed as is; `enter: true` presses Enter after it. Not an array, or one bad item, keeps the default list (logged). |
 | `answers.reply` | boolean | `true` | Show a text box that types its text and presses Enter. |
+| `rules.enabled` | boolean | `false` | Apply `rules.list` (see Approve and deny rules). |
+| `rules.list` | array of `{ action: "approve" \| "deny"; agent?: string; tool: string; match?: string; reason?: string; answer?: string }` | `[]` | Approve and deny rules; deny wins. A bad rule or invalid `match` regex is logged and skipped. |
 | `preview.cleanup` | boolean | `true` | Drop agent chrome from the preview; a finished turn shows the agent's last message (see Readable previews). |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
