@@ -91,7 +91,8 @@ test('the text names the agent, its state, how long and where', () => {
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
   listAgents: async () => [],
-  reveal: async () => ({ ok: false, reason: 'no paired hosts' })
+  reveal: async () => ({ ok: false, reason: 'no paired hosts' }),
+  readTail: async () => null
 }
 
 /** Status events need a positive time. */

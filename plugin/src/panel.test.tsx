@@ -157,7 +157,7 @@ test('the collapsed Today section sums the waits that ended today, and goes away
   const wait = (title: string, duration: number) => ({ title, workspace: 'w', state: 'waiting', start: now - duration, end: now, duration })
   const host = mockHost({
     storage: { [key]: [wait('a', 60_000), wait('b', 180_000), wait('a', 120_000)] },
-    requests: { 'queue.get': { rows: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } }
+    requests: { 'queue.get': { rows: [], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } }
   })
   const view = await mount(panel, { host })
   await view.settled()

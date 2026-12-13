@@ -6,6 +6,10 @@ import { memoryConfigFiles } from './config-files'
 import type { PanelRow } from './protocol'
 import type { RemoteHosts, RevealResult } from './reveal'
 import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type StatusEvent } from './queue'
+import type { PanelLine } from './protocol'
+
+/** The fields of a statusBar.update call these tests read. */
+type StatusUpdate = { id: string; text?: string; visible?: boolean }
 
 const ev = (paneKey: string, state: StatusEvent['state'], at: number, extra: Partial<StatusEvent> = {}): StatusEvent => ({
   workspaceId: `ws-${paneKey}`,
@@ -115,7 +119,7 @@ const liveHost = (storage: Record<string, never[]> = {}) =>
       'terminal.focus': { focused: true },
       'terminal.sendText': { accepted: true },
       'workspace.open': { opened: true },
-      'terminal.read': ({ terminalId }) => ({ lines: [`\u001b[1m${terminalId} asks\u001b[0m`, ''], truncated: false })
+      'terminal.read': ({ terminalId }: { terminalId: string }) => ({ lines: [`\u001b[1m${terminalId} asks\u001b[0m`, ''], truncated: false })
     }
   })
 
@@ -160,7 +164,7 @@ test('the command opens the workspace when the tab reveal and focus fail, or the
   assert.deepEqual(worker.host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
   assert.deepEqual(reveal.calls, ['term_a'])
   assert.ok(worker.logs.includes('activate tab term_a failed (runtime gone)'))
-  assert.ok(worker.host.callsOf('statusBar.update').length >= 2)
+  assert.ok((worker.host.callsOf('statusBar.update') as StatusUpdate[]).length >= 2)
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
@@ -213,7 +217,7 @@ test('config.json: written with the defaults when missing, hides what it turns o
   await new Promise((r) => setTimeout(r, 20))
   assert.deepEqual(JSON.parse(file.text() ?? ''), DEFAULT_CONFIG)
   assert.deepEqual(await worker.request('config.get'), DEFAULT_CONFIG)
-  const visible = (id: string): unknown => worker.host.callsOf('statusBar.update').filter((c) => c.id === id).at(-1)?.visible
+  const visible = (id: string): unknown => (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((c) => c.id === id).at(-1)?.visible
   assert.equal(visible('needs-you'), true)
   assert.equal(visible('auto-next'), true)
 
@@ -233,7 +237,7 @@ test('config.json: written with the defaults when missing, hides what it turns o
   file.change('{ not json')
   await new Promise((r) => setTimeout(r, 20))
   assert.ok(worker.logs.some((l) => l.includes('config.json is not valid JSON')))
-  assert.equal(worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload.rows.length, 2)
+  assert.equal((worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload as PanelLine | undefined)?.rows.length, 2)
   assert.equal(visible('needs-you'), true)
 
   await worker.deactivate()
@@ -304,7 +308,7 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
   await new Promise((r) => setTimeout(r, 20))
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'waiting', receivedAt: 4 })
-  const badge = (): unknown => worker.host.callsOf('statusBar.update').filter((c) => c.id === 'needs-you').at(-1)?.text
+  const badge = (): unknown => (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((c) => c.id === 'needs-you').at(-1)?.text
 
   assert.deepEqual(await worker.request('queue.hold', { key: 'term_old', action: 'snooze' }), { ok: true, message: 'Snoozed old for 10 min' })
   assert.equal(badge(), '1 agent needs you')
@@ -322,7 +326,7 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
   await new Promise((r) => setTimeout(r, 20))
   assert.equal(badge(), '2 agents need you')
   assert.deepEqual((await worker.request('queue.get')).rows.map((r) => [r.key, r.pinned ?? false]), [['term_live', true], ['term_old', false]])
-  assert.deepEqual(worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload.snoozed, [])
+  assert.deepEqual((worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload as PanelLine | undefined)?.snoozed, [])
 
   // Turned off in config.json: holds are cleared and refused.
   file.change(JSON.stringify({ snooze: { enabled: false }, pin: { enabled: false } }))
@@ -469,7 +473,7 @@ test('a waiting agent whose terminal closes becomes stalled, leaves the line, an
     ]
   })
   assert.deepEqual(worker.posts.filter((p) => p.event === 'stalled.changed').at(-1)?.payload, await worker.request('stalled.get'))
-  const badge = worker.host.callsOf('statusBar.update').filter((c) => c.id === 'needs-you').at(-1)
+  const badge = (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((c) => c.id === 'needs-you').at(-1)
   assert.equal(badge?.visible, false)
 
   assert.deepEqual(await worker.request('stalled.resume', { key: 'term_x' }), { message: 'Orca did not say which agent x is, so it cannot be resumed' })
