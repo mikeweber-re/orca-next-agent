@@ -1,9 +1,8 @@
-// Finds `.orca-next-agent/` and reads, writes and watches its `config.json`. The worker takes this
+// Reads, writes and watches `~/.orca-next-agent/config.json`. The worker takes this
 // through `Deps.configFiles`, so tests use `memoryConfigFiles` instead of the disk.
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 
 export const CONFIG_DIR_NAME = '.orca-next-agent'
 const FILE = 'config.json'
@@ -11,7 +10,7 @@ const FILE = 'config.json'
 const WATCH_DEBOUNCE_MS = 200
 
 export type ConfigFiles = {
-  /** Where the config lives, and how it was found, for the log. */
+  /** Where the config lives, for the log. */
   readonly describe: string
   /** The file's text, or null when it does not exist. */
   read: () => string | null
@@ -20,33 +19,22 @@ export type ConfigFiles = {
   watch: (onChange: () => void) => () => void
 }
 
-/** What the transpiled worker module tells about its own location. */
-export type ModuleLocation = { readonly metaUrl?: string; readonly dirname?: string; readonly filename?: string }
-
 /**
- * The plugin folder: the first candidate folder (the module's folder, then its parent) holding
- * `orca-plugin.json`. Null when the module does not say where it is.
+ * The real file, `~/.orca-next-agent/config.json`. Not in the plugin folder: Orca hashes every file
+ * there and an installed plugin whose hash changed fails to start ("content hash mismatch") until
+ * it is approved again, so a generated or edited config.json there would stop the plugin.
  */
-export const findPluginDir = (where: ModuleLocation, isPluginDir: (dir: string) => boolean): string | null => {
-  const fromMeta = where.metaUrl?.startsWith('file:') ? dirname(fileURLToPath(where.metaUrl)) : undefined
-  const moduleDirs = [where.dirname, where.filename && dirname(where.filename), fromMeta].filter((d): d is string => Boolean(d))
-  return moduleDirs.flatMap((d) => [d, dirname(d)]).find(isPluginDir) ?? null
-}
-
-/** The real files: inside the plugin folder when it can be found, else `~/.orca-next-agent/`. */
-export const nodeConfigFiles = (where: ModuleLocation): ConfigFiles => {
-  const pluginDir = findPluginDir(where, (d) => existsSync(join(d, 'orca-plugin.json')))
-  const dir = pluginDir ? join(pluginDir, CONFIG_DIR_NAME) : join(homedir(), CONFIG_DIR_NAME)
+export const nodeConfigFiles = (dir: string = join(homedir(), CONFIG_DIR_NAME)): ConfigFiles => {
   const path = join(dir, FILE)
-  const seen = `import.meta.url=${where.metaUrl ?? '-'} __dirname=${where.dirname ?? '-'} __filename=${where.filename ?? '-'}`
   return {
-    describe: `${path} (${pluginDir ? 'plugin folder' : 'plugin folder not found, home fallback'}; ${seen})`,
+    describe: path,
     read: () => (existsSync(path) ? readFileSync(path, 'utf8') : null),
     write: (text) => {
       mkdirSync(dir, { recursive: true })
       writeFileSync(path, text)
     },
     watch: (onChange) => {
+      mkdirSync(dir, { recursive: true })
       let timer: ReturnType<typeof setTimeout> | undefined
       // The folder, not the file: an editor that saves by rename replaces the file a file watch holds.
       const watcher = watch(dir, (_event: string, name: unknown) => {

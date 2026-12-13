@@ -21,7 +21,7 @@ declare module 'orca' {
     'queue.jump': { input: { key: string }; output: { message: string } }
     /** Same as the `next` command. */
     'queue.next': { output: { message: string } }
-    /** The client config in use (`.orca-next-agent/config.json` over the defaults). */
+    /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
     'config.get': { output: Config }
   }
   interface PluginPanelEvents {

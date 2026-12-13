@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
 import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText } from './config'
-import { findPluginDir } from './config-files'
 
 /** Drops `//` and `/* *\/` comments outside strings: enough JSONC for the example file. */
 const stripComments = (text: string): string =>
@@ -49,13 +48,4 @@ test('a file that is not an object or not JSON keeps every default', () => {
   assert.deepEqual(broken.config, DEFAULT_CONFIG)
   assert.equal(broken.problems.length, 1)
   assert.ok(broken.problems[0].startsWith('config.json is not valid JSON'))
-})
-
-test('the plugin folder is found from __dirname, __filename or import.meta.url, else null', () => {
-  const isPlugin = (d: string): boolean => d === '/p'
-  assert.equal(findPluginDir({ dirname: '/p/src' }, isPlugin), '/p')
-  assert.equal(findPluginDir({ filename: '/p/src/worker.ts' }, isPlugin), '/p')
-  assert.equal(findPluginDir({ metaUrl: 'file:///p/src/worker.ts' }, isPlugin), '/p')
-  assert.equal(findPluginDir({ metaUrl: 'orca-plugin://x/worker.ts' }, isPlugin), null)
-  assert.equal(findPluginDir({}, isPlugin), null)
 })

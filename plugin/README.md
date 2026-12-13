@@ -118,12 +118,13 @@ armed pane and its timer.
 
 ## Client config (since 0.5.0)
 
-`.orca-next-agent/config.json` in this folder turns parts of the plugin on and off. The worker
+`~/.orca-next-agent/config.json` (in your home folder, since 0.5.1) turns parts of the plugin on
+and off. The worker
 writes it with every default on first run, reads it at every start, and applies a change as soon
 as you save it (no reload). Leave a key out to keep its default. A wrong type, a value outside its
 allowed list, or an unknown key keeps the default for that key and is logged (`orca plugin logs
-local.next-agent`); a broken file never stops the plugin. `config.json` is gitignored.
-`.orca-next-agent/config.example.jsonc` lists every option with its type, allowed values and
+local.next-agent`); a broken file never stops the plugin.
+`.orca-next-agent/config.example.jsonc` in this folder lists every option with its type, allowed values and
 default.
 
 | Key | Type | Default | What it does |
@@ -135,19 +136,19 @@ default.
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 
-The worker finds the plugin folder from its own module path (`__dirname`, `__filename` or
-`import.meta.url`, whichever Orca's transpiled worker has) and logs the path at start
-(`config: <path> (...)`). If it can't find the folder it uses `~/.orca-next-agent/config.json`.
+The worker logs the path at start (`config: <path>`).
 `src/config.ts` holds the shape, the defaults and the parser (pure, unit-tested);
 `src/config-files.ts` reads, writes and watches the file. Panels read the config with `config.get`
 and hear `config.changed`.
 
-Orca hashes every file in this folder, `config.json` included (`orca plugin inspect .` counts
-it). For a development folder that does not matter: Orca says later edits run without asking
-again, and in 1.4.308 it restarts the worker when any file in the folder changes, so a save to
-`config.json` applies through that restart before the worker's own watcher fires. The watcher
-(`fs.watch` on the folder, 200 ms debounce, stopped in `deactivate`) is what applies a save
-when Orca does not restart the worker. Not tried with an installed (non-dev) copy of the plugin.
+The file is outside the plugin folder on purpose. Orca hashes every file in the plugin folder
+except `.git` (`orca plugin inspect .` changed from `1bc17b60…` to `c0236bcf…` when only a
+`config.json` there changed), the approval fingerprint is bound to that hash, and an installed
+plugin's worker re-hashes its folder at start and refuses to run on "content hash mismatch"
+(Orca 1.4.308's bundle). No ignore file or files list excludes a file from the hash. In 0.5.0 the
+file lived in `plugin/.orca-next-agent/`, which would have stopped an installed copy after its
+first start; that old file, if present, is no longer read. The worker watches the home folder
+(`fs.watch`, 200 ms debounce, stopped in `deactivate`), so a save applies without a reload.
 
 ## Develop
 
@@ -157,6 +158,6 @@ orca plugin test .
 orca plugin dev watch .    # loads this folder into Orca (asks for approval); Ctrl-C unloads it
 ```
 
-Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`, `shortcuts`. Everything else: `.orca-next-agent/config.json` (see Client config).
+Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`, `shortcuts`. Everything else: `~/.orca-next-agent/config.json` (see Client config).
 
 Keep `.orca/` (typings from `orca plugin types`) out of this folder; see the top README.

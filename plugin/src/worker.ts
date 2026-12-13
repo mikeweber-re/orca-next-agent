@@ -23,7 +23,7 @@ import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab
 import type { PanelRow } from './protocol'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from './config'
-import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles, type ModuleLocation } from './config-files'
+import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 
 const STATUS_ID = 'needs-you'
 const AUTO_ID = 'auto-next'
@@ -89,7 +89,7 @@ export type Deps = {
   now: () => number
   /** Timer for the auto jump; tests pass one they fire by hand. Defaults to `setTimeout`. */
   schedule?: Schedule
-  /** `.orca-next-agent/config.json`. Defaults to an in-memory file holding the defaults. */
+  /** `~/.orca-next-agent/config.json`. Defaults to an in-memory file holding the defaults. */
   configFiles?: ConfigFiles
 }
 
@@ -534,22 +534,13 @@ export const makeWorker = (deps: Deps): Worker => {
   }
 }
 
-// What Orca's transpiled worker module knows about its own file; `nodeConfigFiles` logs all three.
-declare const __dirname: string | undefined
-declare const __filename: string | undefined
-const here: ModuleLocation = {
-  metaUrl: typeof import.meta === 'object' ? import.meta.url : undefined,
-  dirname: typeof __dirname === 'string' ? __dirname : undefined,
-  filename: typeof __filename === 'string' ? __filename : undefined
-}
-
 const worker = makeWorker({
   revealTab,
   preloadReveal,
   remote: remoteHosts,
   pollMs: POLL_MS,
   now: Date.now,
-  configFiles: nodeConfigFiles(here)
+  configFiles: nodeConfigFiles()
 })
 
 export default worker.activate

@@ -1,9 +1,9 @@
-// The client config in `.orca-next-agent/config.json`: its shape, defaults and a forgiving parser.
+// The client config in `~/.orca-next-agent/config.json`: its shape, defaults and a forgiving parser.
 // Pure: no file access here (see src/config-files.ts). Orca Settings keep `includeDone`, `autoNext`
 // and `shortcuts`; this file holds everything else.
 //
 // Adding an option: add it to `Config`, `DEFAULT_CONFIG` and `SPEC`, and document it in
-// `.orca-next-agent/config.example.jsonc` (src/config.test.ts checks the example parses to exactly
+// `plugin/.orca-next-agent/config.example.jsonc` (src/config.test.ts checks the example parses to exactly
 // `DEFAULT_CONFIG`).
 
 export type Config = {

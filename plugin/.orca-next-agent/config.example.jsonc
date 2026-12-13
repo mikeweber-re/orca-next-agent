@@ -1,6 +1,7 @@
 // Every Next Agent client option, with its default. Documentation only: the plugin never reads
-// this file. It reads config.json next to it (written with these defaults on first run).
-// config.json is plain JSON: no comments there. Leave a key out to keep its default.
+// this file. The live file is ~/.orca-next-agent/config.json in your home folder (written with
+// these defaults on first run), not a file in the plugin folder. It is plain JSON: no comments
+// there. Leave a key out to keep its default.
 //
 // Orca Settings (under the plugin) keep includeDone, autoNext and shortcuts; this file holds the rest.
 {

@@ -13,7 +13,7 @@ The script is not bound to anything.
 | Agents on paired Orca hosts | Yes: polled every 5 s, same badge, revealed with the host id (since 0.2.2) | No |
 | Auto jump after you answer | Yes, off by default; `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS) or the status bar item toggles it (since 0.3.0) | No |
 | Sidebar panel | Yes: everyone in line with wait time, click to jump, auto jump switch (since 0.4.0) | No |
-| Client config file | Yes: `plugin/.orca-next-agent/config.json` turns the status bar items and the panel on and off, applied on save (since 0.5.0) | No |
+| Client config file | Yes: `~/.orca-next-agent/config.json` turns the status bar items and the panel on and off, applied on save (since 0.5.0; in the home folder since 0.5.1) | No |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

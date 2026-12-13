@@ -21,7 +21,7 @@ import type { PanelRow } from './protocol'
 /** null until the worker first answers. */
 const rows = atom<readonly PanelRow[] | null>(null)
 const auto = atom(false)
-/** `panel.enabled` from `.orca-next-agent/config.json`; on until the worker says otherwise. */
+/** `panel.enabled` from `~/.orca-next-agent/config.json`; on until the worker says otherwise. */
 const enabled = atom(true)
 /** What the last jump did, when it did not simply work. */
 const note = atom<string | null>(null)
@@ -50,7 +50,7 @@ export default function Panel() {
       <EmptyState
         icon="settings"
         title="Next Agent panel is turned off"
-        description="Set panel.enabled to true in .orca-next-agent/config.json to show who is waiting."
+        description="Set panel.enabled to true in ~/.orca-next-agent/config.json to show who is waiting."
       />
     )
   }
