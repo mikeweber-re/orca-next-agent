@@ -26,8 +26,9 @@ export type Armed = {
   /** Set for a paired host's pane, whose states come from polls, not events. */
   readonly hostId: string | undefined
   /**
-   * The workspace you were in when it was armed. `undefined` until known: a paired host's pane
-   * names no local workspace, so it is learned from the first focus report after the jump.
+   * The workspace you were in when it was armed, as `workspace.readContext` names it. `undefined`
+   * until known (a paired host's pane, or an event without `workspaceListId`): it is learned from
+   * the first focus report after the jump.
    */
   readonly workspaceId: string | null | undefined
   /** Its last resting state. Only blocked or waiting lets a switch to working start the timer. */
@@ -40,7 +41,9 @@ export const arm = (target: Waiting, key: string, now: number): Armed => ({
   paneKey: target.paneKey,
   terminalId: target.terminalId,
   hostId: target.remote?.hostId,
-  workspaceId: target.remote ? undefined : target.workspaceId,
+  // Compared with `workspace.changed` / `workspace.readContext`, so it must be the list id: a status
+  // event's `workspaceId` never matches those, which let go of every pane right after the jump.
+  workspaceId: target.remote ? undefined : target.workspaceListId,
   priorState: target.state,
   at: now
 })

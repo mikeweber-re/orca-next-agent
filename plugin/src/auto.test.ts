@@ -9,7 +9,8 @@ import { makeWorker, type Schedule } from './worker'
 
 const waiting = (extra: Partial<Waiting> = {}): Waiting => ({
   paneKey: 'tab:leaf',
-  workspaceId: 'w',
+  workspaceId: 'raw-w',
+  workspaceListId: 'w',
   terminalId: 'term_a',
   title: 'a',
   state: 'waiting',
@@ -118,8 +119,9 @@ const localSetup = (opts: { autoNext?: boolean; focused?: string } = {}) => {
 
 type Mounted = Awaited<ReturnType<typeof mountWorker>>
 
-const status = (worker: Mounted, pane: string, state: 'working' | 'waiting' | 'blocked' | 'done', at: number, workspaceId = 'w') =>
-  worker.emit('agent.status.changed', { workspaceId, paneKey: pane, terminalId: `term_${pane}`, title: pane, state, receivedAt: at })
+// As Orca sends it: `workspaceId` is a different string from the list id that focus reports use.
+const status = (worker: Mounted, pane: string, state: 'working' | 'waiting' | 'blocked' | 'done', at: number, workspaceListId = 'w') =>
+  worker.emit('agent.status.changed', { workspaceId: `raw-${workspaceListId}`, workspaceListId, paneKey: pane, terminalId: `term_${pane}`, title: pane, state, receivedAt: at })
 
 const autoItem = (worker: Mounted): { text?: string } | undefined =>
   worker.host.callsOf('statusBar.update').filter((c) => (c as { id: string }).id === 'auto-next').at(-1) as { text?: string } | undefined

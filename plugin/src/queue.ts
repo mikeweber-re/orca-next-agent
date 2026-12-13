@@ -6,6 +6,11 @@ type RestState = Exclude<AgentState, 'working'>
 export type Waiting = {
   readonly paneKey: string
   readonly workspaceId: string | null
+  /**
+   * The id `workspace.list`, `workspace.readContext` and `workspace.changed` give the pane's
+   * workspace. Status events name it `workspaceListId`; their `workspaceId` is a different string.
+   */
+  readonly workspaceListId?: string
   readonly terminalId: string | undefined
   readonly title: string | undefined
   readonly state: RestState
@@ -40,6 +45,7 @@ export type Queue = ReadonlyMap<string, Waiting>
 
 export type StatusEvent = {
   readonly workspaceId: string | null
+  readonly workspaceListId?: string
   readonly paneKey: string
   readonly terminalId?: string
   readonly title?: string
@@ -95,6 +101,7 @@ export const applyEvent = (queue: Queue, event: StatusEvent, includeDone: boolea
   next.set(key, {
     paneKey: event.paneKey,
     workspaceId: event.workspaceId ?? prior?.workspaceId ?? null,
+    workspaceListId: event.workspaceListId ?? prior?.workspaceListId,
     terminalId: event.terminalId ?? prior?.terminalId,
     title: event.title ?? prior?.title,
     state,
@@ -112,6 +119,8 @@ export const seed = (queue: Queue, workspaceId: string, agents: readonly ListedA
     next.set(a.terminalId, {
       paneKey: `seed:${a.terminalId}`,
       workspaceId,
+      // `workspace.list` ids are the ones focus reports use.
+      workspaceListId: workspaceId,
       terminalId: a.terminalId,
       title: a.title ?? undefined,
       state: a.state,
