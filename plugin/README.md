@@ -154,7 +154,6 @@ default.
 | `statusBar.autoJump` | boolean | `true` | Show the "Auto: on/off" item. Auto jump itself keeps working. |
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel row (see Pending tool call). |
-
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
 | `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |
 | `notify.onFirst` | boolean | `false` | Also notify when the line goes from empty to one agent. |
