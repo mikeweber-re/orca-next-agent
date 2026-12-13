@@ -5,6 +5,13 @@ waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished 
 after them only when the `includeDone` setting is on (off by default). Press again to cycle. A
 status bar item shows how many agents need you; click it to jump.
 
+The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
+jump order, with how long each has waited and the paired host for remote panes. Click a row to
+jump to that agent, or "Jump to next" to do what the shortcut does. Its switch turns auto jump on
+or off. `src/panel.tsx` draws it; `src/protocol.ts` types the worker requests it makes
+(`queue.get`, `queue.jump`, `queue.next`) and the `queue.changed` post the worker sends when the
+line changes.
+
 Every agent provider Orca tracks (Claude, Codex, Gemini, others) goes through the same rules: the
 queue reads Orca's state, never the provider name. Agents on paired Orca hosts (a paired Orca
 server, any number of them) count in the same badge and are jump targets like local ones (since

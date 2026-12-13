@@ -20,6 +20,7 @@ import {
   type Waiting
 } from './queue'
 import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
+import type { PanelRow } from './protocol'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 
 const STATUS_ID = 'needs-you'
@@ -43,6 +44,16 @@ type HostPoll = { readonly failures: number; readonly nextAt: number }
 
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
+
+/** The line as the panel draws it, in jump order. */
+export const toRows = (queue: Queue): PanelRow[] =>
+  ordered(queue).map((w) => ({
+    key: entryKey(w),
+    title: w.title ?? w.paneKey,
+    state: w.state,
+    since: w.since,
+    ...(w.remote ? { host: w.remote.hostId } : {})
+  }))
 
 const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
   // Off unless turned on: an idle Claude pane reports done after every turn, so done filled the queue with idle panes.
@@ -94,8 +105,19 @@ export const makeWorker = (deps: Deps): Worker => {
     let armed: Armed | null = null
     let cancelTimer: (() => void) | null = null
     let lastJumpAt = Number.NEGATIVE_INFINITY
+    /** What open panels last heard, so an unchanged line is not posted again. */
+    let posted = ''
+
+    const postRows = (): void => {
+      const rows = toRows(queue)
+      const sent = JSON.stringify(rows)
+      if (sent === posted) return
+      posted = sent
+      orca.panels.post('queue.changed', { rows })
+    }
 
     const refreshStatusBar = async (): Promise<void> => {
+      postRows()
       const { count, asking } = summary(queue)
       const keys = await readShortcuts(orca)
       await orca.host.call('statusBar.update', {
@@ -415,6 +437,14 @@ export const makeWorker = (deps: Deps): Worker => {
         orca.log(`${id}: shortcuts are off; key ignored`)
         return undefined
       }
+
+    orca.panels.handle('queue.get', () => ({ rows: toRows(queue) }))
+    orca.panels.handle('queue.next', async () => ({ message: await runNext() }))
+    orca.panels.handle('queue.jump', async ({ key }) => {
+      await prepareQueue()
+      const target = queue.get(key)
+      return { message: target ? await jumpTo(target) : 'That agent no longer needs you' }
+    })
 
     orca.commands.register('next', runNext)
     orca.commands.register('toggle-auto', runToggleAuto)

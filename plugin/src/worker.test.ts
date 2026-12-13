@@ -172,3 +172,28 @@ test('when the tab reveal fails it opens the workspace first, then focuses the p
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
+
+test('panels get the line in jump order, hear when it changes, and jump by key', async () => {
+  const reveal = fakeReveal({ ok: true })
+  const worker = await mountWorker(reveal.main, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
+  assert.deepEqual(await worker.request('queue.get'), {
+    rows: [
+      { key: 'term_old', title: 'old', state: 'waiting', since: 1 },
+      { key: 'term_live', title: 'live', state: 'blocked', since: 4 }
+    ]
+  })
+  assert.deepEqual(worker.posts.at(-1), { event: 'queue.changed', payload: await worker.request('queue.get') })
+  // The same line again is not posted again.
+  const count = worker.posts.length
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 9 })
+  assert.equal(worker.posts.length, count)
+
+  assert.deepEqual(await worker.request('queue.jump', { key: 'term_live' }), { message: 'Jumped to live (blocked)' })
+  assert.deepEqual(await worker.request('queue.jump', { key: 'nope' }), { message: 'That agent no longer needs you' })
+  assert.deepEqual(await worker.request('queue.next'), { message: 'Jumped to old (waiting)' })
+  assert.deepEqual(reveal.calls, ['term_live', 'term_old'])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
