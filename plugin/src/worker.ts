@@ -23,6 +23,7 @@ import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab
 import type { PanelRow } from './protocol'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from './config'
+import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 
@@ -92,7 +93,7 @@ export type Deps = {
   /** Poll interval for paired hosts (ms). 0 turns the timer off; presses still poll. */
   pollMs: number
   now: () => number
-  /** Timer for the auto jump; tests pass one they fire by hand. Defaults to `setTimeout`. */
+  /** Timer for the auto jump and long-wait notifications; tests pass one they fire by hand. Defaults to `setTimeout`. */
   schedule?: Schedule
   /** `~/.orca-next-agent/config.json`. Defaults to an in-memory file holding the defaults. */
   configFiles?: ConfigFiles
@@ -120,6 +121,49 @@ export const makeWorker = (deps: Deps): Worker => {
     let config: Config = DEFAULT_CONFIG
     /** The tool call each terminal's agent announced and has not finished (`pendingTool`). */
     let pending: PendingCalls = new Map()
+    /** Notifications: panes already notified for their current wait, the line's size at the last check, the next check. */
+    let notified: ReadonlySet<string> = new Set()
+    let lastCount = 0
+    let cancelNotify: (() => void) | null = null
+
+    /** Where a pane is, for a notification: its workspace's name, or its paired host. */
+    const placeOf = async (pane: Waiting): Promise<string> => {
+      if (pane.remote) return `paired host ${pane.remote.hostId}`
+      const id = pane.workspaceListId ?? pane.workspaceId
+      try {
+        const { workspaces } = await orca.host.call('workspace.list', {})
+        const name = workspaces.find((w) => w.id === id)?.name
+        if (name) return name
+      } catch (error) {
+        orca.log(`notify: workspace.list failed (${errorText(error)})`)
+      }
+      return id ?? 'an unknown workspace'
+    }
+
+    /** Sends the notifications that are due and sets the timer for the next one. Never throws. */
+    const checkNotify = async (): Promise<void> => {
+      const now = deps.now()
+      const plan = planNotify({ settings: config.notify, queue, previousCount: lastCount, notified, now })
+      lastCount = queue.size
+      notified = plan.notified
+      cancelNotify?.()
+      cancelNotify =
+        plan.nextInMs === null
+          ? null
+          : schedule(() => {
+              cancelNotify = null
+              void checkNotify()
+            }, plan.nextInMs)
+      for (const { pane, first } of plan.due) {
+        try {
+          const notice = noticeText(pane, first, await placeOf(pane), now)
+          const { delivered } = await orca.host.call('notifications.show', notice)
+          orca.log(`notify: ${notice.title} (${notice.body}) delivered=${delivered}`)
+        } catch (error) {
+          orca.log(`notify: failed for ${entryKey(pane)} (${errorText(error)})`)
+        }
+      }
+    }
 
     const postRows = (): void => {
       if (!config.panel.enabled) return
@@ -132,6 +176,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const refreshStatusBar = async (): Promise<void> => {
       postRows()
+      await checkNotify()
       const { count, asking } = summary(queue)
       const keys = await readShortcuts(orca)
       await orca.host.call('statusBar.update', {
@@ -549,6 +594,8 @@ export const makeWorker = (deps: Deps): Worker => {
       stopPolls()
       stopTimer()
       stopWatch()
+      cancelNotify?.()
+      cancelNotify = null
     }
   }
   return {

@@ -155,6 +155,10 @@ default.
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel row (see Pending tool call). |
 
+| `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
+| `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |
+| `notify.onFirst` | boolean | `false` | Also notify when the line goes from empty to one agent. |
+
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 
 The worker logs the path at start (`config: <path>`).
@@ -170,6 +174,21 @@ plugin's worker re-hashes its folder at start and refuses to run on "content has
 file lived in `plugin/.orca-next-agent/`, which would have stopped an installed copy after its
 first start; that old file, if present, is no longer read. The worker watches the home folder
 (`fs.watch`, 200 ms debounce, stopped in `deactivate`), so a save applies without a reload.
+
+## Notifications (since 0.5.3)
+
+When an agent has waited `notify.afterMinutes` (10 by default), Orca shows a desktop notification
+(host `notifications.show`, capability `notifications:show`). The title names the agent and its
+state ("REN-1 is blocked"); the body says how long and where ("Waiting for you for 10 min in
+na-t03", or "in paired host runtime:<id>"). It comes once per wait: a wait starts when a pane joins
+the line and ends when it leaves, so a pane that changes from waiting to blocked keeps its wait,
+and one that leaves and comes back starts a new one. With `notify.onFirst` on, the plugin also
+notifies when the line goes from empty to one agent ("Now waiting for you in ..."); this can fire
+at start when exactly one agent is already waiting. Done panes count only when `includeDone` is on.
+
+`src/notify.ts` holds these rules (pure, unit-tested with a fake clock); `src/worker.ts` checks
+after every change to the line and keeps one timer for the next pane due, cleared in `deactivate`.
+Orca decides how the notification looks and whether the OS shows it; the worker logs `delivered`.
 
 ## Develop
 

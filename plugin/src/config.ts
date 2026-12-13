@@ -23,17 +23,29 @@ export type Config = {
     /** Show the tool call each agent is waiting to run on its panel row. */
     readonly enabled: boolean
   }
+  readonly notify: {
+    /** Send desktop notifications for long waits. */
+    readonly enabled: boolean
+    /** Notify once per wait after an agent has waited this many minutes (at least 1). */
+    readonly afterMinutes: number
+    /** Also notify when the line goes from empty to one agent. */
+    readonly onFirst: boolean
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true },
   panel: { enabled: true },
-  pendingTool: { enabled: true }
+  pendingTool: { enabled: true },
+  notify: { enabled: true, afterMinutes: 10, onFirst: false }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals. */
-type Leaf = { readonly kind: 'boolean' } | { readonly kind: 'oneOf'; readonly values: readonly (string | number)[] }
+type Leaf =
+  | { readonly kind: 'boolean' }
+  | { readonly kind: 'number'; readonly min: number }
+  | { readonly kind: 'oneOf'; readonly values: readonly (string | number)[] }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -43,7 +55,8 @@ const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool },
   panel: { enabled: bool },
-  pendingTool: { enabled: bool }
+  pendingTool: { enabled: bool },
+  notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
@@ -57,6 +70,10 @@ const typeName = (value: unknown): string => (value === null ? 'null' : Array.is
 
 const checkLeaf = (leaf: Leaf, value: unknown, path: string): string | null => {
   if (leaf.kind === 'boolean') return typeof value === 'boolean' ? null : `${path}: expected a boolean, got ${typeName(value)}`
+  if (leaf.kind === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return `${path}: expected a number, got ${typeName(value)}`
+    return value >= leaf.min ? null : `${path}: expected at least ${leaf.min}, got ${value}`
+  }
   return leaf.values.includes(value as string | number)
     ? null
     : `${path}: expected one of ${leaf.values.map((v) => JSON.stringify(v)).join(', ')}, got ${JSON.stringify(value)}`

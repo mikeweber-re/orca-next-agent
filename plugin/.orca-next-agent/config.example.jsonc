@@ -33,5 +33,20 @@
     // `git push --force`"). Comes from the agent.tool.before hook, which only Claude Code waits on;
     // other agents report their calls too. Agents on SSH or WSL hosts are not hooked.
     "enabled": true
+  },
+
+  "notify": {
+    // boolean. Default: true.
+    // Send a desktop notification when an agent has waited too long.
+    "enabled": true,
+
+    // number, at least 1. Default: 10.
+    // Minutes an agent waits before the notification. Once per wait: a pane that leaves the line
+    // and comes back starts a new wait.
+    "afterMinutes": 10,
+
+    // boolean. Default: false.
+    // Also notify when the line goes from empty to one agent.
+    "onFirst": false
   }
 }

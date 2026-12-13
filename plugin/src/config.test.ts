@@ -49,3 +49,12 @@ test('a file that is not an object or not JSON keeps every default', () => {
   assert.equal(broken.problems.length, 1)
   assert.ok(broken.problems[0].startsWith('config.json is not valid JSON'))
 })
+
+test('notify.afterMinutes takes a number of at least 1; anything else keeps 10', () => {
+  assert.equal(parseConfig({ notify: { afterMinutes: 2.5 } }).config.notify.afterMinutes, 2.5)
+  assert.deepEqual(parseConfig({ notify: { afterMinutes: 0 } }), {
+    config: DEFAULT_CONFIG,
+    problems: ['notify.afterMinutes: expected at least 1, got 0']
+  })
+  assert.deepEqual(parseConfig({ notify: { afterMinutes: '5' } }).problems, ['notify.afterMinutes: expected a number, got string'])
+})
