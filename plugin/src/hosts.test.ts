@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
 import { backoffMs, makeWorker } from './worker'
-import { environmentOf, pairedHosts, remoteRevealParams, toRuntimeHostId, type RemoteHosts, type RevealResult } from './reveal'
+import { environmentOf, findPaneTerminal, pairedHosts, remoteRevealParams, toRuntimeHostId, type RemoteHosts, type RevealResult } from './reveal'
 import {
   applyEvent,
   keepHosts,
@@ -124,7 +124,8 @@ const fakeHosts = () => {
       if (answer instanceof Error) throw answer
       return answer
     },
-    reveal: async (pane) => (state.reveals.push(pane), state.revealAnswer)
+    reveal: async (pane) => (state.reveals.push(pane), state.revealAnswer),
+    readTail: async () => null
   }
   const localReveals: string[] = []
   const worker = makeWorker({
@@ -233,4 +234,14 @@ test('paired-host rows from any provider queue by state alone', () => {
     PROVIDERS.flatMap((a) => [`${a}:ask`, `${a}:stuck`]).sort()
   )
   assert.equal(replaceHost(new Map(), HOST_A, rows, true).size, PROVIDERS.length * 3)
+})
+
+test('a paired pane finds its terminal by tab and leaf in that host terminal list', () => {
+  const terminals = [
+    { handle: 'term_1', tabId: 't', leafId: 'other' },
+    { handle: 'term_2', tabId: 't', leafId: 'l' }
+  ]
+  assert.equal(findPaneTerminal(terminals, { hostId: 'runtime:x', worktreeId: 'w', tabId: 't', leafId: 'l' })?.handle, 'term_2')
+  assert.equal(findPaneTerminal(terminals, { hostId: 'runtime:x', worktreeId: 'w', tabId: 't', leafId: null })?.handle, 'term_1')
+  assert.equal(findPaneTerminal(terminals, { hostId: 'runtime:x', worktreeId: 'w', tabId: 'gone', leafId: 'l' }), undefined)
 })

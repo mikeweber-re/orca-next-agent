@@ -6,7 +6,8 @@ import type { RemoteHosts } from './reveal'
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
   listAgents: async () => [],
-  reveal: async () => ({ ok: false, reason: 'no paired hosts' })
+  reveal: async () => ({ ok: false, reason: 'no paired hosts' }),
+  readTail: async () => null
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 20))

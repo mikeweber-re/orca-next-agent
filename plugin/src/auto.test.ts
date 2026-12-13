@@ -91,7 +91,8 @@ const settle = () => new Promise((r) => setTimeout(r, 30))
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
   listAgents: async () => [],
-  reveal: async () => ({ ok: false, reason: 'no paired hosts' })
+  reveal: async () => ({ ok: false, reason: 'no paired hosts' }),
+  readTail: async () => null
 }
 
 const localSetup = (opts: { autoNext?: boolean; focused?: string } = {}) => {
@@ -288,7 +289,8 @@ test('a paired-host pane arms like a local one: its poll showing working jumps t
     remote: {
       listHosts: async () => [HOST],
       listAgents: async () => agents.rows,
-      reveal: async (pane) => (remoteReveals.push(`${pane.tabId}:${pane.leafId}`), { ok: true })
+      reveal: async (pane) => (remoteReveals.push(`${pane.tabId}:${pane.leafId}`), { ok: true }),
+      readTail: async () => null
     },
     pollMs: 5,
     now: () => clock.now,

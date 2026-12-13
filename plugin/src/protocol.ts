@@ -15,6 +15,11 @@ export type PanelRow = {
   readonly pending?: string
   /** Pinned to the front of the line. */
   readonly pinned?: true
+  /**
+   * The last lines of its terminal (`preview.lines`, cleaned), when `preview.enabled`. Absent: not read
+   * yet, or previews are off. null: Orca could not read it. '' : the terminal shows nothing.
+   */
+  readonly preview?: string | null
 }
 
 /** A snoozed agent, as the panel's "Snoozed" section draws it. */
@@ -38,6 +43,8 @@ declare module 'orca' {
     'queue.next': { output: { message: string } }
     /** Snoozes, unsnoozes, pins or unpins the agent with this key; answers what happened. */
     'queue.hold': { input: { key: string; action: HoldAction }; output: { ok: boolean; message: string } }
+    /** Reads this pane's terminal again for its preview; the new text arrives with `queue.changed`. */
+    'preview.refresh': { input: { key: string }; output: { ok: boolean } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
     'config.get': { output: Config }
   }

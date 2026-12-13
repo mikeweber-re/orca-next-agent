@@ -2,6 +2,8 @@
 import {
   atom,
   Button,
+  Card,
+  CodeView,
   Collapsible,
   EmptyState,
   IconButton,
@@ -53,9 +55,71 @@ const describe = (row: PanelRow): string => {
   return row.pending ? `${state} · wants to run: ${row.pending}` : state
 }
 
+/** The terminal's last lines, or a word on why there are none. Nothing until the first read. */
+const previewBody = (row: PanelRow) => {
+  if (row.preview === undefined) return null
+  if (row.preview === null) return <Text size="xs" muted>No preview: Orca could not read this terminal.</Text>
+  if (row.preview === '') return <Text size="xs" muted>The terminal shows nothing yet.</Text>
+  return <CodeView code={row.preview} label={`Last lines of ${row.title}`} maxHeight="sm" />
+}
+
+/**
+ * One agent in line: title, state, wait, its buttons, and the end of its terminal. A card, not a
+ * pressable ListItem, since a pressable row cannot hold the buttons.
+ */
+const agentCard = (row: PanelRow, { snooze, pin, preview }: Config) => (
+  <Card key={row.key} title={row.title} description={describe(row)}>
+    <Stack gap="sm">
+      <Row justify="between" wrap>
+        <RelativeTime at={row.since} format="short" muted />
+        <Row gap="xs">
+          {preview.enabled && (
+            <IconButton
+              key={`refresh:${row.key}`}
+              icon="refresh"
+              size="sm"
+              variant="ghost"
+              label={`Read ${row.title} again`}
+              onPress={() => plugin.request('preview.refresh', { key: row.key })}
+            />
+          )}
+          {pin.enabled && (
+            <IconButton
+              icon={row.pinned ? 'close' : 'flag'}
+              size="sm"
+              variant="ghost"
+              label={row.pinned ? `Unpin ${row.title}` : `Pin ${row.title}`}
+              onPress={() => hold(row.key, row.pinned ? 'unpin' : 'pin')}
+            />
+          )}
+          {snooze.enabled && (
+            <IconButton
+              icon="pause"
+              size="sm"
+              variant="ghost"
+              label={`Snooze ${row.title} for ${snooze.minutes} min`}
+              onPress={() => hold(row.key, 'snooze')}
+            />
+          )}
+          <Button
+            key={`jump:${row.key}`}
+            size="sm"
+            icon="next"
+            tooltip={`Jump to ${row.title}`}
+            onPress={() => plugin.request('queue.jump', { key: row.key }).then(showResult)}
+          >
+            Jump
+          </Button>
+        </Row>
+      </Row>
+      {preview.enabled && previewBody(row)}
+    </Stack>
+  </Card>
+)
+
 export default function Panel() {
   // Orca cannot remove a manifest panel at runtime, so a turned-off panel says so instead.
-  const { panel, snooze, pin } = read(config)
+  const { panel, snooze } = read(config)
   if (!panel.enabled) {
     return (
       <EmptyState
@@ -80,38 +144,7 @@ export default function Panel() {
       {list?.length === 0 ? (
         <EmptyState icon="check" title="No agent needs you" />
       ) : (
-        <List label="Agents waiting on you">
-          {(list ?? []).map((row) => (
-            // Not pressable: a pressable row cannot hold the buttons.
-            <ListItem key={row.key} icon={row.pinned ? 'flag' : 'agent'} title={row.title} description={describe(row)}>
-              <Row gap="xs">
-                <RelativeTime at={row.since} format="short" muted />
-                <IconButton
-                  icon="next"
-                  size="sm"
-                  label={`Jump to ${row.title}`}
-                  onPress={() => plugin.request('queue.jump', { key: row.key }).then(showResult)}
-                />
-                {pin.enabled && (
-                  <IconButton
-                    icon={row.pinned ? 'close' : 'flag'}
-                    size="sm"
-                    label={row.pinned ? `Unpin ${row.title}` : `Pin ${row.title}`}
-                    onPress={() => hold(row.key, row.pinned ? 'unpin' : 'pin')}
-                  />
-                )}
-                {snooze.enabled && (
-                  <IconButton
-                    icon="pause"
-                    size="sm"
-                    label={`Snooze ${row.title} for ${snooze.minutes} min`}
-                    onPress={() => hold(row.key, 'snooze')}
-                  />
-                )}
-              </Row>
-            </ListItem>
-          ))}
-        </List>
+        <Stack gap="sm">{(list ?? []).map((row) => agentCard(row, read(config)))}</Stack>
       )}
       {snoozed.length > 0 && (
         <Collapsible title={`Snoozed (${snoozed.length})`} defaultOpen={false}>

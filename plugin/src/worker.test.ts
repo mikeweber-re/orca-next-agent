@@ -83,7 +83,8 @@ test('seeded agents join the line; a later event for the same terminal replaces 
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
   listAgents: async () => [],
-  reveal: async () => ({ ok: false, reason: 'no paired hosts' })
+  reveal: async () => ({ ok: false, reason: 'no paired hosts' }),
+  readTail: async () => null
 }
 
 /** A stand-in for Orca's runtime tab reveal: records each terminal and answers with `answer`. */
@@ -110,7 +111,8 @@ const liveHost = () =>
       'agents.list': { agents: [{ terminalId: 'term_old', title: 'old', agent: 'claude', state: 'waiting', stateStartedAt: 1 }] },
       'terminal.list': { terminals: [{ id: 'term_old' }, { id: 'term_live' }], truncated: false },
       'terminal.focus': { focused: true },
-      'workspace.open': { opened: true }
+      'workspace.open': { opened: true },
+      'terminal.read': ({ terminalId }) => ({ lines: [`\u001b[1m${terminalId} asks\u001b[0m`, ''], truncated: false })
     }
   })
 
@@ -182,8 +184,8 @@ test('panels get the line in jump order, hear when it changes, and jump by key',
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
   assert.deepEqual(await worker.request('queue.get'), {
     rows: [
-      { key: 'term_old', title: 'old', state: 'waiting', since: 1 },
-      { key: 'term_live', title: 'live', state: 'blocked', since: 4 }
+      { key: 'term_old', title: 'old', state: 'waiting', since: 1, preview: 'term_old asks' },
+      { key: 'term_live', title: 'live', state: 'blocked', since: 4, preview: 'term_live asks' }
     ],
     snoozed: []
   })
@@ -329,5 +331,78 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
   })
   assert.deepEqual(await worker.request('queue.hold', { key: 'nope', action: 'pin' }), { ok: false, message: 'That agent no longer needs you' })
   assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('previews: read once per state, again on refresh or a new line count, never when turned off; paired panes read through the runtime', async () => {
+  const file = memoryConfigFiles()
+  const tails: string[] = []
+  const remote: RemoteHosts = {
+    ...noPairedHosts,
+    listHosts: async () => ['runtime:env'],
+    listAgents: async () => [{ paneKey: 't9:l9', worktreeId: 'wt9', title: 'far', state: 'waiting', updatedAt: 3 }],
+    readTail: async (pane, maxLines) => (tails.push(`${pane.tabId}:${pane.leafId}:${maxLines}`), ['far asks', ''])
+  }
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote, pollMs: 0, now: Date.now, configFiles: file.files })
+  const host = liveHost()
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await new Promise((r) => setTimeout(r, 30))
+  const reads = (): unknown[] => worker.host.callsOf('terminal.read')
+  const previewOf = async (key: string): Promise<unknown> => (await worker.request('queue.get')).rows.find((r) => r.key === key)?.preview
+
+  assert.deepEqual(reads(), [{ terminalId: 'term_old', maxLines: 32 }])
+  assert.equal(await previewOf('term_old'), 'term_old asks')
+  assert.equal(await previewOf('runtime:env|t9:l9'), 'far asks')
+  assert.deepEqual(tails, ['t9:l9:32'])
+
+  // Same state again: no read. Another state: one read.
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'waiting', receivedAt: 5 })
+  assert.equal(reads().length, 1)
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'blocked', receivedAt: 6 })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(reads().length, 2)
+
+  // Refresh reads again in the same state; an unknown key does nothing.
+  assert.deepEqual(await worker.request('preview.refresh', { key: 'term_old' }), { ok: true })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(reads().length, 3)
+  assert.deepEqual(await worker.request('preview.refresh', { key: 'nope' }), { ok: false })
+
+  // A new line count reads every pane again with the new size.
+  file.change(JSON.stringify({ preview: { lines: 3 } }))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(reads().at(-1), { terminalId: 'term_old', maxLines: 23 })
+  assert.equal(tails.at(-1), 't9:l9:23')
+
+  // Turned off: no preview in the rows, no reads, refresh refused.
+  file.change(JSON.stringify({ preview: { enabled: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  const count = reads().length
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'waiting', receivedAt: 7 })
+  assert.equal(reads().length, count)
+  assert.ok((await worker.request('queue.get')).rows.every((r) => !('preview' in r)))
+  assert.deepEqual(await worker.request('preview.refresh', { key: 'term_old' }), { ok: false })
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('a terminal Orca cannot read gives a null preview, logged once, until the state changes', async () => {
+  const host = mockHost({
+    results: {
+      'workspace.list': { workspaces: [], truncated: false },
+      'terminal.list': { terminals: [{ id: 'term_a' }], truncated: false },
+      'terminal.read': () => {
+        throw hostError('unavailable', 'no pty')
+      }
+    }
+  })
+  const reveal = fakeReveal({ ok: true })
+  const worker = await mountWorker(reveal.main, { host })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'a', terminalId: 'term_a', title: 'a', state: 'waiting', receivedAt: 1 })
+  await new Promise((r) => setTimeout(r, 10))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'a', terminalId: 'term_a', title: 'a', state: 'waiting', receivedAt: 2 })
+  assert.equal((await worker.request('queue.get')).rows[0]?.preview, null)
+  assert.equal(worker.host.callsOf('terminal.read').length, 1)
+  assert.equal(worker.logs.filter((l) => l.startsWith('preview: read term_a failed')).length, 1)
   await worker.deactivate()
 })

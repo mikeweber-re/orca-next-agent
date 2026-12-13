@@ -66,5 +66,17 @@
     // Show a Pin button on each agent in the panel. Pinned agents go to the front of the line,
     // oldest first among them, until they leave the line or are unpinned.
     "enabled": true
+  },
+
+  "preview": {
+    // boolean. Default: true.
+    // Show the last lines of each waiting agent's terminal under its card in the panel, so you can
+    // see what it asks without jumping. Read when the agent joins the line or changes state, and
+    // when you press its refresh button.
+    "enabled": true,
+
+    // number, whole, 1 to 60. Default: 12.
+    // How many lines to show. A value outside 1..60 is clamped (and logged); a fraction is rounded.
+    "lines": 12
   }
 }

@@ -6,11 +6,33 @@ after them only when the `includeDone` setting is on (off by default). Press aga
 status bar item shows how many agents need you; click it to jump.
 
 The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
-jump order, with how long each has waited and the paired host for remote panes. Click a row to
-jump to that agent, or "Jump to next" to do what the shortcut does. Its switch turns auto jump on
+jump order, with how long each has waited and the paired host for remote panes. Press a card's
+Jump button to jump to that agent, or "Jump to next" to do what the shortcut does. Its switch turns auto jump on
 or off. `src/panel.tsx` draws it; `src/protocol.ts` types the worker requests it makes
-(`queue.get`, `queue.jump`, `queue.next`) and the `queue.changed` post the worker sends when the
+(`queue.get`, `queue.jump`, `queue.next`, `preview.refresh`) and the `queue.changed` post the worker sends when the
 line changes.
+
+### Terminal preview (since 0.5.6)
+
+Each agent in the panel is a card: title, state, paired host, how long it has waited, the
+refresh, Pin and Snooze buttons, a Jump button, and the last lines of its terminal (12 by default, `preview.lines`), so you can read what
+it asks without jumping. The worker reads a pane's terminal when the pane joins the line and each
+time it changes state, never again for a pane already read in the same state. The refresh button
+on a card reads it again. Escape codes, control characters, trailing spaces and trailing blank
+lines are stripped (`src/preview.ts`, pure, unit-tested). The text sits in a box with a small
+fixed height that scrolls.
+
+- This machine: host `terminal.read` (`terminal:read` capability, added in 0.5.6).
+- Paired hosts: their `agent.list` names no terminal, so the worker asks that host's runtime for
+  the worktree's terminals (`terminal.list` with `worktree: "id:<worktree id>"`), picks the one
+  whose tab and leaf match the pane, and reads it with the runtime `terminal.read` (`src/reveal.ts`,
+  same Orca internals as the tab reveal). Tried against a paired Orca 1.4 host with
+  `orca terminal list/read --environment`.
+- A read that fails shows "No preview: Orca could not read this terminal." and is logged once;
+  the next state change or the refresh button tries again. A pane with no terminal id shows the
+  same.
+
+`preview.enabled: false` hides the previews and the refresh buttons and stops the reads.
 
 Every agent provider Orca tracks (Claude, Codex, Gemini, others) goes through the same rules: the
 queue reads Orca's state, never the provider name. Agents on paired Orca hosts (a paired Orca
@@ -179,6 +201,8 @@ default.
 | `snooze.enabled` | boolean | `true` | Show the panel's Snooze buttons. `false` clears every snooze. |
 | `snooze.minutes` | number, at least 1 | `10` | How many minutes a snooze lasts. |
 | `pin.enabled` | boolean | `true` | Show the panel's Pin buttons. `false` clears every pin. |
+| `preview.enabled` | boolean | `true` | Show the last lines of each waiting agent's terminal in the panel (see Terminal preview). |
+| `preview.lines` | number, 1 to 60 | `12` | How many lines the preview shows. Out of range is clamped and a fraction rounded (both logged). |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 

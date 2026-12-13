@@ -17,6 +17,7 @@ The script is not bound to anything.
 | Client config file | Yes: `~/.orca-next-agent/config.json` turns the status bar items and the panel on and off, applied on save (since 0.5.0; in the home folder since 0.5.1) | No |
 | Desktop notifications | Yes: once per wait after an agent has waited 10 min (`notify.afterMinutes`), optionally when the line goes from empty to one (since 0.5.3) | No |
 | Snooze and pin | Yes: panel buttons snooze an agent out of the line for `snooze.minutes` (default 10) or pin it to the front; kept in memory only (since 0.5.5) | No |
+| Terminal preview in the panel | Yes: the last lines of each waiting agent's terminal under its card, paired hosts included, with a refresh button; `preview.enabled` and `preview.lines` in the config (since 0.5.6) | No |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

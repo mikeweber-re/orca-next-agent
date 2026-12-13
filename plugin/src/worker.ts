@@ -27,6 +27,7 @@ import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from 
 import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
+import { cleanPreview, keepKeys, keysToRead, readLines, type Preview } from './preview'
 
 const STATUS_ID = 'needs-you'
 const AUTO_ID = 'auto-next'
@@ -50,25 +51,29 @@ type HostPoll = { readonly failures: number; readonly nextAt: number }
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
 
-const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls) => {
+const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, previews?: ReadonlyMap<string, Preview>) => {
+  const key = entryKey(w)
   const call = w.terminalId && !w.remote ? pending.get(w.terminalId) : undefined
+  const preview = previews?.get(key)
   return {
-    key: entryKey(w),
+    key,
     title: w.title ?? w.paneKey,
     state: w.state,
     since: w.since,
     ...(w.remote ? { host: w.remote.hostId } : {}),
     ...(call ? { pending: call.summary } : {}),
-    ...(pinned.has(entryKey(w)) ? { pinned: true as const } : {})
+    ...(pinned.has(key) ? { pinned: true as const } : {}),
+    ...(preview ? { preview: preview.text } : {})
   }
 }
 
 /**
  * The line as the panel draws it, in jump order, with the tool call each local pane is waiting to
- * run, and the snoozed agents, soonest back first.
+ * run and each pane's terminal preview (when `previews` is given), and the snoozed agents, soonest
+ * back first (no preview: their section is collapsed).
  */
-export const toLine = (queue: Queue, holds: Holds, now: number, pending: PendingCalls = new Map()): PanelLine => ({
-  rows: ordered(awake(queue, holds, now), holds.pinned).map((w) => toRow(w, holds.pinned, pending)),
+export const toLine = (queue: Queue, holds: Holds, now: number, pending: PendingCalls = new Map(), previews?: ReadonlyMap<string, Preview>): PanelLine => ({
+  rows: ordered(awake(queue, holds, now), holds.pinned).map((w) => toRow(w, holds.pinned, pending, previews)),
   snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending), until: w.until }))
 })
 
@@ -197,13 +202,49 @@ export const makeWorker = (deps: Deps): Worker => {
             }, Math.max(0, at - deps.now()) + 1)
     }
 
+    /** Terminal previews by queue key, each with the state it was read in; `reading` holds reads in flight. */
+    let previews: ReadonlyMap<string, Preview> = new Map()
+    const reading = new Set<string>()
+
+    const panelLine = (): PanelLine => toLine(queue, holds, deps.now(), pending, config.preview.enabled ? previews : undefined)
+
     const postRows = (): void => {
       if (!config.panel.enabled) return
-      const payload = toLine(queue, holds, deps.now(), pending)
+      if (config.preview.enabled) readPreviews(keysToRead(panelLine().rows, previews, reading))
+      const payload = panelLine()
       const sent = JSON.stringify(payload)
       if (sent === posted) return
       posted = sent
       orca.panels.post('queue.changed', payload)
+    }
+    /** The newest lines of a pane's terminal, or null when it has none Orca can read. */
+    const readTerminal = async (target: Waiting, maxLines: number): Promise<readonly string[] | null> => {
+      if (target.remote) return deps.remote.readTail(target.remote, maxLines)
+      if (!target.terminalId) return null
+      return (await orca.host.call('terminal.read', { terminalId: target.terminalId, maxLines })).lines
+    }
+
+    /** Reads each pane's terminal once per state it enters (or on refresh), then posts the rows again. */
+    const readPreviews = (keys: readonly string[]): void => {
+      previews = keepKeys(previews, new Set(queue.keys()))
+      keys.forEach((key) => {
+        const target = queue.get(key)
+        if (!target) return
+        reading.add(key)
+        const lines = config.preview.lines
+        void readTerminal(target, readLines(lines))
+          .then(
+            (tail) => (tail === null ? null : cleanPreview(tail, lines)),
+            (error: unknown) => (orca.log(`preview: read ${key} failed (${errorText(error)})`), null)
+          )
+          .then((text) => {
+            reading.delete(key)
+            // Left the line while the read ran: nothing to show.
+            if (!queue.has(key)) return
+            previews = new Map([...previews, [key, { state: target.state, text }]])
+            postRows()
+          })
+      })
     }
 
     const refreshStatusBar = async (): Promise<void> => {
@@ -567,6 +608,8 @@ export const makeWorker = (deps: Deps): Worker => {
         if (problems.length > 0) orca.log(`config: ${problems.length} problem(s), defaults kept for those: ${problems.join('; ')}`)
         if (next.panel.enabled && !config.panel.enabled) posted = ''
         if (!next.pendingTool.enabled) pending = new Map()
+        // Another line count, or previews back on: read every pane again.
+        if (next.preview.lines !== config.preview.lines || (next.preview.enabled && !config.preview.enabled)) previews = new Map()
         config = next
         holds = {
           snoozed: config.snooze.enabled ? holds.snoozed : new Map(),
@@ -586,7 +629,12 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.panels.handle('config.get', () => config)
     orca.panels.handle('queue.get', () => {
       pruneHolds()
-      return toLine(queue, holds, deps.now(), pending)
+      return panelLine()
+    })
+    orca.panels.handle('preview.refresh', ({ key }) => {
+      if (!config.preview.enabled || !queue.has(key) || reading.has(key)) return { ok: false }
+      readPreviews([key])
+      return { ok: true }
     })
     orca.panels.handle('queue.hold', async ({ key, action }) => {
       const answer = hold(key, action)

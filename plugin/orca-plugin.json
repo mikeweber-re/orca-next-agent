@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "One shortcut jumps to the agent pane that has waited longest for you: agents asking first, oldest first. A sidebar panel lists everyone waiting. Auto jump (off by default) moves on by itself after you answer.",
   "license": "MIT",
   "engines": {
@@ -26,6 +26,9 @@
     },
     {
       "kind": "notifications:show"
+    },
+    {
+      "kind": "terminal:read"
     }
   ],
   "contributes": {

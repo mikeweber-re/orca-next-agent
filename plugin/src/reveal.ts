@@ -33,6 +33,8 @@ export type RemoteHosts = {
   listHosts: () => Promise<readonly string[]>
   listAgents: (hostId: string) => Promise<readonly RuntimeAgent[]>
   reveal: (pane: RemotePane) => Promise<RevealResult>
+  /** The newest lines of a paired pane's terminal, at most `maxLines`; null when that host lists no terminal for the pane. */
+  readTail: (pane: RemotePane, maxLines: number) => Promise<readonly string[] | null>
 }
 
 const OUT = '/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out'
@@ -44,6 +46,8 @@ type RuntimeCall = (method: string, params: Record<string, unknown>) => Promise<
 type ShowResult = { terminal: { worktreeId?: string | null; tabId?: string | null; leafId?: string | null } }
 type RevealReply = { reveal: { navigated?: boolean } }
 type AgentListReply = { agents: RuntimeAgent[]; hostScope?: { omittedHostIds?: string[] } }
+type TerminalListReply = { terminals: { handle: string; tabId?: string | null; leafId?: string | null }[] }
+type TerminalReadReply = { terminal: { tail: string[] } }
 
 export const toRuntimeHostId = (environmentId: string): string => `${RUNTIME_PREFIX}${encodeURIComponent(environmentId)}`
 
@@ -64,6 +68,10 @@ export const remoteRevealParams = (pane: RemotePane): Record<string, unknown> =>
   leafId: pane.leafId,
   executionHostId: pane.hostId
 })
+
+/** The terminal in a paired host's `terminal.list` that shows this pane (same tab, and same leaf when the pane names one). */
+export const findPaneTerminal = <T extends { tabId?: string | null; leafId?: string | null }>(terminals: readonly T[], pane: RemotePane): T | undefined =>
+  terminals.find((t) => t.tabId === pane.tabId && (pane.leafId === null || t.leafId === pane.leafId))
 
 /** One client per runtime: null is this machine's desktop, else a paired environment id. */
 const clients = new Map<string | null, Promise<RuntimeCall>>()
@@ -133,5 +141,16 @@ export const remoteHosts: RemoteHosts = {
     } catch (error) {
       return { ok: false, reason: errorMessage(error) }
     }
+  },
+  // A paired host's `agent.list` names no terminal, so find the pane's terminal by its tab and leaf
+  // in that host's `terminal.list` for the worktree, as `orca terminal list --worktree id:...` does.
+  readTail: async (pane, maxLines) => {
+    const environment = environmentOf(pane.hostId)
+    if (environment === null) throw new Error(`${pane.hostId} is not a paired runtime host`)
+    const call = await loadClient(environment)
+    const { terminals } = (await call('terminal.list', { worktree: `id:${pane.worktreeId}` })).result as TerminalListReply
+    const terminal = findPaneTerminal(terminals, pane)
+    if (!terminal) return null
+    return ((await call('terminal.read', { terminal: terminal.handle, limit: maxLines })).result as TerminalReadReply).terminal.tail
   }
 }

@@ -41,6 +41,12 @@ export type Config = {
     /** Show the panel's Pin button. Off: no agent is pinned. */
     readonly enabled: boolean
   }
+  readonly preview: {
+    /** Show the last lines of each waiting agent's terminal under its card in the panel. */
+    readonly enabled: boolean
+    /** How many lines to show, 1 to 60. */
+    readonly lines: number
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -50,14 +56,16 @@ export const DEFAULT_CONFIG: Config = {
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false },
   snooze: { enabled: true, minutes: 10 },
-  pin: { enabled: true }
+  pin: { enabled: true },
+  preview: { enabled: true, lines: 12 }
 }
 
-/** What one leaf accepts. `oneOf` covers unions of literals. */
+/** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
 type Leaf =
   | { readonly kind: 'boolean' }
   | { readonly kind: 'number'; readonly min: number }
   | { readonly kind: 'oneOf'; readonly values: readonly (string | number)[] }
+  | { readonly kind: 'int'; readonly min: number; readonly max: number }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -70,7 +78,8 @@ const SPEC: Spec = {
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
-  pin: { enabled: bool }
+  pin: { enabled: bool },
+  preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 } }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
@@ -82,15 +91,23 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 const typeName = (value: unknown): string => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value)
 
-const checkLeaf = (leaf: Leaf, value: unknown, path: string): string | null => {
-  if (leaf.kind === 'boolean') return typeof value === 'boolean' ? null : `${path}: expected a boolean, got ${typeName(value)}`
+/** A leaf's value (`value` set) or why it keeps the default; an out-of-range `int` gets both. */
+type LeafResult = { readonly value?: unknown; readonly problem?: string }
+
+const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
+  if (leaf.kind === 'boolean') return typeof value === 'boolean' ? { value } : { problem: `${path}: expected a boolean, got ${typeName(value)}` }
+  if (leaf.kind === 'int') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return { problem: `${path}: expected a number, got ${typeName(value)}` }
+    const clamped = Math.min(leaf.max, Math.max(leaf.min, Math.round(value)))
+    return clamped === value ? { value } : { value: clamped, problem: `${path}: ${value} is outside ${leaf.min}..${leaf.max} or not whole; using ${clamped}` }
+  }
   if (leaf.kind === 'number') {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return `${path}: expected a number, got ${typeName(value)}`
-    return value >= leaf.min ? null : `${path}: expected at least ${leaf.min}, got ${value}`
+    if (typeof value !== 'number' || !Number.isFinite(value)) return { problem: `${path}: expected a number, got ${typeName(value)}` }
+    return value >= leaf.min ? { value } : { problem: `${path}: expected at least ${leaf.min}, got ${value}` }
   }
   return leaf.values.includes(value as string | number)
-    ? null
-    : `${path}: expected one of ${leaf.values.map((v) => JSON.stringify(v)).join(', ')}, got ${JSON.stringify(value)}`
+    ? { value }
+    : { problem: `${path}: expected one of ${leaf.values.map((v) => JSON.stringify(v)).join(', ')}, got ${JSON.stringify(value)}` }
 }
 
 /** Lays `raw` over `defaults` key by key, following `spec`. Bad or missing values keep the default. */
@@ -105,8 +122,8 @@ const merge = (spec: Spec, defaults: Readonly<Record<string, unknown>>, raw: unk
   const parts = Object.entries(spec).map(([key, child]): [string, ParsedConfigLoose] => {
     if (!(key in raw)) return [key, { value: defaults[key], problems: [] }]
     if (isLeaf(child)) {
-      const problem = checkLeaf(child, raw[key], at(key))
-      return [key, problem ? { value: defaults[key], problems: [problem] } : { value: raw[key], problems: [] }]
+      const { value, problem } = checkLeaf(child, raw[key], at(key))
+      return [key, { value: value ?? defaults[key], problems: problem ? [problem] : [] }]
     }
     return [key, merge(child, defaults[key] as Readonly<Record<string, unknown>>, raw[key], at(key))]
   })

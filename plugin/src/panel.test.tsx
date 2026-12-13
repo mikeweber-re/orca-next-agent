@@ -25,8 +25,8 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
   assert.equal(view.find({ testId: 'b' })?.props.description, 'waiting on runtime:ffdell')
   assert.equal(view.find({ testId: 'a' })?.props.description, 'waiting · wants to run: Bash `git push --force`')
 
-  await view.press({ label: 'Jump to a' })
-  await view.press({ label: 'Jump to b' })
+  await view.press({ testId: 'jump:a' })
+  await view.press({ testId: 'jump:b' })
   assert.deepEqual(jumped, ['a', 'b'])
   // A jump that did not work says why.
   assert.ok(view.find({ text: 'b is on a paired host and Orca did not move to it (gone)' }))
@@ -90,6 +90,39 @@ test('pin and snooze buttons send holds; snoozed agents show under Snoozed with 
   assert.equal(view.find({ label: 'Pin b' }), null)
   assert.equal(view.find({ label: 'Snooze b for 10 min' }), null)
   assert.equal(view.find({ type: 'Collapsible' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('each card shows its terminal preview, a refresh re-reads it, and preview.enabled false hides both', async () => {
+  const refreshed: string[] = []
+  const host = mockHost({
+    requests: {
+      'queue.get': {
+        rows: [row('a', { preview: 'Allow edit to src/a.ts?\n❯ 1. Yes' }), row('b', { preview: null }), row('c', { preview: '' }), row('d')],
+        snoozed: []
+      },
+      'preview.refresh': ({ key }) => (refreshed.push(key), { ok: true }),
+      'config.get': DEFAULT_CONFIG
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.find({ label: 'Last lines of a' })?.props.code, 'Allow edit to src/a.ts?\n❯ 1. Yes')
+  assert.equal(view.find({ label: 'Last lines of a' })?.props.maxHeight, 'sm')
+  assert.ok(view.find({ text: 'No preview: Orca could not read this terminal.' }))
+  assert.ok(view.find({ text: 'The terminal shows nothing yet.' }))
+  assert.equal(view.find({ label: 'Last lines of d' }), null)
+  assert.equal(view.findAll({ type: 'CodeView' }).length, 1)
+
+  await view.press({ label: 'Read a again' })
+  assert.deepEqual(refreshed, ['a'])
+
+  await view.post('config.changed', { ...DEFAULT_CONFIG, preview: { enabled: false, lines: 12 } })
+  assert.equal(view.findAll({ type: 'CodeView' }).length, 0)
+  assert.equal(view.find({ label: 'Read a again' }), null)
+  assert.ok(view.find({ testId: 'jump:a' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()

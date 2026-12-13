@@ -41,6 +41,18 @@ test('wrong types, bad union values and unknown keys are reported and keep the d
   ])
 })
 
+test('preview.lines is rounded and clamped to 1..60; a non-number keeps the default', () => {
+  assert.deepEqual(parseConfig({ preview: { lines: 30 } }), { config: { ...DEFAULT_CONFIG, preview: { enabled: true, lines: 30 } }, problems: [] })
+  const high = parseConfig({ preview: { lines: 500 } })
+  assert.equal(high.config.preview.lines, 60)
+  assert.deepEqual(high.problems, ['preview.lines: 500 is outside 1..60 or not whole; using 60'])
+  assert.equal(parseConfig({ preview: { lines: 0 } }).config.preview.lines, 1)
+  assert.equal(parseConfig({ preview: { lines: 7.6 } }).config.preview.lines, 8)
+  const text = parseConfig({ preview: { enabled: false, lines: 'many' } })
+  assert.deepEqual(text.config.preview, { enabled: false, lines: 12 })
+  assert.deepEqual(text.problems, ['preview.lines: expected a number, got string'])
+})
+
 test('a file that is not an object or not JSON keeps every default', () => {
   assert.deepEqual(parseConfig([1]), { config: DEFAULT_CONFIG, problems: ['config: expected an object, got array'] })
   assert.deepEqual(parseConfig(null).config, DEFAULT_CONFIG)
