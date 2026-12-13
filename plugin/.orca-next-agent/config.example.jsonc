@@ -78,5 +78,17 @@
     // number, whole, 1 to 60. Default: 12.
     // How many lines to show. A value outside 1..60 is clamped (and logged); a fraction is rounded.
     "lines": 12
+  },
+
+  "stats": {
+    // boolean. Default: true.
+    // Record every wait (a pane entering the line until it leaves it) in the plugin's storage and
+    // show today's stats in a collapsed "Today" section of the panel. false stops recording and
+    // hides the section; waits already stored stay until they are older than stats.days.
+    "enabled": true,
+
+    // number, at least 1. Default: 7.
+    // How many days of waits to keep, today included. Older days are deleted.
+    "days": 7
   }
 }

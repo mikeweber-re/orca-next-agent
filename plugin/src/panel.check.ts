@@ -2,8 +2,10 @@
 import { defineCheck } from 'orca/testing'
 
 import { DEFAULT_CONFIG } from './config'
+import { storageKey } from './stats'
 
 const at = Date.now()
+const wait = (title: string, minutes: number) => ({ title, workspace: 'w', state: 'waiting', start: at - minutes * 60_000, end: at, duration: minutes * 60_000 })
 
 /** Agents with terminal previews: a permission prompt, a paired host, and one Orca could not read. */
 const withPreviews = [
@@ -39,5 +41,6 @@ export default defineCheck({
       'config.get': { ...DEFAULT_CONFIG, preview: { enabled: false, lines: 12 } },
       'queue.get': { rows: withPreviews.map(({ preview: _, ...row }) => row), snoozed: [] }
     }
-  }
+  },
+  stats: { storage: { [storageKey(at)]: [wait('REN-1', 4), wait('REN-2', 12.5), wait('REN-1', 2), wait('docs', 1)] } }
 })

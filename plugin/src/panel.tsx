@@ -7,6 +7,7 @@ import {
   Collapsible,
   EmptyState,
   IconButton,
+  KeyValue,
   List,
   ListItem,
   plugin,
@@ -16,12 +17,14 @@ import {
   set,
   settings,
   Stack,
+  storage,
   Switch,
   Text,
   type PanelContext
 } from 'orca'
 import { DEFAULT_CONFIG, type Config } from './config'
 import type { HoldAction, PanelLine, PanelRow } from './protocol'
+import { aggregate, dayOf, formatDuration, parseWaits, storageKey, type DayStats } from './stats'
 
 /** null until the worker first answers. */
 const line = atom<PanelLine | null>(null)
@@ -30,6 +33,14 @@ const auto = atom(false)
 const config = atom<Config>(DEFAULT_CONFIG)
 /** What the last jump did, when it did not simply work. */
 const note = atom<string | null>(null)
+/** Today's waits, summed; null until read. */
+const today = atom<DayStats | null>(null)
+
+// ponytail: reads on a storage change only, so just after midnight "Today" shows yesterday until the next wait ends.
+const loadToday = async (): Promise<void> => {
+  const now = Date.now()
+  set(today, aggregate(parseWaits(await storage.get(storageKey(now))), dayOf(now)))
+}
 
 const showResult = ({ message }: { message: string }): void => set(note, message.startsWith('Jumped to') ? null : message)
 
@@ -43,11 +54,13 @@ export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(
     plugin.on('queue.changed', (payload) => set(line, payload)),
     plugin.on('config.changed', (next) => set(config, next)),
-    settings.onDidChange(({ key }) => void (key === 'autoNext' && loadAuto()))
+    settings.onDidChange(({ key }) => void (key === 'autoNext' && loadAuto())),
+    storage.onDidChange(({ key }) => void (key === storageKey(Date.now()) && loadToday()))
   )
   void plugin.request('queue.get').then((answer) => set(line, answer))
   void plugin.request('config.get').then((next) => set(config, next))
   void loadAuto()
+  void loadToday()
 }
 
 const describe = (row: PanelRow): string => {
@@ -117,9 +130,30 @@ const agentCard = (row: PanelRow, { snooze, pin, preview }: Config) => (
   </Card>
 )
 
+const Today = ({ stats }: { stats: DayStats | null }) => (
+  <Collapsible title="Today" defaultOpen={false}>
+    {stats === null ? (
+      <Text muted>Loading…</Text>
+    ) : stats.count === 0 ? (
+      <Text muted>No finished waits today</Text>
+    ) : (
+      <Stack gap="sm">
+        <KeyValue
+          items={[
+            { label: 'Waits', value: stats.count },
+            { label: 'Average wait', value: formatDuration(stats.averageMs) },
+            { label: 'Longest wait', value: formatDuration(stats.longestMs) }
+          ]}
+        />
+        <KeyValue label="Waited longest in total" items={stats.top.map((a) => ({ label: a.title, value: formatDuration(a.totalMs) }))} />
+      </Stack>
+    )}
+  </Collapsible>
+)
+
 export default function Panel() {
   // Orca cannot remove a manifest panel at runtime, so a turned-off panel says so instead.
-  const { panel, snooze } = read(config)
+  const { panel, snooze, stats } = read(config)
   if (!panel.enabled) {
     return (
       <EmptyState
@@ -170,6 +204,7 @@ export default function Panel() {
         </Text>
       )}
       <Switch label="Auto jump after you answer" checked={read(auto)} onChange={(on) => void settings.set('autoNext', on)} />
+      {stats.enabled && <Today stats={read(today)} />}
     </Stack>
   )
 }

@@ -47,6 +47,12 @@ export type Config = {
     /** How many lines to show, 1 to 60. */
     readonly lines: number
   }
+  readonly stats: {
+    /** Record every finished wait and show today's stats in the panel. */
+    readonly enabled: boolean
+    /** How many days of waits to keep, today included (at least 1). */
+    readonly days: number
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -57,7 +63,8 @@ export const DEFAULT_CONFIG: Config = {
   notify: { enabled: true, afterMinutes: 10, onFirst: false },
   snooze: { enabled: true, minutes: 10 },
   pin: { enabled: true },
-  preview: { enabled: true, lines: 12 }
+  preview: { enabled: true, lines: 12 },
+  stats: { enabled: true, days: 7 }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
@@ -79,7 +86,8 @@ const SPEC: Spec = {
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
   pin: { enabled: bool },
-  preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 } }
+  preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 } },
+  stats: { enabled: bool, days: { kind: 'number', min: 1 } }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }

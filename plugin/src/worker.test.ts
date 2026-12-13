@@ -101,8 +101,9 @@ const fakeReveal = (answer: RevealResult) => {
   return { calls, main }
 }
 
-const liveHost = () =>
+const liveHost = (storage: Record<string, never[]> = {}) =>
   mockHost({
+    storage,
     results: {
       'workspace.list': {
         workspaces: [{ id: 'w', kind: 'worktree', name: 'w', path: '/w', branch: 'b', hostId: 'local', status: { state: 'permission', unread: false, terminalCount: 2, lastActivityAt: null } }],
@@ -404,5 +405,29 @@ test('a terminal Orca cannot read gives a null preview, logged once, until the s
   assert.equal((await worker.request('queue.get')).rows[0]?.preview, null)
   assert.equal(worker.host.callsOf('terminal.read').length, 1)
   assert.equal(worker.logs.filter((l) => l.startsWith('preview: read term_a failed')).length, 1)
+  await worker.deactivate()
+})
+
+test('a wait that ends is stored under the day it ended; stats.enabled false stops recording', async () => {
+  const now = new Date(2026, 11, 13, 12).getTime()
+  const file = memoryConfigFiles(JSON.stringify({ stats: { enabled: true, days: 1 } }))
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: () => now, configFiles: file.files })
+  const host = liveHost({ 'stats.2026-12-01': [] })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', workspaceListId: 'wl', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: now - 60_000 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: now })
+  await new Promise((r) => setTimeout(r, 20))
+  const stored = worker.host.data().storage
+  assert.deepEqual(stored['stats.2026-12-13'], [{ title: 'live', workspace: 'wl', state: 'blocked', start: now - 60_000, end: now, duration: 60_000 }])
+  // Older than stats.days: deleted.
+  assert.equal('stats.2026-12-01' in stored, false)
+
+  file.change(JSON.stringify({ stats: { enabled: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: now })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: now })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal((worker.host.data().storage['stats.2026-12-13'] as unknown[]).length, 1)
+  assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })

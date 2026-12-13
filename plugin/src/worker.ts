@@ -28,6 +28,7 @@ import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 import { cleanPreview, keepKeys, keysToRead, readLines, type Preview } from './preview'
+import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 
 const STATUS_ID = 'needs-you'
 const AUTO_ID = 'auto-next'
@@ -135,6 +136,24 @@ export const makeWorker = (deps: Deps): Worker => {
     let config: Config = DEFAULT_CONFIG
     /** The tool call each terminal's agent announced and has not finished (`pendingTool`). */
     let pending: PendingCalls = new Map()
+    /** Stats writes run one after another, so two finished waits never overwrite each other's day. */
+    let saving: Promise<void> = Promise.resolve()
+
+    const saveWaits = async (waits: readonly Wait[]): Promise<void> => {
+      for (const [key, day] of byDay(waits)) {
+        await orca.storage.set(key, addWaits(parseWaits(await orca.storage.get(key)), day))
+      }
+      const old = expiredKeys(await orca.storage.keys(), deps.now(), config.stats.days)
+      for (const key of old) await orca.storage.delete(key)
+    }
+
+    /** Every change to the line goes through here: waits that ended are stored (`stats`). */
+    const setQueue = (next: Queue): void => {
+      const waits = config.stats.enabled ? finishedWaits(queue, next, deps.now()) : []
+      queue = next
+      if (waits.length === 0) return
+      saving = saving.then(() => saveWaits(waits)).catch((error: unknown) => orca.log(`stats: save failed (${errorText(error)})`))
+    }
     /** Notifications: panes already notified for their current wait, the line's size at the last check, the next check. */
     let notified: ReadonlySet<string> = new Set()
     let lastCount = 0
@@ -295,7 +314,7 @@ export const makeWorker = (deps: Deps): Worker => {
         for (const w of withTerminals) {
           try {
             const { agents } = await orca.host.call('agents.list', { workspaceId: w.id })
-            queue = seed(queue, w.id, agents, includeDone)
+            setQueue(seed(queue, w.id, agents, includeDone))
           } catch (error) {
             orca.log(`seed: agents.list ${w.name} failed (${errorText(error)})`)
           }
@@ -314,7 +333,7 @@ export const makeWorker = (deps: Deps): Worker => {
       for (const workspaceId of workspaceIds) {
         try {
           const { terminals, truncated } = await orca.host.call('terminal.list', { workspaceId })
-          if (!truncated) queue = keepLive(queue, workspaceId, new Set(terminals.map((t) => t.id)))
+          if (!truncated) setQueue(keepLive(queue, workspaceId, new Set(terminals.map((t) => t.id))))
         } catch (error) {
           orca.log(`prune: terminal.list ${workspaceId} failed (${errorText(error)})`)
         }
@@ -329,7 +348,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const listed = new Set(await deps.remote.listHosts())
         const before = hosts
         hosts = new Map([...listed].map((id) => [id, before.get(id) ?? { failures: 0, nextAt: 0 }]))
-        queue = keepHosts(queue, listed)
+        setQueue(keepHosts(queue, listed))
         const changed = before.size !== hosts.size || [...listed].some((id) => !before.has(id))
         if (changed || lastHostError !== null) orca.log(`paired hosts: ${[...listed].join(', ') || 'none'}`)
         lastHostError = null
@@ -348,7 +367,7 @@ export const makeWorker = (deps: Deps): Worker => {
       try {
         const agents = await deps.remote.listAgents(hostId)
         if (!hosts.has(hostId)) return
-        queue = replaceHost(queue, hostId, agents, includeDone)
+        setQueue(replaceHost(queue, hostId, agents, includeDone))
         if (armed?.hostId === hostId) {
           const pane = agents.find((a) => a.paneKey === armed?.paneKey)
           if (pane) onArmedState(pane.state)
@@ -359,7 +378,7 @@ export const makeWorker = (deps: Deps): Worker => {
       } catch (error) {
         const failed = failures + 1
         if (failed === 1) orca.log(`host ${hostId} poll failed (${errorText(error)}); backing off`)
-        if (failed >= DROP_AFTER_FAILURES) queue = replaceHost(queue, hostId, [], includeDone)
+        if (failed >= DROP_AFTER_FAILURES) setQueue(replaceHost(queue, hostId, [], includeDone))
         next({ failures: failed, nextAt: now + backoffMs(deps.pollMs, failed) })
       }
     }
@@ -437,7 +456,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** Shared by the command and the auto jump: drop stale entries, read paired hosts (briefly), refresh the badge. */
     const prepareQueue = async (): Promise<void> => {
-      queue = keepCounted(queue, await readIncludeDone(orca))
+      setQueue(keepCounted(queue, await readIncludeDone(orca)))
       await pruneClosed()
       await Promise.race([refreshRemote(), new Promise((resolve) => setTimeout(resolve, PRESS_WAIT_MS))])
       await refreshStatusBar()
@@ -518,7 +537,7 @@ export const makeWorker = (deps: Deps): Worker => {
       // A pane that leaves the line for working got its answer: its pending call is no longer waiting.
       // Only that switch counts; a working event while it was not in line may come right after `agent.tool.before`.
       const wasInLine = event.terminalId !== undefined && queue.has(event.terminalId)
-      queue = applyEvent(queue, event, await readIncludeDone(orca))
+      setQueue(applyEvent(queue, event, await readIncludeDone(orca)))
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
       orca.log(
         `status ${event.state} main=${event.mainAgent?.state ?? '-'} -> ${effectiveState(event).state} pane=${event.paneKey} terminal=${event.terminalId ?? '-'} queue=${queue.size}`
@@ -528,7 +547,7 @@ export const makeWorker = (deps: Deps): Worker => {
     })
 
     orca.events.on('workspace.removed', async ({ workspaceId, workspaceListId }) => {
-      queue = dropWorkspace(queue, workspaceId)
+      setQueue(dropWorkspace(queue, workspaceId))
       if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
       await refreshStatusBar()
     })

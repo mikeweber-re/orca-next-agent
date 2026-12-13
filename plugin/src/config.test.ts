@@ -78,3 +78,10 @@ test('snooze.minutes takes a number of at least 1', () => {
   assert.deepEqual(bad.problems, ['snooze.minutes: expected at least 1, got 0', 'pin.enabled: expected a boolean, got string'])
   assert.equal(parseConfig({ snooze: { minutes: '5' } }).problems[0], 'snooze.minutes: expected a number, got string')
 })
+
+test('stats.days takes a number of at least 1', () => {
+  assert.deepEqual(parseConfig({ stats: { days: 30 } }).config.stats, { enabled: true, days: 30 })
+  const { config, problems } = parseConfig({ stats: { days: 0, enabled: false } })
+  assert.deepEqual(config.stats, { enabled: false, days: 7 })
+  assert.deepEqual(problems, ['stats.days: expected at least 1, got 0'])
+})

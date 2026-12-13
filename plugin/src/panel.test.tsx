@@ -3,6 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { DEFAULT_CONFIG } from './config'
 import * as panel from './panel'
 import type { PanelRow } from './protocol'
+import { storageKey } from './stats'
 
 const row = (key: string, extra: Partial<PanelRow> = {}): PanelRow => ({ key, title: key, state: 'waiting', since: 1, ...extra })
 
@@ -89,7 +90,7 @@ test('pin and snooze buttons send holds; snoozed agents show under Snoozed with 
   await view.post('config.changed', { ...DEFAULT_CONFIG, snooze: { enabled: false, minutes: 10 }, pin: { enabled: false } })
   assert.equal(view.find({ label: 'Pin b' }), null)
   assert.equal(view.find({ label: 'Snooze b for 10 min' }), null)
-  assert.equal(view.find({ type: 'Collapsible' }), null)
+  assert.equal(view.findAll({ type: 'Collapsible' }).some((c) => String(c.props.title).startsWith('Snoozed')), false)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
@@ -125,5 +126,35 @@ test('each card shows its terminal preview, a refresh re-reads it, and preview.e
   assert.ok(view.find({ testId: 'jump:a' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('the collapsed Today section sums the waits that ended today, and goes away with stats.enabled false', async () => {
+  const now = Date.now()
+  const key = storageKey(now)
+  const wait = (title: string, duration: number) => ({ title, workspace: 'w', state: 'waiting', start: now - duration, end: now, duration })
+  const host = mockHost({
+    storage: { [key]: [wait('a', 60_000), wait('b', 180_000), wait('a', 120_000)] },
+    requests: { 'queue.get': { rows: [] }, 'config.get': DEFAULT_CONFIG }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.find({ type: 'Collapsible' })?.props.title, 'Today')
+  assert.equal(view.find({ type: 'Collapsible' })?.props.defaultOpen, false)
+  assert.equal(view.find({ type: 'KeyValue' }), null)
+  await view.toggle({ type: 'Collapsible' })
+  assert.deepEqual(view.find({ type: 'KeyValue' })?.props.items, [
+    { label: 'Waits', value: 3 },
+    { label: 'Average wait', value: '2m 0s' },
+    { label: 'Longest wait', value: '3m 0s' }
+  ])
+  assert.deepEqual(view.find({ label: 'Waited longest in total' })?.props.items, [
+    { label: 'a', value: '3m 0s' },
+    { label: 'b', value: '3m 0s' }
+  ])
+
+  await view.post('config.changed', { ...DEFAULT_CONFIG, stats: { enabled: false, days: 7 } })
+  assert.equal(view.find({ type: 'Collapsible' }), null)
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

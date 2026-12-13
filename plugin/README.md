@@ -176,6 +176,29 @@ reload, or Orca restarting the worker after a file in the plugin folder changes)
 `snooze.enabled` and `pin.enabled` in the config file hide the buttons and clear what is held.
 `src/holds.ts` holds the rules (pure, unit-tested); `src/worker.ts` holds the state and the timer
 that brings an agent back when its snooze runs out; the panel sends `queue.hold`.
+## Wait-time stats
+
+The worker records every wait: a pane entering the line until it leaves it (you answered it, its
+terminal closed, its workspace or paired host went away), or until it moves to another resting
+state (`waiting` to `done` ends one wait and starts the next). Each finished wait stores the agent
+title, the workspace id (the paired host id for remote panes), the state it waited in, start, end
+and duration in milliseconds.
+
+- Waits go to the plugin's storage (`orca.storage`, capability `storage:own`) under one key per
+  local day, `stats.<YYYY-MM-DD>`. A wait that crosses midnight counts on the day it ended.
+- A day keeps at most 500 waits; past that the oldest of that day drop. Days older than
+  `stats.days` (default 7, today included) are deleted after each write.
+- Waits still open when the worker stops are not recorded.
+- The panel's "Today" section (collapsed) shows the number of waits that ended today, the average
+  and longest wait, and the 3 agents that waited longest in total. It reads storage itself and
+  updates when today's key changes; just after midnight it shows yesterday until the next wait
+  ends.
+- `stats.enabled: false` in the client config stops recording and hides the section; stored days
+  stay until they expire.
+- `src/stats.ts` holds the wait detection, day keys, the cap, expiry and the summary (pure,
+  unit-tested).
+- Adding `storage:own` changes what the plugin asks for, so Orca asks to approve it again on the
+  next load.
 
 ## Client config (since 0.5.0)
 
@@ -203,6 +226,8 @@ default.
 | `pin.enabled` | boolean | `true` | Show the panel's Pin buttons. `false` clears every pin. |
 | `preview.enabled` | boolean | `true` | Show the last lines of each waiting agent's terminal in the panel (see Terminal preview). |
 | `preview.lines` | number, 1 to 60 | `12` | How many lines the preview shows. Out of range is clamped and a fraction rounded (both logged). |
+| `stats.enabled` | boolean | `true` | Record every wait and show the "Today" panel section (see Wait-time stats). |
+| `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 
