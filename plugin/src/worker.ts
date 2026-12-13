@@ -368,9 +368,9 @@ export const makeWorker = (deps: Deps): Worker => {
       await refreshStatusBar()
     })
 
-    orca.events.on('workspace.removed', async ({ workspaceId }) => {
+    orca.events.on('workspace.removed', async ({ workspaceId, workspaceListId }) => {
       queue = dropWorkspace(queue, workspaceId)
-      if (armed?.workspaceId === workspaceId) disarm('its workspace was removed')
+      if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
       await refreshStatusBar()
     })
 
