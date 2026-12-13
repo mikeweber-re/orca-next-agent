@@ -1,5 +1,6 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 
+import { DEFAULT_CONFIG } from './config'
 import * as panel from './panel'
 import type { PanelRow } from './protocol'
 
@@ -15,7 +16,8 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
         jumped.push(key)
         return { message: key === 'b' ? 'b is on a paired host and Orca did not move to it (gone)' : `Jumped to ${key} (waiting)` }
       },
-      'queue.next': { message: 'Jumped to a (waiting)' }
+      'queue.next': { message: 'Jumped to a (waiting)' },
+      'config.get': DEFAULT_CONFIG
     }
   })
   const view = await mount(panel, { host })
@@ -38,5 +40,21 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
   assert.equal(host.data().settings.autoNext, true)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('a panel turned off in config.json shows only that, and comes back when turned on', async () => {
+  const off = { ...DEFAULT_CONFIG, panel: { enabled: false } }
+  const host = mockHost({ requests: { 'queue.get': { rows: [row('a')] }, 'config.get': off } })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.find({ type: 'EmptyState' })?.props.title, 'Next Agent panel is turned off')
+  assert.equal(view.find({ testId: 'a' }), null)
+  assert.equal(view.find({ text: 'Jump to next' }), null)
+
+  await view.post('config.changed', DEFAULT_CONFIG)
+  assert.equal(view.find({ type: 'EmptyState' }), null)
+  assert.ok(view.find({ testId: 'a' }))
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

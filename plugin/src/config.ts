@@ -1,0 +1,103 @@
+// The client config in `.orca-next-agent/config.json`: its shape, defaults and a forgiving parser.
+// Pure: no file access here (see src/config-files.ts). Orca Settings keep `includeDone`, `autoNext`
+// and `shortcuts`; this file holds everything else.
+//
+// Adding an option: add it to `Config`, `DEFAULT_CONFIG` and `SPEC`, and document it in
+// `.orca-next-agent/config.example.jsonc` (src/config.test.ts checks the example parses to exactly
+// `DEFAULT_CONFIG`).
+
+export type Config = {
+  /** Shape version, so a later shape can migrate an older file. */
+  readonly version: 1
+  readonly statusBar: {
+    /** Show the "N agents need you" item. */
+    readonly needsYou: boolean
+    /** Show the "Auto: on/off" item. */
+    readonly autoJump: boolean
+  }
+  readonly panel: {
+    /** Draw the sidebar panel's list. Off: the panel says it is turned off, and the worker stops posting rows to it. */
+    readonly enabled: boolean
+  }
+}
+
+export const DEFAULT_CONFIG: Config = {
+  version: 1,
+  statusBar: { needsYou: true, autoJump: true },
+  panel: { enabled: true }
+}
+
+/** What one leaf accepts. `oneOf` covers unions of literals. */
+type Leaf = { readonly kind: 'boolean' } | { readonly kind: 'oneOf'; readonly values: readonly (string | number)[] }
+type Spec = { readonly [key: string]: Leaf | Spec }
+
+const bool: Leaf = { kind: 'boolean' }
+
+/** Mirrors `Config`; `parseConfig` checks a file against it. */
+const SPEC: Spec = {
+  version: { kind: 'oneOf', values: [1] },
+  statusBar: { needsYou: bool, autoJump: bool },
+  panel: { enabled: bool }
+}
+
+export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
+
+const isLeaf = (spec: Leaf | Spec): spec is Leaf => typeof spec.kind === 'string'
+
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const typeName = (value: unknown): string => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value)
+
+const checkLeaf = (leaf: Leaf, value: unknown, path: string): string | null => {
+  if (leaf.kind === 'boolean') return typeof value === 'boolean' ? null : `${path}: expected a boolean, got ${typeName(value)}`
+  return leaf.values.includes(value as string | number)
+    ? null
+    : `${path}: expected one of ${leaf.values.map((v) => JSON.stringify(v)).join(', ')}, got ${JSON.stringify(value)}`
+}
+
+/** Lays `raw` over `defaults` key by key, following `spec`. Bad or missing values keep the default. */
+const merge = (spec: Spec, defaults: Readonly<Record<string, unknown>>, raw: unknown, prefix: string): ParsedConfigLoose => {
+  const at = (key: string): string => (prefix ? `${prefix}.${key}` : key)
+  if (!isObject(raw)) {
+    return { value: defaults, problems: [`${prefix || 'config'}: expected an object, got ${typeName(raw)}`] }
+  }
+  const unknown = Object.keys(raw)
+    .filter((key) => !(key in spec))
+    .map((key) => `${at(key)}: unknown key`)
+  const parts = Object.entries(spec).map(([key, child]): [string, ParsedConfigLoose] => {
+    if (!(key in raw)) return [key, { value: defaults[key], problems: [] }]
+    if (isLeaf(child)) {
+      const problem = checkLeaf(child, raw[key], at(key))
+      return [key, problem ? { value: defaults[key], problems: [problem] } : { value: raw[key], problems: [] }]
+    }
+    return [key, merge(child, defaults[key] as Readonly<Record<string, unknown>>, raw[key], at(key))]
+  })
+  return {
+    value: Object.fromEntries(parts.map(([key, part]) => [key, part.value])),
+    problems: [...unknown, ...parts.flatMap(([, part]) => part.problems)]
+  }
+}
+
+type ParsedConfigLoose = { readonly value: unknown; readonly problems: readonly string[] }
+
+/**
+ * A partial config file laid over the defaults. Never throws: wrong types, values outside a union
+ * and unknown keys are reported in `problems` and the default stays.
+ */
+export const parseConfig = (raw: unknown): ParsedConfig => {
+  const { value, problems } = merge(SPEC, DEFAULT_CONFIG, raw, '')
+  return { config: value as Config, problems }
+}
+
+/** Parses the file's text; a JSON syntax error is one problem and every default stays. */
+export const parseConfigText = (text: string): ParsedConfig => {
+  try {
+    return parseConfig(JSON.parse(text))
+  } catch (error) {
+    return { config: DEFAULT_CONFIG, problems: [`config.json is not valid JSON (${error instanceof Error ? error.message : String(error)})`] }
+  }
+}
+
+/** The file written on first run: every default, pretty-printed. */
+export const defaultConfigText = (): string => `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`

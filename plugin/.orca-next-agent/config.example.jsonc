@@ -1,0 +1,28 @@
+// Every Next Agent client option, with its default. Documentation only: the plugin never reads
+// this file. It reads config.json next to it (written with these defaults on first run).
+// config.json is plain JSON: no comments there. Leave a key out to keep its default.
+//
+// Orca Settings (under the plugin) keep includeDone, autoNext and shortcuts; this file holds the rest.
+{
+  // number. Allowed: 1. Default: 1.
+  // The shape of this file, so a later version of the plugin can migrate an older file.
+  "version": 1,
+
+  "statusBar": {
+    // boolean. Default: true.
+    // Show the "N agents need you" status bar item (it still hides when no one is waiting).
+    "needsYou": true,
+
+    // boolean. Default: true.
+    // Show the "Auto: on/off" status bar item. Auto jump itself keeps working; turn it on or off
+    // with the autoNext setting or its key.
+    "autoJump": true
+  },
+
+  "panel": {
+    // boolean. Default: true.
+    // Show who is waiting in the Next Agent sidebar panel. Orca cannot remove a panel at runtime,
+    // so when false the panel only says it is turned off, and the worker stops sending it rows.
+    "enabled": true
+  }
+}

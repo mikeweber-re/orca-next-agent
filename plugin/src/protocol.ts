@@ -1,4 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
+import type { Config } from './config'
 
 /** One agent in line, as the panel draws it. */
 export type PanelRow = {
@@ -20,9 +21,13 @@ declare module 'orca' {
     'queue.jump': { input: { key: string }; output: { message: string } }
     /** Same as the `next` command. */
     'queue.next': { output: { message: string } }
+    /** The client config in use (`.orca-next-agent/config.json` over the defaults). */
+    'config.get': { output: Config }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
     'queue.changed': { rows: PanelRow[] }
+    /** Posted to every open panel when `config.json` changes. */
+    'config.changed': Config
   }
 }

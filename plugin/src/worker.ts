@@ -22,6 +22,8 @@ import {
 import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
 import type { PanelRow } from './protocol'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
+import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from './config'
+import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles, type ModuleLocation } from './config-files'
 
 const STATUS_ID = 'needs-you'
 const AUTO_ID = 'auto-next'
@@ -87,6 +89,8 @@ export type Deps = {
   now: () => number
   /** Timer for the auto jump; tests pass one they fire by hand. Defaults to `setTimeout`. */
   schedule?: Schedule
+  /** `.orca-next-agent/config.json`. Defaults to an in-memory file holding the defaults. */
+  configFiles?: ConfigFiles
 }
 
 export type Worker = { activate: (orca: OrcaWorkerApi) => void; deactivate: () => void }
@@ -94,6 +98,7 @@ export type Worker = { activate: (orca: OrcaWorkerApi) => void; deactivate: () =
 export const makeWorker = (deps: Deps): Worker => {
   let stop: () => void = () => undefined
   const schedule = deps.schedule ?? realSchedule
+  const configFiles = deps.configFiles ?? memoryConfigFiles().files
   const activate = (orca: OrcaWorkerApi): void => {
     let queue: Queue = new Map()
     let lastKey: string | null = null
@@ -107,8 +112,10 @@ export const makeWorker = (deps: Deps): Worker => {
     let lastJumpAt = Number.NEGATIVE_INFINITY
     /** What open panels last heard, so an unchanged line is not posted again. */
     let posted = ''
+    let config: Config = DEFAULT_CONFIG
 
     const postRows = (): void => {
+      if (!config.panel.enabled) return
       const rows = toRows(queue)
       const sent = JSON.stringify(rows)
       if (sent === posted) return
@@ -125,7 +132,7 @@ export const makeWorker = (deps: Deps): Worker => {
         text: count === 1 ? '1 agent needs you' : `${count} agents need you`,
         tone: asking > 0 ? 'warning' : 'accent',
         tooltip: `Click${keys ? ' or press Ctrl+Shift+U (or Cmd+Shift+U on macOS)' : ''} to jump to the one that has waited longest.`,
-        visible: count > 0
+        visible: count > 0 && config.statusBar.needsYou
       })
     }
 
@@ -137,7 +144,7 @@ export const makeWorker = (deps: Deps): Worker => {
         icon: on ? 'play' : 'pause',
         tone: on ? 'success' : 'neutral',
         tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click${keys ? ' or press Ctrl+Shift+Alt+U (or Cmd+Shift+Alt+U on macOS)' : ''} to turn it ${on ? 'off' : 'on'}.`,
-        visible: true
+        visible: config.statusBar.autoJump
       })
     }
 
@@ -438,6 +445,33 @@ export const makeWorker = (deps: Deps): Worker => {
         return undefined
       }
 
+    /**
+     * Reads `config.json` (writing the defaults when it is missing), logs what is wrong with it,
+     * then redraws what the config controls. A file that can't be read keeps the last good config.
+     */
+    const loadConfig = (): void => {
+      try {
+        const text = configFiles.read()
+        if (text === null) {
+          configFiles.write(defaultConfigText())
+          orca.log('config: wrote the defaults')
+        }
+        const { config: next, problems } = parseConfigText(text ?? defaultConfigText())
+        if (problems.length > 0) orca.log(`config: ${problems.length} problem(s), defaults kept for those: ${problems.join('; ')}`)
+        if (next.panel.enabled && !config.panel.enabled) posted = ''
+        config = next
+      } catch (error) {
+        orca.log(`config: read failed (${errorText(error)}); keeping the last config`)
+      }
+    }
+
+    const applyConfig = async (): Promise<void> => {
+      orca.panels.post('config.changed', config)
+      await refreshAutoItem(await readAutoNext(orca))
+      await refreshStatusBar()
+    }
+
+    orca.panels.handle('config.get', () => config)
     orca.panels.handle('queue.get', () => ({ rows: toRows(queue) }))
     orca.panels.handle('queue.next', async () => ({ message: await runNext() }))
     orca.panels.handle('queue.jump', async ({ key }) => {
@@ -463,6 +497,13 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     })
 
+    orca.log(`config: ${configFiles.describe}`)
+    loadConfig()
+    const stopWatch = configFiles.watch(() => {
+      loadConfig()
+      void applyConfig().catch((error: unknown) => orca.log(`config: apply failed (${errorText(error)})`))
+    })
+
     void readAutoNext(orca)
       .then((on) => refreshAutoItem(on))
       .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
@@ -481,6 +522,7 @@ export const makeWorker = (deps: Deps): Worker => {
     stop = () => {
       stopPolls()
       stopTimer()
+      stopWatch()
     }
   }
   return {
@@ -492,7 +534,23 @@ export const makeWorker = (deps: Deps): Worker => {
   }
 }
 
-const worker = makeWorker({ revealTab, preloadReveal, remote: remoteHosts, pollMs: POLL_MS, now: Date.now })
+// What Orca's transpiled worker module knows about its own file; `nodeConfigFiles` logs all three.
+declare const __dirname: string | undefined
+declare const __filename: string | undefined
+const here: ModuleLocation = {
+  metaUrl: typeof import.meta === 'object' ? import.meta.url : undefined,
+  dirname: typeof __dirname === 'string' ? __dirname : undefined,
+  filename: typeof __filename === 'string' ? __filename : undefined
+}
+
+const worker = makeWorker({
+  revealTab,
+  preloadReveal,
+  remote: remoteHosts,
+  pollMs: POLL_MS,
+  now: Date.now,
+  configFiles: nodeConfigFiles(here)
+})
 
 export default worker.activate
 export const deactivate = worker.deactivate

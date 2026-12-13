@@ -1,6 +1,8 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 
 import { makeWorker } from './worker'
+import { DEFAULT_CONFIG } from './config'
+import { memoryConfigFiles } from './config-files'
 import type { RemoteHosts, RevealResult } from './reveal'
 import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type StatusEvent } from './queue'
 
@@ -196,4 +198,38 @@ test('panels get the line in jump order, hear when it changes, and jump by key',
   assert.deepEqual(reveal.calls, ['term_live', 'term_old'])
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
+})
+
+test('config.json: written with the defaults when missing, hides what it turns off, reloads on change', async () => {
+  const file = memoryConfigFiles()
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(JSON.parse(file.text() ?? ''), DEFAULT_CONFIG)
+  assert.deepEqual(await worker.request('config.get'), DEFAULT_CONFIG)
+  const visible = (id: string): unknown => worker.host.callsOf('statusBar.update').filter((c) => c.id === id).at(-1)?.visible
+  assert.equal(visible('needs-you'), true)
+  assert.equal(visible('auto-next'), true)
+
+  file.change(JSON.stringify({ statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false, size: 3 } }))
+  await new Promise((r) => setTimeout(r, 20))
+  const off = { version: 1, statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false } }
+  assert.deepEqual(worker.posts.at(-1), { event: 'config.changed', payload: off })
+  assert.equal(visible('needs-you'), false)
+  assert.equal(visible('auto-next'), false)
+  assert.ok(worker.logs.some((l) => l.includes('panel.size: unknown key')))
+  // No rows go to a turned-off panel.
+  const count = worker.posts.length
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
+  assert.equal(worker.posts.length, count)
+
+  // A broken file keeps working with the defaults; turning the panel back on sends it the line.
+  file.change('{ not json')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(worker.logs.some((l) => l.includes('config.json is not valid JSON')))
+  assert.equal(worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload.rows.length, 2)
+  assert.equal(visible('needs-you'), true)
+
+  await worker.deactivate()
+  assert.equal(file.watching(), 0)
 })
