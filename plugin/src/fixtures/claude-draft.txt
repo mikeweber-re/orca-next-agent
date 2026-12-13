@@ -1,0 +1,9 @@
+⏺ Reading the Orca host typings for terminal.sendText before writing code.
+  ⎿  $ ls /Applications | grep -i orca
+· Cultivating… (39s · ↓ 2.1k tokens)
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ also check the
+  second terminal
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  plugin  git:(feature/answer) [Opus 5.5 · medium] ctx:88% cache:60m week:22%
+  ⏵⏵ auto mode on (shift+tab to cycle)

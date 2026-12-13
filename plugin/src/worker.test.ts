@@ -560,3 +560,30 @@ test('config.set writes the patch into config.json, keeps the rest, applies it, 
   assert.equal(file.text(), '{ broken')
   await worker.deactivate()
 })
+
+test('previews drop agent chrome, a done pane shows its last message, and preview.cleanup false re-reads the raw screen', async () => {
+  const file = memoryConfigFiles()
+  const screen = ['⏺ Reading files.', '⏺ All tests pass.', '✻ Worked for 6s · done 1:24 PM', '─'.repeat(30), '❯', '─'.repeat(30), '  ⏵⏵ auto mode on']
+  const host = mockHost({
+    settings: { includeDone: true },
+    results: {
+      'workspace.list': { workspaces: [], truncated: false },
+      'terminal.list': { terminals: [{ id: 'term_d' }, { id: 'term_w' }], truncated: false },
+      'terminal.read': () => ({ lines: screen, truncated: false })
+    }
+  })
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'd', terminalId: 'term_d', title: 'd', state: 'done', receivedAt: 1 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'w', terminalId: 'term_w', title: 'w', state: 'waiting', receivedAt: 2 })
+  await new Promise((r) => setTimeout(r, 10))
+  const previewOf = async (key: string): Promise<unknown> => (await worker.request('queue.get')).rows.find((r) => r.key === key)?.preview
+  assert.equal(await previewOf('term_d'), '⏺ All tests pass.')
+  assert.equal(await previewOf('term_w'), '⏺ Reading files.\n⏺ All tests pass.')
+
+  file.change(JSON.stringify({ preview: { cleanup: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(await previewOf('term_d'), screen.join('\n'))
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})

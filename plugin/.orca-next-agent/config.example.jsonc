@@ -83,7 +83,14 @@
 
     // number, whole, 1 to 60. Default: 12.
     // How many lines to show. A value outside 1..60 is clamped (and logged); a fraction is rounded.
-    "lines": 12
+    "lines": 12,
+
+    // boolean. Default: true.
+    // Show the agent's message, not its screen frame: drop Claude Code's input box and its border
+    // lines, the status and footer lines under it, key hints, spinners and empty box lines. For a
+    // finished turn (done, shown when includeDone is on) the preview is the agent's last message,
+    // marked "finished". false shows the terminal's last lines as they are.
+    "cleanup": true
   },
 
   "stats": {

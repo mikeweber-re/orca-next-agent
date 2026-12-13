@@ -1,0 +1,11 @@
+  - Contrast table: docs/design-contrast.md covers the colours the app uses outside the tokens, and every text pair passes AA.
+  - Tests: npm run ci passes (type check, 166/166 tests, build), and the full e2e suite passes 24/24.
+⏺ Done. The light rail and the Swagger page now use the new tokens.
+  - Screenshots: /Users/me/work/evidence/ holds sign-in-light.png and sign-in-dark.png.
+  The rail is sticky and one screen tall (public/style.css:344), so a full-page screenshot draws it only once.
+✻ Worked for 6m 1s · done 1:24 PM
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  my-app  git:(design/tokens) [Opus 5.5 · medium] ctx:86% cache:30m week:20%
+  ⏵⏵ auto mode on (shift+tab to cycle)

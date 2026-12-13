@@ -1,0 +1,14 @@
+⏺ Finish last turn, step 10 log grep · 2m 51s
+  ⎿  $ cd /Users/me/work/agent-depot;
+     for i in $(seq 1 60); do [ $(grep -c turn_end $L) -ge 4 ] &&
+     break; sleep 3; done; tail -2 $L
+     (2m 51s)
+     (ctrl+b to run in background)
+✶ Fiddle-faddling… (9m 11s · ↓ 11.3k tokens)
+  ⎿  Tip: Run /ultrareview for a cloud-based multi-agent review that
+     finds and verifies bugs in your branch — 3 free reviews left
+─────────────────────────────────────────────────────────── ad-main ─
+❯
+─────────────────────────────────────────────────────────────────────
+  ➜  ad-relay-prompt  git:(ad/relay-prompt) ✗ [Opus 5.5 · medium] …
+  ⏵⏵ auto mode on (shift+tab to cycle) · ⧉ depot-dec-12

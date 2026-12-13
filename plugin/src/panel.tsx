@@ -86,12 +86,20 @@ const setGroupBy = (value: string): void => {
   })
 }
 
-/** The terminal's last lines, or a word on why there are none. Nothing until the first read. */
-const previewBody = (row: PanelRow) => {
+/** The terminal's last lines (a finished turn's last message when cleaned), or a word on why there are none. Nothing until the first read. */
+const previewBody = (row: PanelRow, cleanup: boolean) => {
   if (row.preview === undefined) return null
   if (row.preview === null) return <Text size="xs" muted>No preview: Orca could not read this terminal.</Text>
   if (row.preview === '') return <Text size="xs" muted>The terminal shows nothing yet.</Text>
-  return <CodeView code={row.preview} label={`Last lines of ${row.title}`} maxHeight="sm" />
+  if (row.state !== 'done' || !cleanup) return <CodeView code={row.preview} label={`Last lines of ${row.title}`} maxHeight="sm" />
+  return (
+    <Stack gap="xs">
+      <Text size="xs" muted>
+        finished · last message
+      </Text>
+      <CodeView code={row.preview} label={`Last message of ${row.title}, finished`} maxHeight="sm" />
+    </Stack>
+  )
 }
 
 /**
@@ -143,7 +151,7 @@ const agentCard = (row: PanelRow, { snooze, pin, preview }: Config) => (
           </Button>
         </Row>
       </Row>
-      {preview.enabled && previewBody(row)}
+      {preview.enabled && previewBody(row, preview.cleanup)}
     </Stack>
   </Card>
 )

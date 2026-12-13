@@ -316,10 +316,10 @@ export const makeWorker = (deps: Deps): Worker => {
         const target = queue.get(key)
         if (!target) return
         reading.add(key)
-        const lines = config.preview.lines
+        const { lines, cleanup } = config.preview
         void readTerminal(target, readLines(lines))
           .then(
-            (tail) => (tail === null ? null : cleanPreview(tail, lines)),
+            (tail) => (tail === null ? null : cleanPreview(tail, lines, { cleanup, done: target.state === 'done' })),
             (error: unknown) => (orca.log(`preview: read ${key} failed (${errorText(error)})`), null)
           )
           .then((text) => {
@@ -727,8 +727,9 @@ export const makeWorker = (deps: Deps): Worker => {
         }
         if (!next.resume.enabled) stalled = new Map()
         if (!next.pendingTool.enabled) pending = new Map()
-        // Another line count, or previews back on: read every pane again.
-        if (next.preview.lines !== config.preview.lines || (next.preview.enabled && !config.preview.enabled)) previews = new Map()
+        // Another line count or cleanup, or previews back on: read every pane again.
+        const { lines, cleanup, enabled } = next.preview
+        if (lines !== config.preview.lines || cleanup !== config.preview.cleanup || (enabled && !config.preview.enabled)) previews = new Map()
         config = next
         holds = {
           snoozed: config.snooze.enabled ? holds.snoozed : new Map(),

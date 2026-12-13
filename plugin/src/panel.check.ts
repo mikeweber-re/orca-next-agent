@@ -67,9 +67,27 @@ export default defineCheck({
     }
   },
   previews: { requests: { 'config.get': DEFAULT_CONFIG, 'queue.get': { rows: withPreviews, snoozed: [] } } },
+  finished: {
+    requests: {
+      'config.get': DEFAULT_CONFIG,
+      'queue.get': {
+        rows: [
+          withPreviews[0],
+          {
+            key: 'term_d',
+            title: 'Token restyle',
+            state: 'done' as const,
+            since: at - 2 * 60_000,
+            preview: '⏺ Done. The light rail and the Swagger page now use the new tokens.\n  - Tests: npm run ci passes, and the e2e suite passes 24/24.'
+          }
+        ],
+        snoozed: []
+      }
+    }
+  },
   previewsOff: {
     requests: {
-      'config.get': { ...DEFAULT_CONFIG, preview: { enabled: false, lines: 12 } },
+      'config.get': { ...DEFAULT_CONFIG, preview: { ...DEFAULT_CONFIG.preview, enabled: false } },
       'queue.get': { rows: withPreviews.map(({ preview: _, ...row }) => row), snoozed: [] }
     }
   },

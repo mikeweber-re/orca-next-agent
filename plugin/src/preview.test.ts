@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
-import { cleanLine, cleanPreview, keepKeys, keysToRead, readLines, type Preview } from './preview'
+import { cleanLine, cleanPreview, dropChrome, keepKeys, keysToRead, lastMessage, readLines, type Preview } from './preview'
+
+/** Real Claude Code screens read with `orca terminal read`, trimmed, paths and names replaced. */
+const fixture = (name: string): string[] => readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), 'utf8').split('\n')
+const on = { cleanup: true, done: false }
 
 test('escapes, control characters and trailing spaces leave each line', () => {
   assert.equal(cleanLine('\u001b[1;32m❯ 1. Yes\u001b[0m   '), '❯ 1. Yes')
@@ -38,4 +43,61 @@ test('a pane is read when new to the line or in another state, not while a read 
   ]
   assert.deepEqual(keysToRead(line, cache, new Set(['d'])), ['b', 'c'])
   assert.deepEqual([...keepKeys(cache, new Set(['b'])).keys()], ['b'])
+})
+
+test('cleanup drops the input box, status line, footer, spinner and tip from real Claude Code screens', () => {
+  assert.equal(
+    cleanPreview(fixture('claude-done'), 12, on),
+    [
+      '  - Contrast table: docs/design-contrast.md covers the colours the app uses outside the tokens, and every text pair passes AA.',
+      '  - Tests: npm run ci passes (type check, 166/166 tests, build), and the full e2e suite passes 24/24.',
+      '⏺ Done. The light rail and the Swagger page now use the new tokens.',
+      '  - Screenshots: /Users/me/work/evidence/ holds sign-in-light.png and sign-in-dark.png.',
+      '  The rail is sticky and one screen tall (public/style.css:344), so a full-page screenshot draws it only once.'
+    ].join('\n')
+  )
+  // A labelled rule, a spinner with a two-line tip, and a key hint inside the tool output.
+  assert.equal(
+    cleanPreview(fixture('claude-working-tip'), 12, on),
+    [
+      '⏺ Finish last turn, step 10 log grep · 2m 51s',
+      '  ⎿  $ cd /Users/me/work/agent-depot;',
+      '     for i in $(seq 1 60); do [ $(grep -c turn_end $L) -ge 4 ] &&',
+      '     break; sleep 3; done; tail -2 $L',
+      '     (2m 51s)'
+    ].join('\n')
+  )
+  // A draft typed into the box goes with the box.
+  assert.equal(
+    cleanPreview(fixture('claude-draft'), 12, on),
+    '⏺ Reading the Orca host typings for terminal.sendText before writing code.\n  ⎿  $ ls /Applications | grep -i orca'
+  )
+})
+
+test('cleanup off keeps the screen as it is', () => {
+  assert.ok(cleanPreview(fixture('claude-done'), 12).includes('⏵⏵ auto mode on'))
+  assert.ok(cleanPreview(fixture('claude-done'), 12, { cleanup: false, done: true }).includes('✻ Worked for 6m 1s'))
+})
+
+test('a permission question stays: its options are not an input box', () => {
+  const screen = ['⏺ Bash(git push --force)', '─'.repeat(40), ' Bash command', '   git push --force', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '']
+  assert.deepEqual(dropChrome(screen), ['⏺ Bash(git push --force)', ' Bash command', '   git push --force', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ''])
+})
+
+test('older Claude Code: a rounded input box and empty box rows go', () => {
+  const screen = ['answer', '╭' + '─'.repeat(20) + '╮', '│ > draft          │', '╰' + '─'.repeat(20) + '╯', '  ? for shortcuts']
+  assert.deepEqual(dropChrome(screen), ['answer'])
+  assert.deepEqual(dropChrome(['text', '│        │', '']), ['text', ''])
+})
+
+test('a finished turn shows the last message only, or everything when no message mark shows', () => {
+  assert.equal(
+    cleanPreview(fixture('claude-done'), 12, { cleanup: true, done: true }),
+    [
+      '⏺ Done. The light rail and the Swagger page now use the new tokens.',
+      '  - Screenshots: /Users/me/work/evidence/ holds sign-in-light.png and sign-in-dark.png.',
+      '  The rail is sticky and one screen tall (public/style.css:344), so a full-page screenshot draws it only once.'
+    ].join('\n')
+  )
+  assert.deepEqual(lastMessage(['plain', 'shell']), ['plain', 'shell'])
 })

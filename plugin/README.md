@@ -47,6 +47,25 @@ not among them (at most every 10 s). A paired-host pane whose workspace this Orc
 goes under its host id; a pane with no known workspace goes under "Unknown workspace" (or
 "Unknown project"). `src/grouping.ts` holds the names and the grouping (pure, unit-tested).
 
+### Readable previews (since 0.5.10)
+
+The preview shows the agent's message, not its screen frame. With `preview.cleanup` on (the
+default) the worker drops Claude Code's chrome from the lines it read: the input box and its
+border lines (with any draft typed in it), the status line and mode footer under it, the spinner
+or "Worked for" line and the tip right above it, key hints such as "(ctrl+b to run in
+background)", and lines made only of box borders. A permission question stays: it has no input
+box under it. A finished turn (`done`, shown when `includeDone` is on) shows the agent's last
+message, from its last `⏺` mark on, under the word "finished". When no `⏺` mark is in the lines
+read (a message longer than the read, or another agent), it shows all the cleaned lines.
+
+- `src/preview.ts` holds the rules (`dropChrome`, `lastMessage`; pure, unit-tested against real
+  Claude Code screens in `src/fixtures/`, read with `orca terminal read` and trimmed).
+- Only Claude Code's frame is known. No Codex pane was open to read, so a Codex screen passes
+  through as it is, apart from the shared rules (border-only lines, "esc to interrupt", "? for
+  shortcuts").
+- `preview.cleanup: false` shows the terminal's last lines as they are, done panes included.
+  Changing it reads every pane again.
+
 Every agent provider Orca tracks (Claude, Codex, Gemini, others) goes through the same rules: the
 queue reads Orca's state, never the provider name. Agents on paired Orca hosts (a paired Orca
 server, any number of them) count in the same badge and are jump targets like local ones (since
@@ -244,6 +263,7 @@ default.
 | `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
 | `resume.enabled` | boolean | `true` | Keep agents whose terminal closed while they waited, with Resume and Dismiss in the panel (see Stalled agents). |
 | `resume.keepMinutes` | number, at least 1 | `60` | Minutes a stalled agent stays in the panel. |
+| `preview.cleanup` | boolean | `true` | Drop agent chrome from the preview; a finished turn shows the agent's last message (see Readable previews). |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 

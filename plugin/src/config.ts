@@ -52,6 +52,8 @@ export type Config = {
     readonly enabled: boolean
     /** How many lines to show, 1 to 60. */
     readonly lines: number
+    /** Drop agent TUI chrome (input box, status and footer lines, spinners); a finished turn shows its last message. */
+    readonly cleanup: boolean
   }
   readonly stats: {
     /** Record every finished wait and show today's stats in the panel. */
@@ -75,7 +77,7 @@ export const DEFAULT_CONFIG: Config = {
   notify: { enabled: true, afterMinutes: 10, onFirst: false },
   snooze: { enabled: true, minutes: 10 },
   pin: { enabled: true },
-  preview: { enabled: true, lines: 12 },
+  preview: { enabled: true, lines: 12, cleanup: true },
   stats: { enabled: true, days: 7 },
   resume: { enabled: true, keepMinutes: 60 }
 }
@@ -99,7 +101,7 @@ const SPEC: Spec = {
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
   pin: { enabled: bool },
-  preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 } },
+  preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 }, cleanup: bool },
   stats: { enabled: bool, days: { kind: 'number', min: 1 } },
   resume: { enabled: bool, keepMinutes: { kind: 'number', min: 1 } }
 }

@@ -46,6 +46,21 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
   await view.unmount()
 })
 
+test('a finished turn shows its last message marked finished, unless cleanup is off', async () => {
+  const host = mockHost({
+    requests: { 'queue.get': { rows: [row('a', { state: 'done', preview: '⏺ All tests pass.' })], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'stalled.get': { stalled: [] } }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.find({ label: 'Last message of a, finished' })?.props.code, '⏺ All tests pass.')
+  assert.ok(view.find({ text: 'finished · last message' }))
+  await view.post('config.changed', { ...DEFAULT_CONFIG, preview: { ...DEFAULT_CONFIG.preview, cleanup: false } })
+  assert.ok(view.find({ label: 'Last lines of a' }))
+  assert.equal(view.find({ text: 'finished · last message' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('a panel turned off in config.json shows only that, and comes back when turned on', async () => {
   const off = { ...DEFAULT_CONFIG, panel: { enabled: false, groupBy: 'workspace' as const } }
   const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off, 'stalled.get': { stalled: [] } } })
@@ -123,7 +138,7 @@ test('each card shows its terminal preview, a refresh re-reads it, and preview.e
   await view.press({ label: 'Read a again' })
   assert.deepEqual(refreshed, ['a'])
 
-  await view.post('config.changed', { ...DEFAULT_CONFIG, preview: { enabled: false, lines: 12 } })
+  await view.post('config.changed', { ...DEFAULT_CONFIG, preview: { ...DEFAULT_CONFIG.preview, enabled: false } })
   assert.equal(view.findAll({ type: 'CodeView' }).length, 0)
   assert.equal(view.find({ label: 'Read a again' }), null)
   assert.ok(view.find({ testId: 'jump:a' }))
