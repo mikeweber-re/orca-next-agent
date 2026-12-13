@@ -113,6 +113,7 @@ const liveHost = (storage: Record<string, never[]> = {}) =>
       'agents.list': { agents: [{ terminalId: 'term_old', title: 'old', agent: 'claude', state: 'waiting', stateStartedAt: 1 }] },
       'terminal.list': { terminals: [{ id: 'term_old' }, { id: 'term_live' }], truncated: false },
       'terminal.focus': { focused: true },
+      'terminal.sendText': { accepted: true },
       'workspace.open': { opened: true },
       'terminal.read': ({ terminalId }) => ({ lines: [`\u001b[1m${terminalId} asks\u001b[0m`, ''], truncated: false })
     }
@@ -584,6 +585,46 @@ test('previews drop agent chrome, a done pane shows its last message, and previe
   file.change(JSON.stringify({ preview: { cleanup: false } }))
   await new Promise((r) => setTimeout(r, 20))
   assert.equal(await previewOf('term_d'), screen.join('\n'))
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('queue.answer types into a local pane, refuses unknown keys and paired panes, and leaves the pane in line', async () => {
+  const file = memoryConfigFiles()
+  const remote: RemoteHosts = {
+    ...noPairedHosts,
+    listHosts: async () => ['runtime:env'],
+    listAgents: async () => [{ paneKey: 't9:l9', worktreeId: 'wt9', title: 'far', state: 'waiting', updatedAt: 3 }]
+  }
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote, pollMs: 0, now: Date.now, configFiles: file.files })
+  const host = liveHost()
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await new Promise((r) => setTimeout(r, 30))
+  const sends = (): unknown[] => worker.host.callsOf('terminal.sendText')
+
+  assert.deepEqual(await worker.request('queue.answer', { key: 'term_old', text: '1', enter: false }), { ok: true, message: 'Answered old' })
+  assert.deepEqual(await worker.request('queue.answer', { key: 'term_old', text: 'use main', enter: true }), { ok: true, message: 'Answered old' })
+  assert.deepEqual(sends(), [
+    { terminalId: 'term_old', text: '1', enter: false },
+    { terminalId: 'term_old', text: 'use main', enter: true }
+  ])
+  // Still in line until its agent reports working.
+  assert.ok((await worker.request('queue.get')).rows.some((r) => r.key === 'term_old'))
+
+  assert.deepEqual(await worker.request('queue.answer', { key: 'nope', text: '1', enter: false }), { ok: false, message: 'That agent no longer needs you' })
+  assert.deepEqual(await worker.request('queue.answer', { key: 'runtime:env|t9:l9', text: '1', enter: false }), {
+    ok: false,
+    message: 'far is on a paired host; jump to it to answer'
+  })
+  assert.equal(sends().length, 2)
+
+  file.change(JSON.stringify({ answers: { enabled: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(await worker.request('queue.answer', { key: 'term_old', text: '1', enter: false }), {
+    ok: false,
+    message: 'Answers are turned off (answers.enabled in config.json)'
+  })
+  assert.equal(sends().length, 2)
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })

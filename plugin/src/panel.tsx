@@ -7,6 +7,7 @@ import {
   Collapsible,
   EmptyState,
   IconButton,
+  Input,
   KeyValue,
   List,
   ListItem,
@@ -21,6 +22,7 @@ import {
   storage,
   Switch,
   Text,
+  update,
   type PanelContext
 } from 'orca'
 import { DEFAULT_CONFIG, GROUP_BY, type Config, type GroupBy } from './config'
@@ -49,6 +51,18 @@ const loadToday = async (): Promise<void> => {
 const showResult = ({ message }: { message: string }): void => set(note, /^(Jumped to|Resumed) /.test(message) ? null : message)
 
 const showHold = ({ ok, message }: { ok: boolean; message: string }): void => set(note, ok ? null : message)
+
+/** What each card's reply box holds, by queue key. */
+const drafts = atom<Readonly<Record<string, string>>>({})
+
+const answer = (key: string, text: string, enter: boolean): void =>
+  void plugin.request('queue.answer', { key, text, enter }).then(showHold)
+
+const reply = (key: string, text: string): void => {
+  if (text.trim() === '') return
+  update(drafts, (all) => ({ ...all, [key]: '' }))
+  answer(key, text, true)
+}
 
 const hold = (key: string, action: HoldAction): void => void plugin.request('queue.hold', { key, action }).then(showHold)
 
@@ -102,11 +116,48 @@ const previewBody = (row: PanelRow, cleanup: boolean) => {
   )
 }
 
+/** The answer buttons and reply box; none for a paired-host pane (host calls reach this machine only). */
+const answerControls = (row: PanelRow, { answers }: Config) => {
+  if (!answers.enabled || row.host) return null
+  return (
+    <Stack gap="xs">
+      {answers.buttons.length > 0 && (
+        <Row gap="xs" wrap>
+          {answers.buttons.map((button, index) => (
+            <Button
+              key={`answer:${row.key}:${index}`}
+              size="sm"
+              variant="outline"
+              tooltip={`Type ${JSON.stringify(button.text)}${button.enter ? ' and Enter' : ''} into ${row.title}`}
+              onPress={() => answer(row.key, button.text, button.enter)}
+            >
+              {button.label}
+            </Button>
+          ))}
+        </Row>
+      )}
+      {answers.reply && (
+        <Input
+          key={`reply:${row.key}`}
+          label={`Reply to ${row.title}`}
+          labelHidden
+          placeholder="Reply, then Enter"
+          value={read(drafts)[row.key] ?? ''}
+          onChange={(text) => update(drafts, (all) => ({ ...all, [row.key]: text }))}
+          onSubmit={(text) => reply(row.key, text)}
+        />
+      )}
+    </Stack>
+  )
+}
+
 /**
  * One agent in line: title, state, wait, its buttons, and the end of its terminal. A card, not a
  * pressable ListItem, since a pressable row cannot hold the buttons.
  */
-const agentCard = (row: PanelRow, { snooze, pin, preview }: Config) => (
+const agentCard = (row: PanelRow, config: Config) => {
+  const { snooze, pin, preview } = config
+  return (
   <Card key={row.key} title={row.title} description={describe(row)}>
     <Stack gap="sm">
       <Row justify="between" wrap>
@@ -152,9 +203,11 @@ const agentCard = (row: PanelRow, { snooze, pin, preview }: Config) => (
         </Row>
       </Row>
       {preview.enabled && previewBody(row, preview.cleanup)}
+      {answerControls(row, config)}
     </Stack>
   </Card>
-)
+  )
+}
 
 const Today = ({ stats }: { stats: DayStats | null }) => (
   <Collapsible title="Today" defaultOpen={false}>

@@ -22,6 +22,7 @@ The script is not bound to anything.
 | Terminal preview in the panel | Yes: the last lines of each waiting agent's terminal under its card, paired hosts included, with a refresh button; `preview.enabled` and `preview.lines` in the config (since 0.5.6) | No |
 | Resume a lost agent | Yes: an agent whose terminal closed while it waited stays in the panel's Stalled section for 60 min (`resume.keepMinutes`) with Resume (host `agent.resume`) and Dismiss (since 0.5.8) | No |
 | Readable previews | Yes: the preview drops Claude Code's input box, status and footer lines, spinners and key hints, and a finished turn shows the agent's last message, marked "finished"; `preview.cleanup` in the config (since 0.5.10) | No |
+| Answer from the panel | Yes: Yes / Yes, always / No buttons and a reply box on each local agent's card type into its terminal (`answers.*` in the config); not for paired-host agents (since 0.5.11) | No |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

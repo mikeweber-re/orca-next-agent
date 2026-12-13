@@ -57,6 +57,11 @@ declare module 'orca' {
     'queue.next': { output: { message: string } }
     /** Snoozes, unsnoozes, pins or unpins the agent with this key; answers what happened. */
     'queue.hold': { input: { key: string; action: HoldAction }; output: { ok: boolean; message: string } }
+    /**
+     * Types `text` into this pane's terminal (then Enter when `enter`); this machine's panes only.
+     * Answers what happened. The pane leaves the line by itself when its agent starts working.
+     */
+    'queue.answer': { input: { key: string; text: string; enter: boolean }; output: { ok: boolean; message: string } }
     /** Reads this pane's terminal again for its preview; the new text arrives with `queue.changed`. */
     'preview.refresh': { input: { key: string }; output: { ok: boolean } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */

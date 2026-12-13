@@ -249,3 +249,44 @@ test('groups the line by workspace with a count each, and the Group by menu asks
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+test('answer buttons and the reply box type into local agents; paired-host cards get none', async () => {
+  const answers: string[] = []
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a'), row('b', { host: 'runtime:ffdell' })], snoozed: [] },
+      'queue.answer': ({ key, text, enter }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter}`), { ok: key !== 'x', message: 'Answered' }),
+      'config.get': DEFAULT_CONFIG,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.findAll({ text: 'Yes' }).length, 1)
+  assert.equal(view.find({ label: 'Reply to b' }), null)
+
+  await view.press({ text: 'Yes' })
+  await view.press({ text: 'Yes, always' })
+  await view.press({ text: 'No' })
+  await view.type({ label: 'Reply to a' }, 'use the main branch', { submit: true })
+  assert.equal(view.find({ label: 'Reply to a' })?.props.value, '')
+  // An empty reply sends nothing.
+  await view.submit({ label: 'Reply to a' })
+  assert.deepEqual(answers, ['a "1" false', 'a "2" false', 'a "\\u001b" false', 'a "use the main branch" true'])
+
+  await view.post('config.changed', {
+    ...DEFAULT_CONFIG,
+    answers: { enabled: true, buttons: [{ label: 'Continue', text: 'continue', enter: true }], reply: false }
+  })
+  assert.equal(view.find({ text: 'Yes' }), null)
+  assert.equal(view.find({ label: 'Reply to a' }), null)
+  await view.press({ text: 'Continue' })
+  assert.equal(answers.at(-1), 'a "continue" true')
+
+  await view.post('config.changed', { ...DEFAULT_CONFIG, answers: { ...DEFAULT_CONFIG.answers, enabled: false } })
+  assert.equal(view.find({ text: 'Yes' }), null)
+  assert.equal(view.find({ label: 'Reply to a' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})

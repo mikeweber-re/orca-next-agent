@@ -101,3 +101,14 @@ test('patchConfigText refuses a bad value and leaves a broken file alone', () =>
   assert.equal(patchConfigText('{ nope', { panel: { groupBy: 'none' } }).ok, false)
   assert.equal(patchConfigText('[1]', { panel: { groupBy: 'none' } }).ok, false)
 })
+
+test('answers.buttons keeps the default list when it is not an array or an item is bad', () => {
+  const custom = [{ label: 'Go', text: 'go', enter: true }]
+  assert.deepEqual(parseConfig({ answers: { buttons: custom } }).config.answers.buttons, custom)
+  const notArray = parseConfig({ answers: { buttons: 'yes' } })
+  assert.deepEqual(notArray.config.answers.buttons, DEFAULT_CONFIG.answers.buttons)
+  assert.deepEqual(notArray.problems, ['answers.buttons: expected an array, got string'])
+  const badItem = parseConfig({ answers: { buttons: [...custom, { label: '', text: 'x', enter: false }] } })
+  assert.deepEqual(badItem.config.answers.buttons, DEFAULT_CONFIG.answers.buttons)
+  assert.deepEqual(badItem.problems, ['answers.buttons[1]: expected { label: non-empty string, text: string, enter: boolean }'])
+})

@@ -10,6 +10,9 @@
 export const GROUP_BY = ['none', 'workspace', 'project'] as const
 export type GroupBy = (typeof GROUP_BY)[number]
 
+/** A quick-answer button: `text` is typed into the agent's terminal, then Enter when `enter`. */
+export type AnswerButton = { readonly label: string; readonly text: string; readonly enter: boolean }
+
 export type Config = {
   /** Shape version, so a later shape can migrate an older file. */
   readonly version: 1
@@ -67,6 +70,14 @@ export type Config = {
     /** Minutes a lost agent stays in the panel's Stalled section (at least 1). */
     readonly keepMinutes: number
   }
+  readonly answers: {
+    /** Show answer buttons (and the reply box when `reply`) on each local agent's card. */
+    readonly enabled: boolean
+    /** The buttons, in order. The defaults fit Claude Code's permission menu. */
+    readonly buttons: readonly AnswerButton[]
+    /** Show a text box that types its text into the terminal and presses Enter. */
+    readonly reply: boolean
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -79,7 +90,19 @@ export const DEFAULT_CONFIG: Config = {
   pin: { enabled: true },
   preview: { enabled: true, lines: 12, cleanup: true },
   stats: { enabled: true, days: 7 },
-  resume: { enabled: true, keepMinutes: 60 }
+  resume: { enabled: true, keepMinutes: 60 },
+  answers: {
+    enabled: true,
+    // Claude Code's permission menu takes the digit alone (no Enter): 1 is Yes, 2 is "Yes, and
+    // don't ask again" for this kind of call. Its No is 3 or 4 depending on the menu, so No is Esc
+    // (cancel), which every menu takes.
+    buttons: [
+      { label: 'Yes', text: '1', enter: false },
+      { label: 'Yes, always', text: '2', enter: false },
+      { label: 'No', text: '\u001b', enter: false }
+    ],
+    reply: true
+  }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
@@ -88,6 +111,7 @@ type Leaf =
   | { readonly kind: 'number'; readonly min: number }
   | { readonly kind: 'oneOf'; readonly values: readonly (string | number)[] }
   | { readonly kind: 'int'; readonly min: number; readonly max: number }
+  | { readonly kind: 'buttons' }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -103,7 +127,8 @@ const SPEC: Spec = {
   pin: { enabled: bool },
   preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 }, cleanup: bool },
   stats: { enabled: bool, days: { kind: 'number', min: 1 } },
-  resume: { enabled: bool, keepMinutes: { kind: 'number', min: 1 } }
+  resume: { enabled: bool, keepMinutes: { kind: 'number', min: 1 } },
+  answers: { enabled: bool, buttons: { kind: 'buttons' }, reply: bool }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
@@ -118,7 +143,15 @@ const typeName = (value: unknown): string => (value === null ? 'null' : Array.is
 /** A leaf's value (`value` set) or why it keeps the default; an out-of-range `int` gets both. */
 type LeafResult = { readonly value?: unknown; readonly problem?: string }
 
+const isButton = (value: unknown): value is AnswerButton =>
+  isObject(value) && typeof value.label === 'string' && value.label !== '' && typeof value.text === 'string' && typeof value.enter === 'boolean'
+
 const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
+  if (leaf.kind === 'buttons') {
+    if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
+    const bad = value.findIndex((item) => !isButton(item))
+    return bad === -1 ? { value } : { problem: `${path}[${bad}]: expected { label: non-empty string, text: string, enter: boolean }` }
+  }
   if (leaf.kind === 'boolean') return typeof value === 'boolean' ? { value } : { problem: `${path}: expected a boolean, got ${typeName(value)}` }
   if (leaf.kind === 'int') {
     if (typeof value !== 'number' || !Number.isFinite(value)) return { problem: `${path}: expected a number, got ${typeName(value)}` }

@@ -9,7 +9,7 @@ The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists ever
 jump order, with how long each has waited and the paired host for remote panes. Press a card's
 Jump button to jump to that agent, or "Jump to next" to do what the shortcut does. Its switch turns auto jump on
 or off. `src/panel.tsx` draws it; `src/protocol.ts` types the worker requests it makes
-(`queue.get`, `queue.jump`, `queue.next`, `preview.refresh`) and the `queue.changed` post the worker sends when the
+(`queue.get`, `queue.jump`, `queue.next`, `queue.hold`, `queue.answer`, `preview.refresh`) and the `queue.changed` post the worker sends when the
 line changes.
 
 ### Terminal preview (since 0.5.6)
@@ -190,6 +190,40 @@ pane leaves the line for `working` (you answered it).
 - The hooks need no capability beyond `agent:read`, but adding them to `contributes.hooks` changes
   what the plugin asks for, so Orca asks to approve the plugin again on the next load.
 
+## Answer from the panel (since 0.5.11)
+
+Each card for an agent on this machine has answer buttons and a reply box under its preview. A
+button types its text into that agent's terminal; the reply box types what you wrote and presses
+Enter (an empty reply sends nothing). The panel sends `queue.answer` `{ key, text, enter }`; the
+worker types it with host `terminal.sendText` (capability `terminal:send`, added in 0.5.11) and
+answers what happened. A failed answer shows under the list.
+
+The default buttons fit Claude Code's permission menu, read from a real prompt in Orca
+("Do you want to proceed? ❯ 1. Yes / 2. Yes, and always allow access to /tmp from this project /
+3. Yes, and switch to auto mode / 4. No · Esc to cancel"). The menu takes a digit alone, no Enter;
+tried live with `orca terminal send`: "1" ran the command, Esc cancelled it.
+
+| Button | Types | Enter |
+|---|---|---|
+| Yes | `1` | no |
+| Yes, always | `2` (Claude's "Yes, and don't ask again" for this kind of call) | no |
+| No | Esc (`\u001b`) | no |
+
+No is Esc, not a digit, because Claude numbers No 3 or 4 depending on the menu. Other agents
+(Codex, Gemini) number their menus differently: set `answers.buttons` for them.
+
+- The worker types only into a local pane with a terminal id that is still in the queue (snoozed
+  counts). Any other key answers "That agent no longer needs you"; a pane with no terminal id says
+  to jump to it. `src/answer.ts` holds that check (pure, unit-tested).
+- The pane stays in line after an answer. It leaves by itself when its agent reports `working`,
+  the same as when you type in the terminal, so auto jump and the pending call behave as usual.
+- Paired-host cards get no buttons and no reply box, and the worker refuses their keys. Host
+  `terminal.sendText` reaches this machine's terminals only. Orca's runtime client (the one
+  `src/reveal.ts` uses to read paired terminals) could send to them, as `orca terminal send
+  --environment` does, but this plugin does not use it for typing.
+- `answers.enabled: false` hides the buttons and the box and the worker refuses `queue.answer`;
+  `answers.reply: false` hides only the box.
+
 ## Snooze and pin (since 0.5.5)
 
 Each agent in the panel has a Snooze button and a Pin button.
@@ -263,6 +297,9 @@ default.
 | `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
 | `resume.enabled` | boolean | `true` | Keep agents whose terminal closed while they waited, with Resume and Dismiss in the panel (see Stalled agents). |
 | `resume.keepMinutes` | number, at least 1 | `60` | Minutes a stalled agent stays in the panel. |
+| `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on each local agent's card (see Answer from the panel). |
+| `answers.buttons` | array of `{ label: string; text: string; enter: boolean }` | Yes `1`, Yes, always `2`, No Esc, none with Enter | The buttons, in order. `text` is typed as is; `enter: true` presses Enter after it. Not an array, or one bad item, keeps the default list (logged). |
+| `answers.reply` | boolean | `true` | Show a text box that types its text and presses Enter. |
 | `preview.cleanup` | boolean | `true` | Drop agent chrome from the preview; a finished turn shows the agent's last message (see Readable previews). |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.

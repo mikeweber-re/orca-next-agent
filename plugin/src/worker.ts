@@ -30,6 +30,7 @@ import { hasMiss, namesFor, needsProjectList, toNames, type Names } from './grou
 import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
+import { answerTarget } from './answer'
 import { cleanPreview, keepKeys, keysToRead, readLines, type Preview } from './preview'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 
@@ -774,6 +775,22 @@ export const makeWorker = (deps: Deps): Worker => {
       loadConfig()
       await applyConfig()
       return { ok: true as const, config }
+    })
+    // The pane stays in line: it leaves by itself when its agent goes working, as after a typed answer.
+    orca.panels.handle('queue.answer', async ({ key, text, enter }) => {
+      if (!config.answers.enabled) return { ok: false, message: 'Answers are turned off (answers.enabled in config.json)' }
+      const target = answerTarget(queue, key)
+      if (!target.ok) return target
+      try {
+        const { accepted } = await orca.host.call('terminal.sendText', { terminalId: target.terminalId, text, enter })
+        orca.log(`answer: ${target.terminalId} ${text.length} char(s)${enter ? ' + Enter' : ''} accepted=${accepted}`)
+        return accepted
+          ? { ok: true, message: `Answered ${target.label}` }
+          : { ok: false, message: `Orca did not take the answer for ${target.label}` }
+      } catch (error) {
+        orca.log(`answer: ${target.terminalId} failed (${errorText(error)})`)
+        return { ok: false, message: `Could not type into ${target.label} (${errorText(error)})` }
+      }
     })
     orca.panels.handle('queue.next', async () => ({ message: await runNext() }))
     orca.panels.handle('queue.jump', async ({ key }) => {

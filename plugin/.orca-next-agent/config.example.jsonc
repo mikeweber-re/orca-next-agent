@@ -116,5 +116,31 @@
     // number, at least 1. Default: 60.
     // Minutes a stalled agent stays in the panel before it is dropped.
     "keepMinutes": 60
+  },
+
+  "answers": {
+    // boolean. Default: true.
+    // Show answer buttons on each waiting agent's card in the panel, for agents on this machine.
+    // A press types the button's text into that agent's terminal. Paired-host agents get none.
+    "enabled": true,
+
+    // array of { "label": string (not empty), "text": string, "enter": boolean }.
+    // Default: Yes "1", Yes, always "2", No Esc ("\u001b"), none with Enter.
+    // One button each, in order. "text" is typed into the terminal as is; "enter": true presses
+    // Enter after it. The defaults fit Claude Code's permission menu, which takes a digit alone:
+    // 1 is Yes, 2 is "Yes, and don't ask again" for that kind of call. Its No is 3 or 4 depending
+    // on the menu, so the No button sends Esc, which cancels any menu. Other agents (Codex, Gemini)
+    // number their menus differently: set your own buttons for them.
+    // A list that is not an array or has one bad item keeps the default list.
+    "buttons": [
+      { "label": "Yes", "text": "1", "enter": false },
+      { "label": "Yes, always", "text": "2", "enter": false },
+      { "label": "No", "text": "\u001b", "enter": false }
+    ],
+
+    // boolean. Default: true.
+    // Show a text box under the buttons. Its text goes to the terminal followed by Enter, as if you
+    // typed it there. Needs answers.enabled.
+    "reply": true
   }
 }
