@@ -11,7 +11,7 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
   const host = mockHost({
     settings: { autoNext: false },
     requests: {
-      'queue.get': { rows: [row('a'), row('b', { host: 'runtime:ffdell' })] },
+      'queue.get': { rows: [row('a', { pending: 'Bash `git push --force`' }), row('b', { host: 'runtime:ffdell' })] },
       'queue.jump': ({ key }) => {
         jumped.push(key)
         return { message: key === 'b' ? 'b is on a paired host and Orca did not move to it (gone)' : `Jumped to ${key} (waiting)` }
@@ -23,6 +23,7 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: '2 need you' }))
   assert.equal(view.find({ testId: 'b' })?.props.description, 'waiting on runtime:ffdell')
+  assert.equal(view.find({ testId: 'a' })?.props.description, 'waiting · wants to run: Bash `git push --force`')
 
   await view.press({ testId: 'a' })
   await view.press({ testId: 'b' })

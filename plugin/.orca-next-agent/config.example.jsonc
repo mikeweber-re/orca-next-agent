@@ -25,5 +25,13 @@
     // Show who is waiting in the Next Agent sidebar panel. Orca cannot remove a panel at runtime,
     // so when false the panel only says it is turned off, and the worker stops sending it rows.
     "enabled": true
+  },
+
+  "pendingTool": {
+    // boolean. Default: true.
+    // Show the tool call each agent is waiting to run on its panel row ("wants to run: Bash
+    // `git push --force`"). Comes from the agent.tool.before hook, which only Claude Code waits on;
+    // other agents report their calls too. Agents on SSH or WSL hosts are not hooked.
+    "enabled": true
   }
 }

@@ -11,6 +11,8 @@ export type PanelRow = {
   readonly since: number
   /** The paired host's id, absent for this machine. */
   readonly host?: string
+  /** The tool call the agent is waiting to run, e.g. "Bash `git push --force`" (see src/pending.ts). */
+  readonly pending?: string
 }
 
 declare module 'orca' {

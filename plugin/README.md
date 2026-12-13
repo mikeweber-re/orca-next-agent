@@ -116,6 +116,26 @@ work the same way; their state comes from the 5 s poll, so the jump can come up 
 after you answer. `src/auto.ts` holds these rules (pure, unit-tested); `src/worker.ts` holds the
 armed pane and its timer.
 
+## Pending tool call
+
+Each panel row shows the tool call its agent is waiting to run, for example
+"waiting · wants to run: Bash `git push --force`". The worker hears it from Orca's
+`agent.tool.before` hook and keeps one call per terminal. The hook only observes: it always
+passes the call on unchanged, at once, and never denies or edits one. The call leaves the row on
+`agent.tool.after` for the same terminal (and the same call id when both have one), or when the
+pane leaves the line for `working` (you answered it).
+
+- Bash shows its command, Edit and Write the file path, any other tool its name and the start of
+  its input as JSON. At most 80 characters. `src/pending.ts` holds the formatter and the map
+  (pure, unit-tested).
+- Only Claude Code waits on this hook; other agents report their calls after the fact, which is
+  enough to show them.
+- Agents on SSH or WSL hosts are not hooked (Orca does not run the hook for them yet), and
+  paired-host rows never show a call: the hook only runs on this machine.
+- `pendingTool.enabled: false` in the client config stops recording and drops what was shown.
+- The hooks need no capability beyond `agent:read`, but adding them to `contributes.hooks` changes
+  what the plugin asks for, so Orca asks to approve the plugin again on the next load.
+
 ## Client config (since 0.5.0)
 
 `~/.orca-next-agent/config.json` (in your home folder, since 0.5.1) turns parts of the plugin on
@@ -133,6 +153,7 @@ default.
 | `statusBar.needsYou` | boolean | `true` | Show the "N agents need you" item. |
 | `statusBar.autoJump` | boolean | `true` | Show the "Auto: on/off" item. Auto jump itself keeps working. |
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
+| `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel row (see Pending tool call). |
 
 `includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
 

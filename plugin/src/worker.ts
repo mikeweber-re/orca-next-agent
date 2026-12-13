@@ -23,6 +23,7 @@ import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab
 import type { PanelRow } from './protocol'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from './config'
+import { finishCall, forgetTerminal, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 
 const STATUS_ID = 'needs-you'
@@ -47,15 +48,19 @@ type HostPoll = { readonly failures: number; readonly nextAt: number }
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
 
-/** The line as the panel draws it, in jump order. */
-export const toRows = (queue: Queue): PanelRow[] =>
-  ordered(queue).map((w) => ({
-    key: entryKey(w),
-    title: w.title ?? w.paneKey,
-    state: w.state,
-    since: w.since,
-    ...(w.remote ? { host: w.remote.hostId } : {})
-  }))
+/** The line as the panel draws it, in jump order, with the tool call each local pane is waiting to run. */
+export const toRows = (queue: Queue, pending: PendingCalls = new Map()): PanelRow[] =>
+  ordered(queue).map((w) => {
+    const call = w.terminalId && !w.remote ? pending.get(w.terminalId) : undefined
+    return {
+      key: entryKey(w),
+      title: w.title ?? w.paneKey,
+      state: w.state,
+      since: w.since,
+      ...(w.remote ? { host: w.remote.hostId } : {}),
+      ...(call ? { pending: call.summary } : {})
+    }
+  })
 
 const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
   // Off unless turned on: an idle Claude pane reports done after every turn, so done filled the queue with idle panes.
@@ -113,10 +118,12 @@ export const makeWorker = (deps: Deps): Worker => {
     /** What open panels last heard, so an unchanged line is not posted again. */
     let posted = ''
     let config: Config = DEFAULT_CONFIG
+    /** The tool call each terminal's agent announced and has not finished (`pendingTool`). */
+    let pending: PendingCalls = new Map()
 
     const postRows = (): void => {
       if (!config.panel.enabled) return
-      const rows = toRows(queue)
+      const rows = toRows(queue, pending)
       const sent = JSON.stringify(rows)
       if (sent === posted) return
       posted = sent
@@ -389,7 +396,11 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.events.on('agent.status.changed', async (event) => {
+      // A pane that leaves the line for working got its answer: its pending call is no longer waiting.
+      // Only that switch counts; a working event while it was not in line may come right after `agent.tool.before`.
+      const wasInLine = event.terminalId !== undefined && queue.has(event.terminalId)
       queue = applyEvent(queue, event, await readIncludeDone(orca))
+      if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
       orca.log(
         `status ${event.state} main=${event.mainAgent?.state ?? '-'} -> ${effectiveState(event).state} pane=${event.paneKey} terminal=${event.terminalId ?? '-'} queue=${queue.size}`
       )
@@ -459,6 +470,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const { config: next, problems } = parseConfigText(text ?? defaultConfigText())
         if (problems.length > 0) orca.log(`config: ${problems.length} problem(s), defaults kept for those: ${problems.join('; ')}`)
         if (next.panel.enabled && !config.panel.enabled) posted = ''
+        if (!next.pendingTool.enabled) pending = new Map()
         config = next
       } catch (error) {
         orca.log(`config: read failed (${errorText(error)}); keeping the last config`)
@@ -472,12 +484,26 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.panels.handle('config.get', () => config)
-    orca.panels.handle('queue.get', () => ({ rows: toRows(queue) }))
+    orca.panels.handle('queue.get', () => ({ rows: toRows(queue, pending) }))
     orca.panels.handle('queue.next', async () => ({ message: await runNext() }))
     orca.panels.handle('queue.jump', async ({ key }) => {
       await prepareQueue()
       const target = queue.get(key)
       return { message: target ? await jumpTo(target) : 'That agent no longer needs you' }
+    })
+
+    // Observe only: always pass the call on unchanged, at once. Only Claude Code waits on this hook.
+    orca.hooks.on('agent.tool.before', (event, next) => {
+      if (config.pendingTool.enabled) {
+        pending = rememberCall(pending, event)
+        postRows()
+      }
+      return next(event)
+    })
+    orca.hooks.on('agent.tool.after', (event, next) => {
+      pending = finishCall(pending, event)
+      postRows()
+      return next(event)
     })
 
     orca.commands.register('next', runNext)

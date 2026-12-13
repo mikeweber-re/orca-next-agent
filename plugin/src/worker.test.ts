@@ -213,7 +213,7 @@ test('config.json: written with the defaults when missing, hides what it turns o
 
   file.change(JSON.stringify({ statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false, size: 3 } }))
   await new Promise((r) => setTimeout(r, 20))
-  const off = { version: 1, statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false } }
+  const off = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false } }
   assert.deepEqual(worker.posts.at(-1), { event: 'config.changed', payload: off })
   assert.equal(visible('needs-you'), false)
   assert.equal(visible('auto-next'), false)
@@ -232,4 +232,47 @@ test('config.json: written with the defaults when missing, hides what it turns o
 
   await worker.deactivate()
   assert.equal(file.watching(), 0)
+})
+
+test('agent.tool.before shows the call on the pane row, passes it on unchanged, and clears on after or working', async () => {
+  const file = memoryConfigFiles()
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  const pendingOf = async (key: string): Promise<string | undefined> =>
+    (await worker.request('queue.get')).rows.find((r) => r.key === key)?.pending
+  const call = { agent: 'claude', workspaceId: 'w', terminalId: 'term_old', tool: 'Bash', input: { command: 'git push --force' }, callId: 'c1' }
+
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  assert.equal(await pendingOf('term_old'), 'Bash `git push --force`')
+  assert.equal((worker.posts.at(-1)?.payload as { rows: { pending?: string }[] }).rows[0].pending, 'Bash `git push --force`')
+
+  // Another call id finishing leaves it; the same one clears it.
+  await worker.hooks.fire('agent.tool.after', { ...call, callId: 'c0' })
+  assert.equal(await pendingOf('term_old'), 'Bash `git push --force`')
+  await worker.hooks.fire('agent.tool.after', call)
+  assert.equal(await pendingOf('term_old'), undefined)
+
+  // The pane leaving the line for working clears it too.
+  await worker.hooks.fire('agent.tool.before', call)
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'working', receivedAt: 5 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'waiting', receivedAt: 6 })
+  assert.equal(await pendingOf('term_old'), undefined)
+
+  // A working event while the pane is not in line (right after the hook) keeps the call.
+  await worker.hooks.fire('agent.tool.before', call)
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: 7 })
+  await worker.hooks.fire('agent.tool.before', { ...call, terminalId: 'term_live', tool: 'Edit', input: { file_path: '/w/a.ts' } })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: 8 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 9 })
+  assert.equal(await pendingOf('term_live'), 'Edit /w/a.ts')
+
+  // Turned off: nothing is remembered, and what was is dropped.
+  file.change(JSON.stringify({ pendingTool: { enabled: false } }))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(await pendingOf('term_live'), undefined)
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  assert.equal(await pendingOf('term_old'), undefined)
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
 })

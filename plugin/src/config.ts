@@ -19,12 +19,17 @@ export type Config = {
     /** Draw the sidebar panel's list. Off: the panel says it is turned off, and the worker stops posting rows to it. */
     readonly enabled: boolean
   }
+  readonly pendingTool: {
+    /** Show the tool call each agent is waiting to run on its panel row. */
+    readonly enabled: boolean
+  }
 }
 
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true },
-  panel: { enabled: true }
+  panel: { enabled: true },
+  pendingTool: { enabled: true }
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals. */
@@ -37,7 +42,8 @@ const bool: Leaf = { kind: 'boolean' }
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool },
-  panel: { enabled: bool }
+  panel: { enabled: bool },
+  pendingTool: { enabled: bool }
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }

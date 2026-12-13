@@ -41,7 +41,10 @@ export function setup(ctx: PanelContext): void {
   void loadAuto()
 }
 
-const describe = (row: PanelRow): string => (row.host ? `${row.state} on ${row.host}` : row.state)
+const describe = (row: PanelRow): string => {
+  const state = row.host ? `${row.state} on ${row.host}` : row.state
+  return row.pending ? `${state} · wants to run: ${row.pending}` : state
+}
 
 export default function Panel() {
   // Orca cannot remove a manifest panel at runtime, so a turned-off panel says so instead.
