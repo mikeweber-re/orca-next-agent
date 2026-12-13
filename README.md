@@ -15,6 +15,7 @@ The script is not bound to anything.
 | Sidebar panel | Yes: everyone in line with wait time, click to jump, auto jump switch (since 0.4.0) | No |
 | Pending tool call | Yes: each panel row shows what its agent wants to run ("Bash `git push --force`"), from the `agent.tool.before` hook; not for SSH/WSL agents | No |
 | Wait-time stats | Yes: every wait is stored for 7 days; a collapsed "Today" panel section shows the count, average and longest wait, and the 3 agents that waited longest | No |
+| Panel groups | Yes: by workspace (default) or project, a count per group, oldest group first; a menu in the panel saves the choice to the config file (since 0.5.9) | No |
 | Client config file | Yes: `~/.orca-next-agent/config.json` turns the status bar items and the panel on and off, applied on save (since 0.5.0; in the home folder since 0.5.1) | No |
 | Desktop notifications | Yes: once per wait after an agent has waited 10 min (`notify.afterMinutes`), optionally when the line goes from empty to one (since 0.5.3) | No |
 | Snooze and pin | Yes: panel buttons snooze an agent out of the line for `snooze.minutes` (default 10) or pin it to the front; kept in memory only (since 0.5.5) | No |

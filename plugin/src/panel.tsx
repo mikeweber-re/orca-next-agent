@@ -14,6 +14,7 @@ import {
   read,
   RelativeTime,
   Row,
+  Select,
   set,
   settings,
   Stack,
@@ -22,7 +23,8 @@ import {
   Text,
   type PanelContext
 } from 'orca'
-import { DEFAULT_CONFIG, type Config } from './config'
+import { DEFAULT_CONFIG, GROUP_BY, type Config, type GroupBy } from './config'
+import { groupRows } from './grouping'
 import type { HoldAction, PanelLine, PanelRow, StalledRow } from './protocol'
 import { aggregate, dayOf, formatDuration, parseWaits, storageKey, type DayStats } from './stats'
 
@@ -70,6 +72,18 @@ export function setup(ctx: PanelContext): void {
 const describe = (row: PanelRow): string => {
   const state = [row.pinned ? 'pinned' : null, row.host ? `${row.state} on ${row.host}` : row.state].filter(Boolean).join(', ')
   return row.pending ? `${state} · wants to run: ${row.pending}` : state
+}
+
+const GROUP_LABEL: Record<GroupBy, string> = { none: 'No groups', workspace: 'Workspace', project: 'Project' }
+const isGroupBy = (value: string): value is GroupBy => (GROUP_BY as readonly string[]).includes(value)
+
+/** Asks the worker to write the choice into config.json; the worker's `config.changed` redraws too. */
+const setGroupBy = (value: string): void => {
+  if (!isGroupBy(value)) return
+  void plugin.request('config.set', { patch: { panel: { groupBy: value } } }).then((answer) => {
+    if (answer.ok) set(config, answer.config)
+    else set(note, answer.message)
+  })
 }
 
 /** The terminal's last lines, or a word on why there are none. Nothing until the first read. */
@@ -182,7 +196,12 @@ export default function Panel() {
       {list?.length === 0 ? (
         <EmptyState icon="check" title="No agent needs you" />
       ) : (
-        <Stack gap="sm">{(list ?? []).map((row) => agentCard(row, read(config)))}</Stack>
+        groupRows(list ?? [], panel.groupBy).map((group) => (
+          <Stack key={group.key} gap="xs">
+            {panel.groupBy !== 'none' && <Text size="sm" weight="semibold">{`${group.label} (${group.rows.length})`}</Text>}
+            <Stack gap="sm">{group.rows.map((row) => agentCard(row, read(config)))}</Stack>
+          </Stack>
+        ))
       )}
       {snoozed.length > 0 && (
         <Collapsible title={`Snoozed (${snoozed.length})`} defaultOpen={false}>
@@ -238,6 +257,12 @@ export default function Panel() {
           {message}
         </Text>
       )}
+      <Select
+        label="Group by"
+        value={panel.groupBy}
+        options={GROUP_BY.map((value) => ({ value, label: GROUP_LABEL[value] }))}
+        onChange={setGroupBy}
+      />
       <Switch label="Auto jump after you answer" checked={read(auto)} onChange={(on) => void settings.set('autoNext', on)} />
       {stats.enabled && <Today stats={read(today)} />}
     </Stack>

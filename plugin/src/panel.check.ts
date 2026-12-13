@@ -1,7 +1,8 @@
 // Scenarios for `orca plugin check` and `orca plugin shot . --scenario <name>`.
 import { defineCheck } from 'orca/testing'
 
-import { DEFAULT_CONFIG } from './config'
+import { DEFAULT_CONFIG, type GroupBy } from './config'
+import type { PanelRow } from './protocol'
 import { storageKey } from './stats'
 
 const at = Date.now()
@@ -21,6 +22,23 @@ const withPreviews = [
   { key: 'runtime:env|t:l', title: 'Flaky e2e test', state: 'waiting' as const, since: at - 3 * 60_000, host: 'runtime:ffdell', preview: 'Which browser should I pin for CI?\n> ' },
   { key: 'term_c', title: 'Docs pass', state: 'waiting' as const, since: at - 60_000, preview: null }
 ]
+const ago = (minutes: number): number => at - minutes * 60_000
+
+/** In jump order: asking agents oldest first. */
+const grouped: PanelRow[] = [
+  { key: 't3', title: 'Pick a button colour', state: 'waiting', since: ago(9), workspace: 'web', project: 'orca' },
+  { key: 't1', title: 'Fix the login test', state: 'blocked', since: ago(4), workspace: 'api', project: 'orca' },
+  { key: 't5', title: 'Run the e2e suite', state: 'waiting', since: ago(3), host: 'runtime:ffdell' },
+  { key: 't4', title: 'Write the README', state: 'waiting', since: ago(2), workspace: 'docs', project: 'site' },
+  { key: 't2', title: 'Review the API diff', state: 'waiting', since: ago(1), workspace: 'api', project: 'orca' }
+]
+
+const groupedBy = (groupBy: GroupBy) => ({
+  requests: {
+    'queue.get': { rows: grouped, snoozed: [] },
+    'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy } }
+  }
+})
 
 export default defineCheck({
   holds: {
@@ -55,5 +73,8 @@ export default defineCheck({
       'queue.get': { rows: withPreviews.map(({ preview: _, ...row }) => row), snoozed: [] }
     }
   },
-  stats: { storage: { [storageKey(at)]: [wait('REN-1', 4), wait('REN-2', 12.5), wait('REN-1', 2), wait('docs', 1)] } }
+  stats: { storage: { [storageKey(at)]: [wait('REN-1', 4), wait('REN-2', 12.5), wait('REN-1', 2), wait('docs', 1)] } },
+  byWorkspace: groupedBy('workspace'),
+  byProject: groupedBy('project'),
+  flat: groupedBy('none')
 })

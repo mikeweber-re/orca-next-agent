@@ -3,6 +3,7 @@ import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { makeWorker } from './worker'
 import { DEFAULT_CONFIG } from './config'
 import { memoryConfigFiles } from './config-files'
+import type { PanelRow } from './protocol'
 import type { RemoteHosts, RevealResult } from './reveal'
 import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type StatusEvent } from './queue'
 
@@ -185,8 +186,8 @@ test('panels get the line in jump order, hear when it changes, and jump by key',
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
   assert.deepEqual(await worker.request('queue.get'), {
     rows: [
-      { key: 'term_old', title: 'old', state: 'waiting', since: 1, preview: 'term_old asks' },
-      { key: 'term_live', title: 'live', state: 'blocked', since: 4, preview: 'term_live asks' }
+      { key: 'term_old', title: 'old', state: 'waiting', since: 1, workspace: 'w', preview: 'term_old asks' },
+      { key: 'term_live', title: 'live', state: 'blocked', since: 4, workspace: 'w', preview: 'term_live asks' }
     ],
     snoozed: []
   })
@@ -217,7 +218,7 @@ test('config.json: written with the defaults when missing, hides what it turns o
 
   file.change(JSON.stringify({ statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false, size: 3 } }))
   await new Promise((r) => setTimeout(r, 20))
-  const off = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false } }
+  const off = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false, groupBy: 'workspace' } }
   assert.deepEqual(worker.posts.at(-1), { event: 'config.changed', payload: off })
   assert.equal(visible('needs-you'), false)
   assert.equal(visible('auto-next'), false)
@@ -308,7 +309,7 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
   assert.equal(badge(), '1 agent needs you')
   const line = await worker.request('queue.get')
   assert.deepEqual(line.rows.map((r) => r.key), ['term_live'])
-  assert.deepEqual(line.snoozed, [{ key: 'term_old', title: 'old', state: 'waiting', since: 1, until: 1_000 + 600_000 }])
+  assert.deepEqual(line.snoozed, [{ key: 'term_old', title: 'old', state: 'waiting', since: 1, workspace: 'w', until: 1_000 + 600_000 }])
   assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
   assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
 
@@ -495,5 +496,67 @@ test('a waiting agent whose terminal closes becomes stalled, leaves the line, an
   await worker.command('next')
   assert.deepEqual((await worker.request('stalled.get')).stalled, [])
   assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('rows carry workspace and project names; a new or renamed workspace, or a miss, reads them again', async () => {
+  let list = [{ id: 'w', kind: 'worktree', name: 'w', projectId: 'p1', path: '/w', branch: 'b', hostId: 'local' }]
+  const host = mockHost({
+    results: {
+      'workspace.list': () => ({ workspaces: list, truncated: false }),
+      'project.list': { projects: [{ id: 'p1', name: 'orca', kind: 'git', hostId: 'local', path: '/orca' }], truncated: false },
+      'agents.list': { agents: [] },
+      'terminal.list': { terminals: [], truncated: false }
+    }
+  })
+  let now = 0
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: () => now })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await new Promise((r) => setTimeout(r, 20))
+  const rows = async () => (await worker.request('queue.get')).rows.map((r) => [r.key, r.workspace, r.project])
+
+  // The first pane misses the empty cache, so the worker reads the names and posts again.
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-w', workspaceListId: 'w', paneKey: 'a', terminalId: 'term_a', state: 'waiting', receivedAt: 1 })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(await rows(), [['term_a', 'w', 'orca']])
+  assert.deepEqual((worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload as { rows: PanelRow[] }).rows[0].project, 'orca')
+
+  // A pane in a workspace not listed yet: one more read, then not again within 10 s.
+  const reads = () => worker.host.callsOf('workspace.list').length
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-x', workspaceListId: 'x', paneKey: 'b', terminalId: 'term_b', state: 'waiting', receivedAt: 2 })
+  await new Promise((r) => setTimeout(r, 20))
+  const after = reads()
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-x', workspaceListId: 'x', paneKey: 'b', terminalId: 'term_b', state: 'blocked', receivedAt: 3 })
+  assert.equal(reads(), after)
+
+  // workspace.created and workspace.changed read the names again.
+  list = [...list, { id: 'x', kind: 'worktree', name: 'x', projectId: 'p1', path: '/x', branch: 'c', hostId: 'local' }]
+  await worker.emit('workspace.created', { workspaceId: 'ev-x', workspaceListId: 'x', kind: 'worktree', path: '/x', branch: 'c' })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(await rows(), [['term_a', 'w', 'orca'], ['term_b', 'x', 'orca']])
+  list = list.map((w) => (w.id === 'x' ? { ...w, name: 'renamed' } : w))
+  await worker.emit('workspace.changed', { context: null })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual((await rows())[1], ['term_b', 'renamed', 'orca'])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('config.set writes the patch into config.json, keeps the rest, applies it, and refuses bad values', async () => {
+  const file = memoryConfigFiles(JSON.stringify({ statusBar: { needsYou: false }, mine: true }))
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  const want = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: true }, panel: { enabled: true, groupBy: 'project' } }
+  assert.deepEqual(await worker.request('config.set', { patch: { panel: { groupBy: 'project' } } }), { ok: true, config: want })
+  assert.deepEqual(JSON.parse(file.text() ?? ''), { statusBar: { needsYou: false }, mine: true, panel: { groupBy: 'project' } })
+  assert.deepEqual(worker.posts.filter((p) => p.event === 'config.changed').at(-1)?.payload, want)
+
+  const refused = await worker.request('config.set', { patch: { panel: { groupBy: 'host' as never } } })
+  assert.equal(refused.ok, false)
+  assert.deepEqual(JSON.parse(file.text() ?? '').panel, { groupBy: 'project' })
+  file.change('{ broken')
+  assert.equal((await worker.request('config.set', { patch: { panel: { groupBy: 'none' } } })).ok, false)
+  assert.equal(file.text(), '{ broken')
   await worker.deactivate()
 })

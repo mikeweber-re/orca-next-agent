@@ -25,7 +25,8 @@ import type { HoldAction, PanelLine, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
-import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, type Config } from './config'
+import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, patchConfigText, type Config } from './config'
+import { hasMiss, namesFor, needsProjectList, toNames, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
@@ -44,6 +45,8 @@ const MAX_BACKOFF_MS = 120_000
 const DROP_AFTER_FAILURES = 2
 /** A press waits this long at most for a paired-host poll, so a slow or sleeping host never holds up a jump. */
 const PRESS_WAIT_MS = 250
+/** A pane whose workspace the name cache lacks reads `workspace.list` again, at most this often. */
+const NAME_MISS_EVERY_MS = 10_000
 
 /** Wait before the next poll of a host after `failures` failed polls in a row. */
 export const backoffMs = (pollMs: number, failures: number): number =>
@@ -54,7 +57,7 @@ type HostPoll = { readonly failures: number; readonly nextAt: number }
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
 
-const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, previews?: ReadonlyMap<string, Preview>) => {
+const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, names: Names, previews?: ReadonlyMap<string, Preview>) => {
   const key = entryKey(w)
   const call = w.terminalId && !w.remote ? pending.get(w.terminalId) : undefined
   const preview = previews?.get(key)
@@ -66,18 +69,27 @@ const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, p
     ...(w.remote ? { host: w.remote.hostId } : {}),
     ...(call ? { pending: call.summary } : {}),
     ...(pinned.has(key) ? { pinned: true as const } : {}),
-    ...(preview ? { preview: preview.text } : {})
+    ...(preview ? { preview: preview.text } : {}),
+    ...namesFor(w, names)
   }
 }
 
 /**
  * The line as the panel draws it, in jump order, with the tool call each local pane is waiting to
- * run and each pane's terminal preview (when `previews` is given), and the snoozed agents, soonest
- * back first (no preview: their section is collapsed).
+ * run, its workspace and project names where known, and each pane's terminal preview (when
+ * `previews` is given), and the snoozed agents, soonest back first (no preview: their section is
+ * collapsed).
  */
-export const toLine = (queue: Queue, holds: Holds, now: number, pending: PendingCalls = new Map(), previews?: ReadonlyMap<string, Preview>): PanelLine => ({
-  rows: ordered(awake(queue, holds, now), holds.pinned).map((w) => toRow(w, holds.pinned, pending, previews)),
-  snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending), until: w.until }))
+export const toLine = (
+  queue: Queue,
+  holds: Holds,
+  now: number,
+  pending: PendingCalls = new Map(),
+  previews?: ReadonlyMap<string, Preview>,
+  names: Names = new Map()
+): PanelLine => ({
+  rows: ordered(awake(queue, holds, now), holds.pinned).map((w) => toRow(w, holds.pinned, pending, names, previews)),
+  snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending, names), until: w.until }))
 })
 
 export const toStalledRows = (stalled: StalledMap): StalledRow[] =>
@@ -229,14 +241,48 @@ export const makeWorker = (deps: Deps): Worker => {
             }, Math.max(0, at - deps.now()) + 1)
     }
 
+    /** Workspace and project names for the panel's groups, from `workspace.list`. */
+    let names: Names = new Map()
+    let namesLoading: Promise<void> | null = null
+    let lastMissAt = Number.NEGATIVE_INFINITY
+
+    /** Reads `workspace.list` (and `project.list` when a row lacks its project name), then reposts the rows. */
+    const refreshNames = (): Promise<void> =>
+      (namesLoading ??= (async () => {
+        if (!config.panel.enabled) return
+        try {
+          const { workspaces } = await orca.host.call('workspace.list', {})
+          const projects = needsProjectList(workspaces)
+            ? await orca.host.call('project.list', {}).then(
+                (r) => r.projects,
+                (error: unknown) => (orca.log(`names: project.list failed (${errorText(error)})`), [])
+              )
+            : []
+          names = toNames(workspaces, projects)
+          postRows()
+        } catch (error) {
+          orca.log(`names: workspace.list failed (${errorText(error)}); keeping ${names.size} known`)
+        }
+      })().finally(() => {
+        namesLoading = null
+      }))
+
+    /** A pane in a workspace the cache does not know: read the names again (not more than every 10 s). */
+    const refreshOnMiss = (): void => {
+      if (!config.panel.enabled || !hasMiss(queue.values(), names) || deps.now() - lastMissAt < NAME_MISS_EVERY_MS) return
+      lastMissAt = deps.now()
+      void refreshNames()
+    }
+
     /** Terminal previews by queue key, each with the state it was read in; `reading` holds reads in flight. */
     let previews: ReadonlyMap<string, Preview> = new Map()
     const reading = new Set<string>()
 
-    const panelLine = (): PanelLine => toLine(queue, holds, deps.now(), pending, config.preview.enabled ? previews : undefined)
+    const panelLine = (): PanelLine => toLine(queue, holds, deps.now(), pending, config.preview.enabled ? previews : undefined, names)
 
     const postRows = (): void => {
       if (!config.panel.enabled) return
+      refreshOnMiss()
       if (config.preview.enabled) readPreviews(keysToRead(panelLine().rows, previews, reading))
       const payload = panelLine()
       const sent = JSON.stringify(payload)
@@ -255,6 +301,7 @@ export const makeWorker = (deps: Deps): Worker => {
       postedStalled = sent
       orca.panels.post('stalled.changed', { stalled: rows })
     }
+
     /** The newest lines of a pane's terminal, or null when it has none Orca can read. */
     const readTerminal = async (target: Waiting, maxLines: number): Promise<readonly string[] | null> => {
       if (target.remote) return deps.remote.readTail(target.remote, maxLines)
@@ -593,10 +640,15 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.events.on('workspace.removed', async ({ workspaceId, workspaceListId }) => {
       setQueue(dropWorkspace(queue, workspaceId))
       if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
+      await refreshNames()
       await refreshStatusBar()
     })
 
+    orca.events.on('workspace.created', () => refreshNames())
+
     orca.events.on('workspace.changed', ({ context }) => {
+      // A rename or a new branch shows up here.
+      void refreshNames()
       if (armed === null) return
       const focus = onFocus(armed, {
         workspaceId: context?.workspaceId ?? null,
@@ -708,6 +760,19 @@ export const makeWorker = (deps: Deps): Worker => {
       if (answer.ok) orca.log(`hold: ${answer.message}`)
       await refreshStatusBar()
       return answer
+    })
+    orca.panels.handle('config.set', async ({ patch }) => {
+      const result = patchConfigText(configFiles.read(), patch)
+      if (!result.ok) {
+        orca.log(result.message)
+        return result
+      }
+      configFiles.write(result.text)
+      orca.log(`config: set ${JSON.stringify(patch)}`)
+      // The watcher reloads it too; applying now answers with the config in use.
+      loadConfig()
+      await applyConfig()
+      return { ok: true as const, config }
     })
     orca.panels.handle('queue.next', async () => ({ message: await runNext() }))
     orca.panels.handle('queue.jump', async ({ key }) => {

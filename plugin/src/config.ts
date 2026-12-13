@@ -6,6 +6,10 @@
 // `plugin/.orca-next-agent/config.example.jsonc` (src/config.test.ts checks the example parses to exactly
 // `DEFAULT_CONFIG`).
 
+/** How the panel groups who is waiting. */
+export const GROUP_BY = ['none', 'workspace', 'project'] as const
+export type GroupBy = (typeof GROUP_BY)[number]
+
 export type Config = {
   /** Shape version, so a later shape can migrate an older file. */
   readonly version: 1
@@ -18,6 +22,8 @@ export type Config = {
   readonly panel: {
     /** Draw the sidebar panel's list. Off: the panel says it is turned off, and the worker stops posting rows to it. */
     readonly enabled: boolean
+    /** One section per workspace or per project, or one flat list. */
+    readonly groupBy: GroupBy
   }
   readonly pendingTool: {
     /** Show the tool call each agent is waiting to run on its panel row. */
@@ -64,7 +70,7 @@ export type Config = {
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true },
-  panel: { enabled: true },
+  panel: { enabled: true, groupBy: 'workspace' },
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false },
   snooze: { enabled: true, minutes: 10 },
@@ -88,7 +94,7 @@ const bool: Leaf = { kind: 'boolean' }
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool },
-  panel: { enabled: bool },
+  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY } },
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
@@ -171,3 +177,37 @@ export const parseConfigText = (text: string): ParsedConfig => {
 
 /** The file written on first run: every default, pretty-printed. */
 export const defaultConfigText = (): string => `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`
+
+type DeepPartial<T> = { readonly [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }
+
+/** What the panel may change in `config.json` (worker request `config.set`). `version` is the file's own. */
+export type ConfigPatch = DeepPartial<Omit<Config, 'version'>>
+
+const deepMerge = (base: Readonly<Record<string, unknown>>, patch: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+  Object.fromEntries([
+    ...Object.entries(base),
+    ...Object.entries(patch).map(([key, value]): [string, unknown] => [
+      key,
+      isObject(value) && isObject(base[key]) ? deepMerge(base[key] as Readonly<Record<string, unknown>>, value) : value
+    ])
+  ])
+
+export type PatchResult = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly message: string }
+
+/**
+ * Lays `patch` over the file's current text and returns the text to write. Everything else in the
+ * file stays as the person wrote it (even keys the plugin does not know). Refuses a patch
+ * `parseConfig` finds a problem in, and a file that is not a JSON object, rather than overwrite it.
+ */
+export const patchConfigText = (text: string | null, patch: ConfigPatch): PatchResult => {
+  const problems = parseConfig(patch).problems
+  if (problems.length > 0) return { ok: false, message: `config.set refused: ${problems.join('; ')}` }
+  let raw: unknown
+  try {
+    raw = text === null ? DEFAULT_CONFIG : JSON.parse(text)
+  } catch (error) {
+    return { ok: false, message: `config.json is not valid JSON, so it was left alone (${error instanceof Error ? error.message : String(error)})` }
+  }
+  if (!isObject(raw)) return { ok: false, message: 'config.json is not a JSON object, so it was left alone' }
+  return { ok: true, text: `${JSON.stringify(deepMerge(raw, patch), null, 2)}\n` }
+}

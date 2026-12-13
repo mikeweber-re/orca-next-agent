@@ -24,7 +24,13 @@
     // boolean. Default: true.
     // Show who is waiting in the Next Agent sidebar panel. Orca cannot remove a panel at runtime,
     // so when false the panel only says it is turned off, and the worker stops sending it rows.
-    "enabled": true
+    "enabled": true,
+
+    // string. Allowed: "none", "workspace", "project". Default: "workspace".
+    // Group the panel's list: one section per workspace, one per project (repository or folder),
+    // or "none" for one flat list. Inside a section agents keep their jump order; sections come in
+    // the order of their oldest waiting agent. The Group by menu in the panel changes this value.
+    "groupBy": "workspace"
   },
 
   "pendingTool": {

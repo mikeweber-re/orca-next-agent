@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-import type { Config } from './config'
+import type { Config, ConfigPatch } from './config'
 
 /** One agent in line, as the panel draws it. */
 export type PanelRow = {
@@ -20,6 +20,10 @@ export type PanelRow = {
    * yet, or previews are off. null: Orca could not read it. '' : the terminal shows nothing.
    */
   readonly preview?: string | null
+  /** The pane's workspace name, when `workspace.list` knows it. */
+  readonly workspace?: string
+  /** The workspace's project (repository or folder) name, when known. */
+  readonly project?: string
 }
 
 /** A snoozed agent, as the panel's "Snoozed" section draws it. */
@@ -63,6 +67,11 @@ declare module 'orca' {
     'stalled.resume': { input: { key: string }; output: { message: string } }
     /** Forgets one. */
     'stalled.dismiss': { input: { key: string }; output: { stalled: StalledRow[] } }
+    /**
+     * Writes `patch` into `config.json`, keeping the rest of the file, and answers the config now in
+     * use, or why the file was left alone.
+     */
+    'config.set': { input: { patch: ConfigPatch }; output: { ok: true; config: Config } | { ok: false; message: string } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */

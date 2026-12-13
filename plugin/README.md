@@ -34,6 +34,19 @@ fixed height that scrolls.
 
 `preview.enabled: false` hides the previews and the refresh buttons and stops the reads.
 
+The panel groups the line (since 0.5.9): one section per workspace by default, with a header and
+its count, or one per project (repository or folder), or one flat list. Inside a section agents
+keep their jump order; sections come in the order of their oldest waiting agent. The Group by menu
+at the bottom of the panel changes `panel.groupBy` in the config file: the panel sends the worker
+a `config.set` request with only that key, and the worker writes it into `config.json`, keeping
+the rest of the file as you wrote it. A value `parseConfig` rejects, or a file that is not valid
+JSON, leaves the file alone and the panel says why. Names come from host `workspace.list` (its
+`project` field, else `project.list` by `projectId`). The worker keeps them and reads them again on
+`workspace.created`, `workspace.removed` and `workspace.changed`, and when a pane's workspace is
+not among them (at most every 10 s). A paired-host pane whose workspace this Orca does not list
+goes under its host id; a pane with no known workspace goes under "Unknown workspace" (or
+"Unknown project"). `src/grouping.ts` holds the names and the grouping (pure, unit-tested).
+
 Every agent provider Orca tracks (Claude, Codex, Gemini, others) goes through the same rules: the
 queue reads Orca's state, never the provider name. Agents on paired Orca hosts (a paired Orca
 server, any number of them) count in the same badge and are jump targets like local ones (since
@@ -217,6 +230,7 @@ default.
 | `statusBar.needsYou` | boolean | `true` | Show the "N agents need you" item. |
 | `statusBar.autoJump` | boolean | `true` | Show the "Auto: on/off" item. Auto jump itself keeps working. |
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
+| `panel.groupBy` | `"none"`, `"workspace"` or `"project"` | `"workspace"` | Group the panel's list by workspace, by project, or not at all. The panel's Group by menu writes this key. |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel row (see Pending tool call). |
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
 | `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |

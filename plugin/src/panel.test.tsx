@@ -47,7 +47,7 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump', asy
 })
 
 test('a panel turned off in config.json shows only that, and comes back when turned on', async () => {
-  const off = { ...DEFAULT_CONFIG, panel: { enabled: false } }
+  const off = { ...DEFAULT_CONFIG, panel: { enabled: false, groupBy: 'workspace' as const } }
   const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off, 'stalled.get': { stalled: [] } } })
   const view = await mount(panel, { host })
   await view.settled()
@@ -193,5 +193,44 @@ test('stalled agents show under Stalled with Resume (when the agent is known) an
   await view.post('stalled.changed', { stalled: [] })
   assert.equal(view.find({ text: 'Stalled' }), null)
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('groups the line by workspace with a count each, and the Group by menu asks the worker to save the choice', async () => {
+  const patches: unknown[] = []
+  const grouped = (groupBy: 'none' | 'workspace' | 'project') => ({ ...DEFAULT_CONFIG, panel: { enabled: true, groupBy } })
+  const host = mockHost({
+    requests: {
+      'queue.get': {
+        rows: [row('a', { since: 5, workspace: 'api', project: 'orca' }), row('b', { since: 2, workspace: 'web', project: 'orca' }), row('c', { since: 9, workspace: 'api', project: 'orca' })],
+        snoozed: []
+      },
+      'config.get': grouped('workspace'),
+      'stalled.get': { stalled: [] },
+      'config.set': ({ patch }) => {
+        patches.push(patch)
+        return patch.panel?.groupBy === 'project' ? { ok: true, config: grouped('project') } : { ok: false, message: 'config.json is not valid JSON, so it was left alone' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ text: 'web (1)' }))
+  assert.ok(view.find({ text: 'api (2)' }))
+  assert.ok(view.find({ testId: 'c' }))
+
+  await view.select({ label: 'Group by' }, 'project')
+  assert.deepEqual(patches, [{ panel: { groupBy: 'project' } }])
+  assert.ok(view.find({ text: 'orca (3)' }))
+  assert.equal(view.find({ text: 'api (2)' }), null)
+
+  await view.select({ label: 'Group by' }, 'none')
+  assert.ok(view.find({ text: 'config.json is not valid JSON, so it was left alone' }))
+
+  await view.post('config.changed', grouped('none'))
+  assert.equal(view.find({ text: 'orca (3)' }), null)
+  assert.ok(view.find({ testId: 'a' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
   await view.unmount()
 })

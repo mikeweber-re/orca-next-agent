@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
-import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText } from './config'
+import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText, patchConfigText } from './config'
 
 /** Drops `//` and `/* *\/` comments outside strings: enough JSONC for the example file. */
 const stripComments = (text: string): string =>
@@ -84,4 +84,20 @@ test('stats.days takes a number of at least 1', () => {
   const { config, problems } = parseConfig({ stats: { days: 0, enabled: false } })
   assert.deepEqual(config.stats, { enabled: false, days: 7 })
   assert.deepEqual(problems, ['stats.days: expected at least 1, got 0'])
+})
+
+test('patchConfigText writes the patch and keeps the rest of the file, unknown keys too', () => {
+  const file = JSON.stringify({ statusBar: { needsYou: false }, panel: { enabled: true }, note: 'mine' })
+  const result = patchConfigText(file, { panel: { groupBy: 'project' } })
+  assert.ok(result.ok)
+  assert.deepEqual(JSON.parse(result.ok ? result.text : ''), { statusBar: { needsYou: false }, panel: { enabled: true, groupBy: 'project' }, note: 'mine' })
+  const fresh = patchConfigText(null, { panel: { groupBy: 'none' } })
+  assert.deepEqual(parseConfigText(fresh.ok ? fresh.text : '').config, { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' } })
+})
+
+test('patchConfigText refuses a bad value and leaves a broken file alone', () => {
+  const bad = patchConfigText('{}', { panel: { groupBy: 'host' as never } })
+  assert.deepEqual(bad, { ok: false, message: 'config.set refused: panel.groupBy: expected one of "none", "workspace", "project", got "host"' })
+  assert.equal(patchConfigText('{ nope', { panel: { groupBy: 'none' } }).ok, false)
+  assert.equal(patchConfigText('[1]', { panel: { groupBy: 'none' } }).ok, false)
 })
