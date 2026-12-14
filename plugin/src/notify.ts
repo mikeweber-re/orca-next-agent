@@ -19,6 +19,10 @@ export type NotifyInput = {
   /** Queue keys already notified for their current wait. */
   readonly notified: ReadonlySet<string>
   readonly now: number
+  /** Inside notify.quietHours: ms until they end. Nothing is sent; the next check runs then. */
+  readonly quietForMs?: number | null
+  /** A pane's wait before its notice, when its session type overrides notify.afterMinutes. */
+  readonly afterMsOf?: (w: Waiting) => number | null
 }
 
 export type NotifyPlan = {
@@ -32,15 +36,17 @@ export type NotifyPlan = {
 
 const afterMs = (settings: NotifySettings): number => settings.afterMinutes * 60_000
 
-export const planNotify = ({ settings, queue, previousCount, notified, now }: NotifyInput): NotifyPlan => {
+export const planNotify = ({ settings, queue, previousCount, notified, now, quietForMs = null, afterMsOf = () => null }: NotifyInput): NotifyPlan => {
   const inLine = ordered(queue)
   const stillHere = new Set([...notified].filter((key) => queue.has(key)))
   if (!settings.enabled) return { due: [], notified: stillHere, nextInMs: null }
-  const limit = afterMs(settings)
+  // Quiet hours: nothing now, and no pane is marked notified, so long waits get their notice after.
+  if (quietForMs !== null && quietForMs > 0) return { due: [], notified: stillHere, nextInMs: inLine.length > 0 ? quietForMs + 1 : null }
+  const limitOf = (w: Waiting): number => afterMsOf(w) ?? afterMs(settings)
   const pending = inLine.filter((w) => !stillHere.has(entryKey(w)))
-  const long = pending.filter((w) => now - w.since >= limit)
+  const long = pending.filter((w) => now - w.since >= limitOf(w))
   const firstOne = settings.onFirst && previousCount === 0 && inLine.length === 1 && long.length === 0 ? inLine : []
-  const waits = pending.filter((w) => now - w.since < limit).map((w) => w.since + limit - now)
+  const waits = pending.filter((w) => now - w.since < limitOf(w)).map((w) => w.since + limitOf(w) - now)
   return {
     due: [...firstOne.map((pane) => ({ pane, first: true })), ...long.map((pane) => ({ pane, first: false }))],
     notified: new Set([...stillHere, ...long.map(entryKey)]),

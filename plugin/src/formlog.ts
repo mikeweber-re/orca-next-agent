@@ -45,6 +45,8 @@ export type FormLogRecord = {
   readonly waitedMs: number
   /** How auto-form answered, or would have (null when nothing was decided yet, e.g. a check failed first). */
   readonly path: FormPath | null
+  /** Set when autoForm.dryRun was on: the picks are what auto-form would have sent; nothing was answered. */
+  readonly dryRun?: true
 }
 
 /** The questions as the log keeps them, with each one's pick when there is one. */

@@ -43,7 +43,7 @@ export type ToggleSource = 'key' | 'palette' | 'settings'
 export type ToggleRecord = {
   readonly ts: number
   readonly event: 'toggle'
-  readonly feature: 'auto-jump' | 'auto-form'
+  readonly feature: 'auto-jump' | 'auto-form' | 'pause-all'
   readonly on: boolean
   readonly source: ToggleSource
 }

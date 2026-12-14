@@ -212,14 +212,17 @@ export const keepLive = (queue: Queue, workspaceId: string, live: ReadonlySet<st
   )
 
 /** Jump order: pinned entries first (keys in `pinned`), then asking before done; oldest first within each. */
-export const ordered = (queue: Queue, pinned: ReadonlySet<string> = new Set()): readonly Waiting[] => {
+/** A pane's session-type priority (src/categories.ts); higher goes first among equal ranks. */
+export type PriorityOf = (w: Waiting) => number
+
+export const ordered = (queue: Queue, pinned: ReadonlySet<string> = new Set(), priority: PriorityOf = () => 0): readonly Waiting[] => {
   const rank = (w: Waiting): number => (pinned.has(entryKey(w)) ? -1 : RANK[w.state])
-  return [...queue.values()].sort((a, b) => rank(a) - rank(b) || a.since - b.since)
+  return [...queue.values()].sort((a, b) => rank(a) - rank(b) || priority(b) - priority(a) || a.since - b.since)
 }
 
 /** The first in line, or the one after the pane jumped to last, so repeated presses cycle. */
-export const pickNext = (queue: Queue, lastKey: string | null, pinned: ReadonlySet<string> = new Set()): Waiting | null => {
-  const list = ordered(queue, pinned)
+export const pickNext = (queue: Queue, lastKey: string | null, pinned: ReadonlySet<string> = new Set(), priority: PriorityOf = () => 0): Waiting | null => {
+  const list = ordered(queue, pinned, priority)
   if (list.length === 0) return null
   const at = lastKey === null ? -1 : list.findIndex((w) => entryKey(w) === lastKey)
   return list[(at + 1) % list.length] ?? null

@@ -18,6 +18,7 @@ import {
   seed,
   summary,
   type AgentState,
+  type PriorityOf,
   type Queue,
   type Waiting
 } from './queue'
@@ -25,9 +26,12 @@ import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab
 import type { AutoApprovedRow, HoldAction, PanelLine, PanelSection, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
-import { arm, decideFire, decideIdlePickup, DEBOUNCE_MS, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, type Armed } from './auto'
+import { arm, decideFire, decideIdlePickup, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, timingOf, type Armed } from './auto'
+import { classify, effectiveCategories, type PaneFacts, type Resolved } from './categories'
+import { hoursText, inHours, msUntilEnd } from './hours'
+import { permissionsView } from './settings-schema'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, patchConfigText, type Config } from './config'
-import { hasMiss, namesFor, needsProjectList, toNames, type Names } from './grouping'
+import { hasMiss, namesFor, needsProjectList, toNames, workspaceIdOf, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
@@ -107,9 +111,10 @@ export const toLine = (
   now: number,
   pending: PendingCalls = new Map(),
   previews?: ReadonlyMap<string, Preview>,
-  names: Names = new Map()
+  names: Names = new Map(),
+  priority?: PriorityOf
 ): PanelLine => ({
-  rows: ordered(awake(queue, holds, now), holds.pinned).map((w) => toRow(w, holds.pinned, pending, names, previews)),
+  rows: ordered(awake(queue, holds, now), holds.pinned, priority).map((w) => toRow(w, holds.pinned, pending, names, previews)),
   snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending, names), until: w.until }))
 })
 
@@ -127,6 +132,9 @@ const readIdlePickup = async (orca: OrcaWorkerApi): Promise<{ on: boolean; whenI
   const settings = await orca.settings.get()
   return { on: settings.autoNext === true, whenIdle: settings.autoJumpWhenIdle === true }
 }
+
+/** pauseAll (Orca setting): off unless turned on. Stops auto jump, idle pickup, auto-form and approve rules. */
+const readPaused = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).pauseAll === true
 
 /** Off unless turned on (src/autoform.ts). */
 const readAutoForm = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoForm === true
@@ -171,7 +179,7 @@ export type Deps = {
   formLog?: FormLogWriter
   /** `orca terminal send`, for typing into a pane outside the focused workspace. Defaults to none (every such send fails). */
   orcaCli?: OrcaCli
-  /** A second "jump to next" press inside this many ms is ignored. Defaults to 400; tests that press back to back pass 0. */
+  /** A second "jump to next" press inside this many ms is ignored. Defaults to config.json `jump.duplicatePressMs` (400); tests that press back to back pass 0. */
   duplicatePressMs?: number
   /** `process.platform`, read once for the key names the hints show. Tests pass 'darwin' or 'linux'. */
   platform?: string
@@ -235,7 +243,7 @@ export const makeWorker = (deps: Deps): Worker => {
     let idleChecks: ReadonlyMap<string, () => void> = new Map()
     let idling: Promise<void> = Promise.resolve()
     /** Auto jump and auto-form as the plugin last saw them, so a change made in Orca Settings can be told from its own toggles. */
-    let seenToggles: { 'auto-jump': boolean | null; 'auto-form': boolean | null } = { 'auto-jump': null, 'auto-form': null }
+    let seenToggles: Record<ToggleRecord['feature'], boolean | null> = { 'auto-jump': null, 'auto-form': null, 'pause-all': null }
     /** The last "jump to next" press, to drop a second one that follows within 400 ms. */
     let lastPress: LastPress | null = null
     /** Every local pane's last state (working and idle included), for the status bar counts. */
@@ -283,6 +291,57 @@ export const makeWorker = (deps: Deps): Worker => {
     let firstEnableNoted = false
     /** The `workspace.list` id of each terminal and status-event workspace id, from status events: the hook names neither. */
     let listIds: ReadonlyMap<string, string> = new Map()
+    /** Terminals `agents.list` reported with a dispatched task (the built-in `bot` session type). */
+    let dispatched: ReadonlySet<string> = new Set()
+    /** pauseAll as last read: the hook must not wait on a host call. */
+    let pausedOn = false
+
+    /** The one gate in front of every terminal send: null when typing is allowed, else why not. */
+    const sendBlocked = (): string | null =>
+      config.allowTerminalSend ? null : 'Typing into terminals is turned off (allowTerminalSend in config.json)'
+
+    const noteListed = (agents: readonly { terminalId: string | null; task?: { title: string } | null }[]): void => {
+      const tasked = agents.flatMap((a) => (a.terminalId && a.task ? [a.terminalId] : []))
+      if (tasked.some((id) => !dispatched.has(id))) dispatched = new Set([...dispatched, ...tasked])
+    }
+
+    const typeFor = (facts: PaneFacts): Resolved => classify(facts, config.categories, config.categoryDefaults)
+
+    /** A waiting pane's facts for its session type. */
+    const factsOf = (w: Waiting): PaneFacts => {
+      const id = workspaceIdOf(w)
+      const named = id === null ? undefined : names.get(id)
+      return {
+        title: w.title ?? null,
+        workspace: named?.name ?? null,
+        workspaceIds: [id, w.workspaceId].filter((x): x is string => Boolean(x)),
+        path: named?.path ?? null,
+        project: named?.project ?? null,
+        agent: w.agent ?? (w.terminalId ? kinds.get(w.terminalId) : undefined) ?? null,
+        hostId: w.remote?.hostId ?? null,
+        dispatched: w.terminalId !== undefined && dispatched.has(w.terminalId)
+      }
+    }
+    const typeOf = (w: Waiting): Resolved => typeFor(factsOf(w))
+
+    /** A working or idle local pane's facts (key is its terminal id, else its pane key). */
+    const stateFacts = (key: string, s: PaneState): PaneFacts => {
+      const listId = s.workspaceId ? (listIds.get(s.workspaceId) ?? s.workspaceId) : null
+      const named = listId ? names.get(listId) : undefined
+      return {
+        title: s.title ?? null,
+        workspace: named?.name ?? null,
+        workspaceIds: [listId, s.workspaceId].filter((x): x is string => Boolean(x)),
+        path: named?.path ?? null,
+        project: named?.project ?? null,
+        agent: s.agent ?? kinds.get(key) ?? null,
+        hostId: null,
+        dispatched: dispatched.has(key)
+      }
+    }
+
+    const priorityOf: PriorityOf = (w) => typeOf(w).controls.priority
+    const timing = () => timingOf(config.autoJump)
 
     const saveWaits = async (waits: readonly Wait[]): Promise<void> => {
       for (const [key, day] of byDay(waits)) {
@@ -322,8 +381,20 @@ export const makeWorker = (deps: Deps): Worker => {
     const checkNotify = async (): Promise<void> => {
       const now = deps.now()
       // Snoozed agents are not in line, so they are not notified about.
-      const waiting = line()
-      const plan = planNotify({ settings: config.notify, queue: waiting, previousCount: lastCount, notified, now })
+      const waiting: Queue = new Map([...line()].filter(([, w]) => typeOf(w).controls.notify))
+      const quiet = config.notify.quietHours
+      const plan = planNotify({
+        settings: config.notify,
+        queue: waiting,
+        previousCount: lastCount,
+        notified,
+        now,
+        quietForMs: quiet && inHours(quiet, now) ? msUntilEnd(quiet, now) : null,
+        afterMsOf: (w) => {
+          const minutes = typeOf(w).controls.notifyAfterMinutes
+          return minutes === null ? null : minutes * 60_000
+        }
+      })
       lastCount = waiting.size
       notified = plan.notified
       cancelNotify?.()
@@ -349,8 +420,11 @@ export const makeWorker = (deps: Deps): Worker => {
     let holds: Holds = NO_HOLDS
     let cancelExpiry: (() => void) | null = null
 
-    /** The line without snoozed agents: what the badge, the shortcut and auto jump use. */
-    const line = (): Queue => awake(queue, holds, deps.now())
+    /** The queue without panes whose session type keeps them out of the line (`queue` control). Snoozed ones stay. */
+    const typed = (): Queue => new Map([...queue].filter(([, w]) => typeOf(w).controls.queue))
+
+    /** The line without snoozed agents and hidden session types: what the badge, the shortcut and auto jump use. */
+    const line = (): Queue => awake(typed(), holds, deps.now())
 
     /** Drops holds that ended, and sets a timer for the next snooze to run out. */
     const pruneHolds = (): void => {
@@ -374,7 +448,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Reads `workspace.list` (and `project.list` when a row lacks its project name), then reposts the rows. */
     const refreshNames = (): Promise<void> =>
       (namesLoading ??= (async () => {
-        if (!config.panel.enabled && !autoFormOn) return
+        if (!config.panel.enabled && !autoFormOn && config.categories.length === 0) return
         try {
           const { workspaces } = await orca.host.call('workspace.list', {})
           const projects = needsProjectList(workspaces)
@@ -394,7 +468,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** A pane in a workspace the cache does not know: read the names again (not more than every 10 s). */
     const refreshOnMiss = (): void => {
-      if (!config.panel.enabled || !hasMiss(queue.values(), names) || deps.now() - lastMissAt < NAME_MISS_EVERY_MS) return
+      if ((!config.panel.enabled && config.categories.length === 0) || !hasMiss(queue.values(), names) || deps.now() - lastMissAt < NAME_MISS_EVERY_MS) return
       lastMissAt = deps.now()
       void refreshNames()
     }
@@ -406,7 +480,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const panelLine = (): PanelLine => {
       const now = deps.now()
       const recent = approved.filter((a) => now - a.at < AUTO_APPROVED_SHOW_MS)
-      const base = toLine(queue, holds, now, pending, config.preview.enabled ? previews : undefined, names)
+      const base = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf)
       return recent.length > 0 ? { ...base, autoApproved: [...recent] } : base
     }
 
@@ -512,6 +586,12 @@ export const makeWorker = (deps: Deps): Worker => {
     const autoApprove = async (terminalId: string, candidate: Candidate): Promise<void> => {
       const target = answerTarget(queue, terminalId)
       if (!target.ok) return orca.log(`rules: no auto approval for ${candidate.summary} (${target.message})`)
+      if (pausedOn) return orca.log(`rules: no auto approval for ${candidate.summary} (paused)`)
+      const pane = queue.get(terminalId)
+      const type = pane ? typeOf(pane) : null
+      if (type && !type.controls.approveRules) return orca.log(`rules: no auto approval for ${candidate.summary} (session type ${type.id} has approveRules off)`)
+      const blocked = sendBlocked()
+      if (blocked) return orca.log(`rules: no auto approval for ${candidate.summary} (${blocked})`)
       const button = approvalButton(config.answers.buttons, candidate.rule)
       if (!button) return orca.log(`rules: no answers.buttons entry named "${candidate.rule.answer ?? 'Yes'}"; ${candidate.summary} left for you`)
       try {
@@ -536,10 +616,21 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** Sends the four status bar items (Auto, needs you, working, idle); only the ones that changed. */
     const refreshItems = async (autoOn: boolean): Promise<void> => {
-      const waiting = line()
+      const inLine = line()
+      const waiting: Queue = new Map([...inLine].filter(([, w]) => typeOf(w).controls.count))
       const { count } = summary(waiting)
-      const local = [...states].map(([key, s]) => [key, { state: s.state, title: s.title ?? key, agent: s.agent ?? kinds.get(key) ?? null }] as const)
-      const rest = countRest([...local, ...[...remoteStates.values()].flat()], new Set(waiting.keys()))
+      const remoteType = (key: string, s: { title: string; agent: string | null }): Resolved =>
+        typeFor({ title: s.title, workspace: null, workspaceIds: [], path: null, project: null, agent: s.agent, hostId: key.split('|')[0] ?? null, dispatched: false })
+      const local = [...states].map(([key, s]) => [key, { state: s.state, title: s.title ?? key, agent: s.agent ?? kinds.get(key) ?? null }, typeFor(stateFacts(key, s))] as const)
+      const remote = [...remoteStates.values()].flat().map(([key, s]) => [key, s, remoteType(key, s)] as const)
+      const all = [...local, ...remote]
+      const rest = countRest(
+        all.filter(([, , t]) => t.controls.count).map(([key, s]) => [key, s] as const),
+        new Set(inLine.keys())
+      )
+      const botTypes = effectiveCategories(config.categories).some((c) => c.enabled !== false && (c.controls?.statusItem ?? config.categoryDefaults.statusItem)) || config.categoryDefaults.statusItem
+      const bots = botTypes ? all.filter(([, , t]) => t.controls.statusItem).map(([, s]) => ({ title: s.title, agent: s.agent })) : null
+      const hidden = [...awake(queue, holds, deps.now()).values()].filter((w) => !typeOf(w).controls.queue && isAsking(w.state)).length
       const items = statusItems({
         counts: {
           needs: count,
@@ -548,7 +639,10 @@ export const makeWorker = (deps: Deps): Worker => {
         },
         autoOn,
         keys: await shownKeys(orca),
-        show: config.statusBar
+        show: config.statusBar,
+        paused: pausedOn,
+        bots,
+        hidden
       })
       postPanes()
       for (const item of items) {
@@ -578,6 +672,7 @@ export const makeWorker = (deps: Deps): Worker => {
       kindAsked = new Set([...kindAsked, terminalId])
       try {
         const { agents } = await orca.host.call('agents.list', { workspaceId: workspaceListId })
+        noteListed(agents)
         agents.forEach((a) => noteKind(a.terminalId, a.agent))
       } catch (error) {
         orca.log(`kinds: agents.list ${workspaceListId} failed (${errorText(error)})`)
@@ -623,6 +718,7 @@ export const makeWorker = (deps: Deps): Worker => {
         for (const w of withTerminals) {
           try {
             const { agents } = await orca.host.call('agents.list', { workspaceId: w.id })
+            noteListed(agents)
             setQueue(learnAgents(seed(queue, w.id, agents, includeDone), agents))
             agents.forEach((a) => {
               noteKind(a.terminalId, a.agent)
@@ -682,6 +778,7 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!pane || pane.agent) return
       try {
         const { agents } = await orca.host.call('agents.list', { workspaceId: workspaceListId })
+        noteListed(agents)
         setQueue(learnAgents(queue, agents))
       } catch (error) {
         orca.log(`resume: agents.list ${workspaceListId} failed (${errorText(error)})`)
@@ -828,7 +925,7 @@ export const makeWorker = (deps: Deps): Worker => {
       lastKey = key
       lastJumpAt = deps.now()
       stopTimer()
-      armed = (await readAutoNext(orca)) ? arm(target, key, lastJumpAt) : null
+      armed = (await readAutoNext(orca)) && !pausedOn ? arm(target, key, lastJumpAt) : null
       const message = await jump(target)
       orca.log(message)
       return message
@@ -847,22 +944,23 @@ export const makeWorker = (deps: Deps): Worker => {
     /** The armed pane's new state, from an event (this machine) or a poll (paired host). */
     const onArmedState = (state: AgentState): void => {
       if (armed === null) return
-      if (isStale(armed, deps.now())) return disarm('no answer for 10 min')
+      const { staleMs, debounceMs } = timing()
+      if (isStale(armed, deps.now(), staleMs)) return disarm(`no answer for ${Math.round(staleMs / 60_000)} min`)
       const next = step(armed, state)
       if (next.kind === 'cancel') {
-        if (cancelTimer) orca.log(`auto: ${armed.key} went ${state} before ${DEBOUNCE_MS} ms; no jump`)
+        if (cancelTimer) orca.log(`auto: ${armed.key} went ${state} before ${debounceMs} ms; no jump`)
         stopTimer()
         armed = { ...armed, priorState: next.priorState }
       } else if (next.kind === 'start' && cancelTimer === null) {
-        orca.log(`auto: ${armed.key} started working; jumping in ${DEBOUNCE_MS} ms if it keeps working`)
-        startTimer(armed, DEBOUNCE_MS)
+        orca.log(`auto: ${armed.key} started working; jumping in ${debounceMs} ms if it keeps working`)
+        startTimer(armed, debounceMs)
       }
     }
 
     const fire = async (owner: Armed): Promise<void> => {
       const on = await readAutoNext(orca)
       if (armed !== owner) return
-      const decision = decideFire({ on, armed: owner, now: deps.now(), lastJumpAt })
+      const decision = decideFire({ on, armed: owner, now: deps.now(), lastJumpAt, timing: timing(), paused: pausedOn })
       if (decision.kind === 'skip') return disarm(decision.reason)
       if (decision.kind === 'wait') {
         orca.log(`auto: cooldown, jumping in ${decision.ms} ms`)
@@ -870,8 +968,8 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       await prepareQueue()
       if (armed !== owner) return
-      const others: Queue = new Map([...line()].filter(([k]) => k !== owner.key))
-      const target = pickNext(others, null, holds.pinned)
+      const others: Queue = new Map([...line()].filter(([k, w]) => k !== owner.key && typeOf(w).controls.autoJump))
+      const target = pickNext(others, null, holds.pinned, priorityOf)
       if (!target) {
         disarm('no one else is waiting')
         return
@@ -903,7 +1001,9 @@ export const makeWorker = (deps: Deps): Worker => {
     /** A pane just joined the line asking: check again in 2 s whether you look idle, and jump to it if so. */
     const watchIdle = async (key: string): Promise<void> => {
       const { on, whenIdle } = await readIdlePickup(orca)
-      if (!on || !whenIdle) return
+      if (!on || !whenIdle || pausedOn) return
+      const pane = line().get(key)
+      if (pane && !typeOf(pane).controls.idlePickup) return orca.log(`auto: no idle pickup for ${key} (session type ${typeOf(pane).id} has idlePickup off)`)
       idleChecks.get(key)?.()
       const cancel = schedule(() => {
         idleChecks = new Map([...idleChecks].filter(([k]) => k !== key))
@@ -924,7 +1024,10 @@ export const makeWorker = (deps: Deps): Worker => {
           lastJumpAt,
           lastFocusAt,
           focusedStates: focusedStates(),
-          stillWaiting: target !== undefined && isAsking(target.state)
+          stillWaiting: target !== undefined && isAsking(target.state),
+          timing: timing(),
+          paused: pausedOn,
+          typeAllows: target === undefined || typeOf(target).controls.idlePickup
         })
       }
       const first = decide()
@@ -1007,7 +1110,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const runNext = async (source: JumpSource): Promise<string> => {
       const pressedAt = deps.now()
-      if (lastPress && isDuplicatePress(lastPress, pressedAt, deps.duplicatePressMs)) {
+      if (lastPress && isDuplicatePress(lastPress, pressedAt, deps.duplicatePressMs ?? config.jump.duplicatePressMs)) {
         const afterMs = pressedAt - lastPress.at
         orca.log(`next: duplicate press ignored (${source}, ${afterMs} ms after ${lastPress.source})`)
         writeJump({ ts: pressedAt, source, event: 'duplicate', from: lastKey, to: null, queue: line().size, afterMs, previous: lastPress.source })
@@ -1017,9 +1120,9 @@ export const makeWorker = (deps: Deps): Worker => {
       await prepareQueue()
       const now = Date.now()
       orca.log(
-        `queue: ${ordered(line(), holds.pinned).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
+        `queue: ${ordered(line(), holds.pinned, priorityOf).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
       )
-      const target = pickNext(line(), lastKey, holds.pinned)
+      const target = pickNext(line(), lastKey, holds.pinned, priorityOf)
       if (!target) return 'No agent needs you right now'
       return jumpTo(target, source)
     }
@@ -1057,6 +1160,8 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const runToggleAuto = async (source: ToggleSource): Promise<string> => {
+      // While paused the Auto item reads "Paused": its click (and key) resumes instead.
+      if (await readPaused(orca)) return runPauseAll(source, false)
       const on = !(await readAutoNext(orca))
       noteToggle('auto-jump', on, source)
       await orca.settings.set('autoNext', on)
@@ -1120,6 +1225,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.panels.handle('config.get', () => config)
+    orca.panels.handle('permissions.get', async () => permissionsView(config, await orca.settings.get()))
     orca.panels.handle('keys.get', async () => ({ keys: await shownKeys(orca) }))
     orca.panels.handle('feed.get', () => {
       if (config.panel.enabled && config.feed.enabled) stepAndPostFeed(panelLine())
@@ -1159,6 +1265,8 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!as && !config.answers.enabled) return { ok: false, message: 'Answers are turned off (answers.enabled in config.json)' }
       const target = answerTarget(queue, key)
       if (!target.ok) return target
+      const blocked = sendBlocked()
+      if (blocked) return { ok: false, message: blocked }
       try {
         const { accepted } = await orca.host.call('terminal.sendText', { terminalId: target.terminalId, text, enter })
         orca.log(`answer: ${target.terminalId} ${text.length} char(s)${enter ? ' + Enter' : ''} accepted=${accepted}`)
@@ -1249,7 +1357,7 @@ export const makeWorker = (deps: Deps): Worker => {
      * question, no multi-select, the rate limit. Null (logged, and a left-for-mike line) when the form
      * goes to Mike. Uses only what the worker already holds: the hook must answer fast (Orca waits 6 s).
      */
-    const judgeForm = (event: ToolCall, path: FormPath): Judged | null => {
+    const judgeForm = (event: ToolCall, path: FormPath, dryRun = false): Judged | null => {
       const now = deps.now()
       const listId = (event.terminalId ? listIds.get(event.terminalId) : undefined) ?? (event.workspaceId ? listIds.get(event.workspaceId) : undefined)
       const workspaceName = (listId ? names.get(listId)?.name : undefined) ?? (event.workspaceId ? names.get(event.workspaceId)?.name : undefined) ?? null
@@ -1270,7 +1378,18 @@ export const makeWorker = (deps: Deps): Worker => {
         })
         return null
       }
-      const scope = outOfScope({ agent: event.agent, workspaceName, workspaceIds }, config.autoForm)
+      if (pausedOn) return skip('paused (pauseAll)')
+      const hours = config.autoForm.activeHours
+      if (hours && !inHours(hours, now)) return skip(`outside autoForm.activeHours ${hoursText(hours)}`)
+      const pane = event.terminalId ? queue.get(event.terminalId) : undefined
+      const stateOf = event.terminalId ? states.get(event.terminalId) : undefined
+      const facts: PaneFacts = pane
+        ? factsOf(pane)
+        : stateOf && event.terminalId
+          ? stateFacts(event.terminalId, stateOf)
+          : { title: null, workspace: workspaceName, workspaceIds, path: null, project: null, agent: event.agent, hostId: null, dispatched: false }
+      const type = typeFor({ ...facts, workspace: facts.workspace ?? workspaceName, workspaceIds: facts.workspaceIds.length > 0 ? facts.workspaceIds : workspaceIds, agent: facts.agent ?? event.agent })
+      const scope = outOfScope({ agent: event.agent, workspaceName, workspaceIds }, config.autoForm, { id: type.id, autoForm: type.controls.autoForm })
       if (scope) {
         // A workspace the name cache lacks: read it now, so the next form there is judged by name.
         if (workspaceName === null) void refreshNames()
@@ -1283,10 +1402,14 @@ export const makeWorker = (deps: Deps): Worker => {
       // The delayed path types into the pane later: it must know which pane and which call.
       if (path === 'cancel-message' && (!event.terminalId || !event.callId)) return skip('no terminal or call id to wait on')
       const hash = formHash(questions)
-      const rate = rateCheck(formRate, `${event.terminalId ?? event.workspaceId ?? event.agent}|${hash}`, now, config.autoForm.perHour)
-      formRate = rate.next
+      const rate = rateCheck(formRate, `${event.terminalId ?? event.workspaceId ?? event.agent}|${hash}`, now, config.autoForm.perHour, {
+        workspace: workspaceName ?? workspaceIds[0] ?? null,
+        perWorkspace: config.autoForm.perWorkspaceHour
+      })
+      // A dry run spends no budget: the same form is checked again next time.
+      if (!dryRun) formRate = rate.next
       if (!rate.ok) {
-        if (rate.why === 'hourly' && now - hourlyNoticeAt >= 3_600_000) {
+        if (rate.why === 'hourly' && !dryRun && now - hourlyNoticeAt >= 3_600_000) {
           hourlyNoticeAt = now
           void orca.host
             .call('notifications.show', {
@@ -1295,9 +1418,14 @@ export const makeWorker = (deps: Deps): Worker => {
             })
             .catch((error: unknown) => orca.log(`auto-form: notice failed (${errorText(error)})`))
         }
-        return skip(rate.why === 'repeat' ? 'same form asked again in this pane' : `hourly limit of ${config.autoForm.perHour} reached`)
+        return skip(
+          rate.why === 'repeat'
+            ? 'same form asked again in this pane'
+            : rate.why === 'workspace-hourly'
+              ? `hourly limit of ${config.autoForm.perWorkspaceHour ?? config.autoForm.perHour} in this workspace reached`
+              : `hourly limit of ${config.autoForm.perHour} reached`
+        )
       }
-      const pane = event.terminalId ? queue.get(event.terminalId) : undefined
       const title = pane?.title ?? workspaceName ?? event.agent
       return { answers: verdict.answers, questions, hash, workspaceName, workspaceIds, title, now }
     }
@@ -1363,8 +1491,27 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!autoFormOn || event.tool !== 'AskUserQuestion') return null
       const delayMs = Math.round(config.autoForm.delayMinutes * 60_000)
       const path: FormPath = delayMs > 0 ? 'cancel-message' : 'instant-deny'
-      const judged = judgeForm(event, path)
+      const dryRun = config.autoForm.dryRun
+      const judged = judgeForm(event, path, dryRun)
       if (!judged) return null
+      if (dryRun) {
+        const picks = judged.answers.map((a) => `${a.header || a.question}: ${a.label}`).join('; ')
+        orca.log(`auto-form: dry run, would answer ${judged.title} call=${event.callId ?? '-'} (${picks}); left for you`)
+        writeFormLog({
+          ts: judged.now,
+          workspace: judged.workspaceName ?? judged.workspaceIds[0] ?? null,
+          agent: event.agent,
+          terminal: event.terminalId ?? null,
+          tool_use_id: event.callId ?? null,
+          questions: logQuestions(judged.questions, judged.answers.map((a) => a.label)),
+          decision: 'left-for-mike',
+          why: 'dry run: would answer',
+          waitedMs: 0,
+          path,
+          dryRun: true
+        })
+        return null
+      }
       if (path === 'instant-deny') {
         recordAnswered({ agent: event.agent, terminalId: event.terminalId ?? null, callId: event.callId ?? null }, judged, path, 'one recommended option per question')
         return denyText(judged.answers)
@@ -1427,6 +1574,8 @@ export const makeWorker = (deps: Deps): Worker => {
      * it could not.
      */
     const typeInto = async (terminalId: string, text: string, enter: boolean): Promise<string | null> => {
+      const blocked = sendBlocked()
+      if (blocked) return blocked
       if (await inFocusedWorkspace(terminalId)) {
         try {
           const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter })
@@ -1454,6 +1603,11 @@ export const makeWorker = (deps: Deps): Worker => {
       const form = pendingForms.get(key)
       if (!form || form.phase !== 'waiting') return
       if (!autoFormOn) return dropForm(key, 'cancelled-pending', 'auto-form turned off')
+      if (pausedOn) return dropForm(key, 'left-for-mike', 'paused (pauseAll)')
+      const hours = config.autoForm.activeHours
+      if (hours && !inHours(hours, deps.now())) return dropForm(key, 'left-for-mike', `outside autoForm.activeHours ${hoursText(hours)}`)
+      const blocked = sendBlocked()
+      if (blocked) return dropForm(key, 'left-for-mike', blocked)
       if (!formAsking(queue.get(form.terminalId)?.state)) return dropForm(key, 'cancelled-pending', 'the pane no longer waits on the form')
       // The form replaces the input box; a box on screen means something else is up, and text in it may be Mike's.
       const screen = await readScreen(form.terminalId)
@@ -1538,7 +1692,7 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       const answered = autoForm(event)
       if (answered !== null) return { deny: answered }
-      if (rule?.action === 'approve' && event.terminalId) {
+      if (rule?.action === 'approve' && event.terminalId && !pausedOn) {
         candidates = new Map([
           ...candidates,
           [event.terminalId, { summary: formatToolCall(event.tool, event.input), at: deps.now(), rule, ...(event.callId ? { callId: event.callId } : {}) }]
@@ -1610,13 +1764,40 @@ export const makeWorker = (deps: Deps): Worker => {
       await orca.settings.set('autoForm', on)
       const note = await setAutoForm(on, true)
       if (!on) return 'Auto-form off'
+      const types = [
+        ...effectiveCategories(config.categories).filter((c) => c.enabled !== false && (c.controls?.autoForm ?? config.categoryDefaults.autoForm)).map((c) => c.label ?? c.id),
+        ...(config.categoryDefaults.autoForm ? ['other'] : [])
+      ]
       const state =
-        config.autoForm.workspaces.length === 0
-          ? 'Auto-form on, but autoForm.workspaces in config.json lists no workspace, so it answers nothing yet'
-          : `Auto-form on in ${config.autoForm.workspaces.join(', ')}`
+        types.length === 0
+          ? 'Auto-form on, but no session type has autoForm on (categories in config.json), so it answers nothing yet'
+          : `Auto-form on for ${types.join(', ')}${config.autoForm.dryRun ? ' (dry run: it answers nothing)' : ''}`
       return note ? `${state}. ${note}` : state
     }
 
+    /** Turns pauseAll on or off (`to`), or flips it. Stops every automatic action; manual jumps still work. */
+    async function runPauseAll(source: ToggleSource, to?: boolean): Promise<string> {
+      const on = to ?? !(await readPaused(orca))
+      orca.log(`pause: turned ${on ? 'on' : 'off'} (${TOGGLE_SOURCE_TEXT[source]})`)
+      writeJump({ ts: deps.now(), event: 'toggle', feature: 'pause-all', on, source })
+      await orca.settings.set('pauseAll', on)
+      await setPaused(on)
+      return on ? 'Paused: no auto jump, idle pickup, auto-form or approve rules until you resume. Manual jumps still work' : 'Resumed'
+    }
+
+    const setPaused = async (on: boolean): Promise<void> => {
+      if (on === pausedOn) return refreshItems(await readAutoNext(orca))
+      pausedOn = on
+      if (on) {
+        disarm('paused')
+        stopIdleChecks()
+        candidates = new Map()
+        for (const key of [...pendingForms.keys()]) dropForm(key, 'left-for-mike', 'paused (pauseAll)')
+      }
+      await refreshItems(await readAutoNext(orca))
+    }
+
+    orca.commands.register('pause-all', () => runPauseAll('palette'))
     orca.commands.register('next', () => runNext('palette'))
     /**
      * Working and idle clicks: show the right sidebar and ask open panels to open that section.
@@ -1662,6 +1843,7 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.settings.onDidChange(({ key }) => {
       if (key === 'autoNext') void readAutoNext(orca).then((on) => (seeToggle('auto-jump', on), setAutoNext(on)))
       if (key === 'autoForm') void readAutoForm(orca).then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
+      if (key === 'pauseAll') void readPaused(orca).then(setPaused)
       if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (whenIdle ? undefined : stopIdleChecks()))
       // Tooltips name the keys only while they work.
       if (key === 'shortcuts') repostKeys()
@@ -1681,7 +1863,12 @@ export const makeWorker = (deps: Deps): Worker => {
       void applyConfig().catch((error: unknown) => orca.log(`config: apply failed (${errorText(error)})`))
     })
 
-    void readAutoNext(orca)
+    void readPaused(orca)
+      .then((on) => {
+        pausedOn = on
+        if (on) orca.log('pause: on at start; nothing automatic runs until you resume')
+      })
+      .then(() => readAutoNext(orca))
       .then((on) => (seeToggle('auto-jump', on), refreshAutoItem(on)))
       .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
     void readAutoForm(orca)

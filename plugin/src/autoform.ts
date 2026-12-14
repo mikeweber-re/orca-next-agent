@@ -8,18 +8,26 @@
 // approval ledger never sees it as Mike's answer. Anything this module does not understand is left
 // for Mike (fail closed).
 
-/** The `autoForm` block of `config.json`. The on/off switch is the Orca setting `autoForm`. */
+import type { Hours } from './hours'
+
+/**
+ * The `autoForm` block of `config.json`. The on/off switch is the Orca setting `autoForm`; where it
+ * may answer is the `autoForm` control of each session type (`categories`, src/categories.ts), off
+ * for every type until you turn it on for one.
+ */
 export type AutoFormConfig = {
-  /** Workspace names or ids where forms may be answered, as globs (`*` is any run of characters, any case). Empty: none. */
-  readonly workspaces: readonly string[]
-  /** Workspace names or ids never answered in, even when allowed above (globs too). Default: the office cards. */
-  readonly blockWorkspaces: readonly string[]
   /** Agents whose forms may be answered. */
   readonly agents: readonly string[]
   /** A form where any of these words (or a common form of it) shows anywhere is left for Mike. */
   readonly denyWords: readonly string[]
   /** At most this many answers per hour across all panes. */
   readonly perHour: number
+  /** At most this many answers per hour in one workspace; null: same as `perHour`. */
+  readonly perWorkspaceHour: number | null
+  /** Check forms and log the picks (`dryRun: true`), but answer nothing and type nothing. */
+  readonly dryRun: boolean
+  /** Answer only inside this local window ("09:00" to "18:00"); null: any time. Outside, forms are left (and logged). */
+  readonly activeHours: Hours | null
   /** 0: refuse the form at once with the picks. Above 0: let the form show; if the pane still waits on it after this many minutes, cancel it with Esc and type the picks as one [auto-form] message. */
   readonly delayMinutes: number
   /** The decision log (src/formlog.ts): one JSON line per form auto-form sees. */
@@ -34,12 +42,12 @@ export const DEFAULT_DENY_WORDS: readonly string[] = [
 ]
 
 export const DEFAULT_AUTO_FORM: AutoFormConfig = {
-  workspaces: ['REN-*'],
-  // The office role tabs: OfficeHQ and office-* cards, the office cards renamed in Orca, and alien's home.
-  blockWorkspaces: ['office*', 'Execs', 'Leads', 'Product', 'Secretaries', 'Talent', 'alien/*'],
   agents: ['claude'],
   denyWords: DEFAULT_DENY_WORDS,
   perHour: 10,
+  perWorkspaceHour: null,
+  dryRun: false,
+  activeHours: null,
   delayMinutes: 5,
   log: { enabled: true, path: '~/.orca-next-agent/auto-form.jsonl' }
 }
@@ -140,13 +148,20 @@ const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.tri
 export const globMatch = (glob: string, text: string): boolean =>
   new RegExp(`^${glob.trim().split('*').map(escape).join('.*')}$`, 'i').test(text.trim())
 
-/** Null when forms may be answered there, else why not. An unknown workspace is out. */
-export const outOfScope = (place: Place, config: AutoFormConfig): string | null => {
+/** The pane's session type, as src/categories.ts resolved it. */
+export type PlaceType = { readonly id: string; readonly autoForm: boolean }
+
+/**
+ * Null when forms may be answered there, else why not: the agent must be in `autoForm.agents`, the
+ * workspace known, and the pane's session type must have `autoForm` on. A pane that only the
+ * fallback type holds waits until its workspace name is known (it could still match a type by name).
+ */
+export const outOfScope = (place: Place, config: AutoFormConfig, type: PlaceType): string | null => {
   if (!config.agents.some((a) => same(a, place.agent))) return `agent ${place.agent} not in autoForm.agents`
   const keys = [...(place.workspaceName ? [place.workspaceName] : []), ...place.workspaceIds]
   if (keys.length === 0) return 'workspace unknown'
-  if (config.blockWorkspaces.some((b) => keys.some((k) => globMatch(b, k)))) return `workspace ${place.workspaceName ?? keys[0]} is blocked`
-  if (!config.workspaces.some((w) => keys.some((k) => globMatch(w, k)))) return `workspace ${place.workspaceName ?? keys[0]} not in autoForm.workspaces`
+  if (!type.autoForm) return `session type ${type.id} has autoForm off`
+  if (type.id === 'other' && place.workspaceName === null) return 'workspace name unknown'
   return null
 }
 
@@ -160,20 +175,43 @@ export const formHash = (questions: readonly Question[]): string => {
 
 export const HOUR_MS = 3_600_000
 
-/** What the rate limit remembers: forms answered per terminal, and when each answer was. */
-export type RateState = { readonly seen: ReadonlySet<string>; readonly times: readonly number[] }
+/** What the rate limit remembers: forms answered per terminal, when each answer was, and when per workspace. */
+export type RateState = {
+  readonly seen: ReadonlySet<string>
+  readonly times: readonly number[]
+  readonly byWorkspace?: ReadonlyMap<string, readonly number[]>
+}
 export const NO_RATE: RateState = { seen: new Set(), times: [] }
 
 export type RateVerdict =
   | { readonly ok: true; readonly next: RateState }
-  | { readonly ok: false; readonly why: 'repeat' | 'hourly'; readonly next: RateState }
+  | { readonly ok: false; readonly why: 'repeat' | 'hourly' | 'workspace-hourly'; readonly next: RateState }
 
-/** One answer per (terminal, form); at most `perHour` an hour overall. `next` is the state to keep. */
-export const rateCheck = (state: RateState, key: string, now: number, perHour: number): RateVerdict => {
-  const times = state.times.filter((t) => now - t < HOUR_MS)
-  if (state.seen.has(key)) return { ok: false, why: 'repeat', next: { ...state, times } }
-  if (times.length >= perHour) return { ok: false, why: 'hourly', next: { ...state, times } }
-  return { ok: true, next: { seen: new Set([...state.seen, key]), times: [...times, now] } }
+/** Per-workspace limit: `workspace` names where the form was asked, `perWorkspace` caps it (null: same as `perHour`). */
+export type WorkspaceLimit = { readonly workspace: string | null; readonly perWorkspace: number | null }
+
+/**
+ * One answer per (terminal, form); at most `perHour` an hour overall, and at most `perWorkspace` an
+ * hour in one workspace. `next` is the state to keep.
+ */
+export const rateCheck = (state: RateState, key: string, now: number, perHour: number, limit: WorkspaceLimit = { workspace: null, perWorkspace: null }): RateVerdict => {
+  const recent = (list: readonly number[]): number[] => list.filter((t) => now - t < HOUR_MS)
+  const times = recent(state.times)
+  const byWorkspace = new Map([...(state.byWorkspace ?? new Map<string, readonly number[]>())].map(([k, v]) => [k, recent(v)] as const).filter(([, v]) => v.length > 0))
+  const kept: RateState = { ...state, times, byWorkspace }
+  if (state.seen.has(key)) return { ok: false, why: 'repeat', next: kept }
+  if (times.length >= perHour) return { ok: false, why: 'hourly', next: kept }
+  const cap = limit.perWorkspace ?? perHour
+  const here = limit.workspace === null ? [] : (byWorkspace.get(limit.workspace) ?? [])
+  if (limit.workspace !== null && here.length >= cap) return { ok: false, why: 'workspace-hourly', next: kept }
+  return {
+    ok: true,
+    next: {
+      seen: new Set([...state.seen, key]),
+      times: [...times, now],
+      byWorkspace: limit.workspace === null ? byWorkspace : new Map([...byWorkspace, [limit.workspace, [...here, now]]])
+    }
+  }
 }
 
 const shown = (text: string): string => text.replace(/\s+/g, ' ').trim()

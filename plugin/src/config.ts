@@ -12,6 +12,8 @@ export type GroupBy = (typeof GROUP_BY)[number]
 
 import { ruleProblem, type Rule } from './rules'
 import { DEFAULT_AUTO_FORM, type AutoFormConfig } from './autoform'
+import { checkCategory, checkControls, DEFAULT_CONTROLS, migrateAutoFormScope, type Category, type Controls } from './categories'
+import { hoursProblem, type Hours } from './hours'
 
 /** A quick-answer button: `text` is typed into the agent's terminal, then Enter when `enter`. */
 export type AnswerButton = { readonly label: string; readonly text: string; readonly enter: boolean }
@@ -53,6 +55,8 @@ export type Config = {
     readonly afterMinutes: number
     /** Also notify when the line goes from empty to one agent. */
     readonly onFirst: boolean
+    /** No notifications inside this local window ("22:00" to "07:00" runs past midnight); null: none. */
+    readonly quietHours: Hours | null
   }
   readonly snooze: {
     /** Show the panel's Snooze button. Off: no agent is snoozed. */
@@ -112,6 +116,29 @@ export type Config = {
   }
   /** Where and how auto-form may answer forms (src/autoform.ts). The Orca setting `autoForm` turns it on. */
   readonly autoForm: AutoFormConfig
+  /** Master switch for typing into terminals: answers, feed buttons, approve rules, auto-form's Esc and message. */
+  readonly allowTerminalSend: boolean
+  /** Auto jump and idle pickup timings (src/auto.ts). */
+  readonly autoJump: {
+    /** No focus move for this long before an idle pickup (seconds). */
+    readonly idleQuietSeconds: number
+    /** No idle pickup within this long of the last jump (seconds). */
+    readonly idleCooldownSeconds: number
+    /** How long the answered pane must keep working before auto jump moves on (ms). */
+    readonly debounceMs: number
+    /** No auto jump within this long of the previous jump (ms). */
+    readonly cooldownMs: number
+    /** An armed pane no one answered for this long is let go (minutes). */
+    readonly staleMinutes: number
+  }
+  readonly jump: {
+    /** A second "jump to next" press inside this many ms is ignored. */
+    readonly duplicatePressMs: number
+  }
+  /** Session types, first match wins (src/categories.ts). The built-in `bot` row is always there. */
+  readonly categories: readonly Category[]
+  /** The `other` row: controls for panes no category matches, and the start of every row. */
+  readonly categoryDefaults: Controls
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -119,7 +146,7 @@ export const DEFAULT_CONFIG: Config = {
   statusBar: { needsYou: true, autoJump: true, working: true, idle: true },
   panel: { enabled: true, groupBy: 'workspace' },
   pendingTool: { enabled: true },
-  notify: { enabled: true, afterMinutes: 10, onFirst: false },
+  notify: { enabled: true, afterMinutes: 10, onFirst: false, quietHours: null },
   snooze: { enabled: true, minutes: 10 },
   pin: { enabled: true },
   preview: { enabled: true, lines: 12, cleanup: true },
@@ -145,7 +172,12 @@ export const DEFAULT_CONFIG: Config = {
     approveAnswer: { text: '1', enter: false },
     denyAnswer: { text: '\u001b', enter: false }
   },
-  autoForm: DEFAULT_AUTO_FORM
+  autoForm: DEFAULT_AUTO_FORM,
+  allowTerminalSend: true,
+  autoJump: { idleQuietSeconds: 20, idleCooldownSeconds: 60, debounceMs: 1500, cooldownMs: 3000, staleMinutes: 10 },
+  jump: { duplicatePressMs: 400 },
+  categories: [],
+  categoryDefaults: DEFAULT_CONTROLS
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
@@ -158,6 +190,10 @@ type Leaf =
   | { readonly kind: 'rules' }
   | { readonly kind: 'string' }
   | { readonly kind: 'strings' }
+  | { readonly kind: 'hours' }
+  | { readonly kind: 'intOrNull'; readonly min: number; readonly max: number }
+  | { readonly kind: 'categories' }
+  | { readonly kind: 'controls' }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -169,7 +205,7 @@ const SPEC: Spec = {
   statusBar: { needsYou: bool, autoJump: bool, working: bool, idle: bool },
   panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY } },
   pendingTool: { enabled: bool },
-  notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool },
+  notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool, quietHours: { kind: 'hours' } },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
   pin: { enabled: bool },
   preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 }, cleanup: bool },
@@ -185,14 +221,37 @@ const SPEC: Spec = {
     denyAnswer: typed
   },
   autoForm: {
-    workspaces: { kind: 'strings' },
-    blockWorkspaces: { kind: 'strings' },
     agents: { kind: 'strings' },
     denyWords: { kind: 'strings' },
     perHour: { kind: 'int', min: 0, max: 100 },
+    perWorkspaceHour: { kind: 'intOrNull', min: 0, max: 100 },
     delayMinutes: { kind: 'number', min: 0 },
+    dryRun: bool,
+    activeHours: { kind: 'hours' },
     log: { enabled: bool, path: { kind: 'string' } }
-  }
+  },
+  allowTerminalSend: bool,
+  autoJump: {
+    idleQuietSeconds: { kind: 'int', min: 5, max: 600 },
+    idleCooldownSeconds: { kind: 'int', min: 0, max: 3600 },
+    debounceMs: { kind: 'int', min: 200, max: 10_000 },
+    cooldownMs: { kind: 'int', min: 0, max: 60_000 },
+    staleMinutes: { kind: 'int', min: 1, max: 240 }
+  },
+  jump: { duplicatePressMs: { kind: 'int', min: 0, max: 2000 } },
+  categories: { kind: 'categories' },
+  categoryDefaults: { kind: 'controls' }
+}
+
+/** Every int leaf's range by dotted path, for src/settings-schema.ts to check itself against. */
+export const intRanges = (): ReadonlyMap<string, { min: number; max: number }> => {
+  const walk = (spec: Spec, prefix: string): [string, { min: number; max: number }][] =>
+    Object.entries(spec).flatMap(([key, child]) => {
+      const path = prefix ? `${prefix}.${key}` : key
+      if (!isLeaf(child)) return walk(child, path)
+      return child.kind === 'int' || child.kind === 'intOrNull' ? [[path, { min: child.min, max: child.max }]] : []
+    })
+  return new Map(walk(SPEC, ''))
 }
 
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
@@ -213,7 +272,32 @@ type LeafResult = { readonly value?: unknown; readonly problem?: string | readon
 const isButton = (value: unknown): value is AnswerButton =>
   isObject(value) && typeof value.label === 'string' && value.label !== '' && typeof value.text === 'string' && typeof value.enter === 'boolean'
 
+const clampInt = (leaf: { min: number; max: number }, value: unknown, path: string): LeafResult => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return { problem: `${path}: expected a number, got ${typeName(value)}` }
+  const clamped = Math.min(leaf.max, Math.max(leaf.min, Math.round(value)))
+  return clamped === value ? { value } : { value: clamped, problem: `${path}: ${value} is outside ${leaf.min}..${leaf.max} or not whole; using ${clamped}` }
+}
+
 const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
+  if (leaf.kind === 'hours') {
+    if (value === null) return { value: null }
+    const why = hoursProblem(value)
+    return why ? { problem: `${path}: ${why}` } : { value }
+  }
+  if (leaf.kind === 'intOrNull') return value === null ? { value: null } : clampInt(leaf, value, path)
+  if (leaf.kind === 'categories') {
+    if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
+    const checked = value.map((item, index) => checkCategory(item, `${path}[${index}]`))
+    const ids = checked.flatMap(({ row }) => (row ? [row.id] : []))
+    const dupes = ids.filter((id, i) => ids.indexOf(id) !== i).map((id) => `${path}: id "${id}" is listed twice; the first wins`)
+    const problems = [...checked.flatMap(({ problems }) => problems), ...dupes]
+    const rows = checked.flatMap(({ row }) => (row ? [row] : [])).filter((row, i, all) => all.findIndex((r) => r.id === row.id) === i)
+    return { value: rows, ...(problems.length > 0 ? { problem: problems } : {}) }
+  }
+  if (leaf.kind === 'controls') {
+    const { value: partial, problems } = checkControls(value, path)
+    return { value: { ...DEFAULT_CONTROLS, ...partial }, ...(problems.length > 0 ? { problem: problems } : {}) }
+  }
   if (leaf.kind === 'rules') {
     if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
     const checked = value.map((item, index) => ({ item, problem: ruleProblem(item), index }))
@@ -232,11 +316,7 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
   }
   if (leaf.kind === 'string') return typeof value === 'string' ? { value } : { problem: `${path}: expected a string, got ${typeName(value)}` }
   if (leaf.kind === 'boolean') return typeof value === 'boolean' ? { value } : { problem: `${path}: expected a boolean, got ${typeName(value)}` }
-  if (leaf.kind === 'int') {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return { problem: `${path}: expected a number, got ${typeName(value)}` }
-    const clamped = Math.min(leaf.max, Math.max(leaf.min, Math.round(value)))
-    return clamped === value ? { value } : { value: clamped, problem: `${path}: ${value} is outside ${leaf.min}..${leaf.max} or not whole; using ${clamped}` }
-  }
+  if (leaf.kind === 'int') return clampInt(leaf, value, path)
   if (leaf.kind === 'number') {
     if (typeof value !== 'number' || !Number.isFinite(value)) return { problem: `${path}: expected a number, got ${typeName(value)}` }
     return value >= leaf.min ? { value } : { problem: `${path}: expected at least ${leaf.min}, got ${value}` }
@@ -259,7 +339,7 @@ const merge = (spec: Spec, defaults: Readonly<Record<string, unknown>>, raw: unk
     if (!(key in raw)) return [key, { value: defaults[key], problems: [] }]
     if (isLeaf(child)) {
       const { value, problem } = checkLeaf(child, raw[key], at(key))
-      return [key, { value: value ?? defaults[key], problems: problem === undefined ? [] : [problem].flat() }]
+      return [key, { value: value !== undefined ? value : defaults[key], problems: problem === undefined ? [] : [problem].flat() }]
     }
     return [key, merge(child, defaults[key] as Readonly<Record<string, unknown>>, raw[key], at(key))]
   })
@@ -276,8 +356,37 @@ type ParsedConfigLoose = { readonly value: unknown; readonly problems: readonly 
  * and unknown keys are reported in `problems` and the default stays.
  */
 export const parseConfig = (raw: unknown): ParsedConfig => {
-  const { value, problems } = merge(SPEC, DEFAULT_CONFIG, raw, '')
-  return { config: value as Config, problems }
+  const { raw: current, notes } = migrate(raw)
+  const { value, problems } = merge(SPEC, DEFAULT_CONFIG, current, '')
+  return { config: value as Config, problems: [...notes, ...problems] }
+}
+
+/** The auto-form scope keys before session types (0.9.1 and older). */
+export const LEGACY_SCOPE_KEYS = ['workspaces', 'blockWorkspaces'] as const
+
+const strings = (value: unknown): string[] | null =>
+  Array.isArray(value) && value.every((v) => typeof v === 'string') ? value : null
+
+/**
+ * Old `autoForm.workspaces` / `blockWorkspaces` become category rows when the file has no
+ * `categories` (blocked first, then allowed); with `categories` they are ignored. One note each way.
+ */
+export const migrate = (raw: unknown): { raw: unknown; notes: string[] } => {
+  if (!isObject(raw) || !isObject(raw.autoForm)) return { raw, notes: [] }
+  const form = raw.autoForm
+  if (!LEGACY_SCOPE_KEYS.some((k) => k in form)) return { raw, notes: [] }
+  const rest = Object.fromEntries(Object.entries(form).filter(([k]) => !(LEGACY_SCOPE_KEYS as readonly string[]).includes(k)))
+  if ('categories' in raw) {
+    return { raw: { ...raw, autoForm: rest }, notes: ['autoForm.workspaces/blockWorkspaces: ignored, categories is set (move them into a category)'] }
+  }
+  const allow = strings(form.workspaces)
+  const block = strings(form.blockWorkspaces)
+  const bad = [...(form.workspaces !== undefined && allow === null ? ['autoForm.workspaces: expected an array of strings; ignored'] : []), ...(form.blockWorkspaces !== undefined && block === null ? ['autoForm.blockWorkspaces: expected an array of strings; ignored'] : [])]
+  const rows = migrateAutoFormScope(allow ?? [], block ?? [])
+  return {
+    raw: { ...raw, autoForm: rest, ...(rows.length > 0 ? { categories: rows } : {}) },
+    notes: [...bad, `autoForm.workspaces/blockWorkspaces: read as ${rows.length} category row(s) (${rows.map((r) => r.id).join(', ') || 'none'}); move them into categories`]
+  }
 }
 
 /** Parses the file's text; a JSON syntax error is one problem and every default stays. */

@@ -48,7 +48,39 @@ export const arm = (target: Waiting, key: string, now: number): Armed => ({
   at: now
 })
 
-export const isStale = (armed: Armed, now: number): boolean => now - armed.at > STALE_MS
+/** The timings config.json can tune (`autoJump`). Every field defaults to the constant above it. */
+export type Timing = {
+  readonly debounceMs: number
+  readonly cooldownMs: number
+  readonly staleMs: number
+  readonly idleQuietMs: number
+  readonly idleCooldownMs: number
+}
+
+export const DEFAULT_TIMING: Timing = {
+  debounceMs: DEBOUNCE_MS,
+  cooldownMs: COOLDOWN_MS,
+  staleMs: STALE_MS,
+  idleQuietMs: 20_000,
+  idleCooldownMs: 60_000
+}
+
+/** `autoJump` in config.json as the ms values these functions take. */
+export const timingOf = (c: {
+  readonly idleQuietSeconds: number
+  readonly idleCooldownSeconds: number
+  readonly debounceMs: number
+  readonly cooldownMs: number
+  readonly staleMinutes: number
+}): Timing => ({
+  debounceMs: c.debounceMs,
+  cooldownMs: c.cooldownMs,
+  staleMs: c.staleMinutes * 60_000,
+  idleQuietMs: c.idleQuietSeconds * 1000,
+  idleCooldownMs: c.idleCooldownSeconds * 1000
+})
+
+export const isStale = (armed: Armed, now: number, staleMs: number = STALE_MS): boolean => now - armed.at > staleMs
 
 /** Whether a local status event is about the armed pane. Matches on terminal id or pane key. */
 export const isArmedLocal = (armed: Armed, event: { paneKey: string; terminalId?: string }): boolean =>
@@ -79,16 +111,20 @@ export type FireInput = {
   readonly armed: Armed
   readonly now: number
   readonly lastJumpAt: number
+  readonly timing?: Timing
+  /** pauseAll is on: nothing automatic runs. */
+  readonly paused?: boolean
 }
 
 // NOTE: no workspace check here. Orca reports only the main window's focus (`workspace.readContext`),
 // so a pane jumped to in a popped-out window always looks like "another workspace" and auto jump
 // never fired from one. A real move in the main window still lets go of the pane through `onFocus`.
-export const decideFire = ({ on, armed, now, lastJumpAt }: FireInput): Fire => {
+export const decideFire = ({ on, armed, now, lastJumpAt, timing = DEFAULT_TIMING, paused = false }: FireInput): Fire => {
+  if (paused) return { kind: 'skip', reason: 'paused (pauseAll)' }
   if (!on) return { kind: 'skip', reason: 'auto jump is off' }
-  if (isStale(armed, now)) return { kind: 'skip', reason: 'armed pane is stale' }
+  if (isStale(armed, now, timing.staleMs)) return { kind: 'skip', reason: 'armed pane is stale' }
   const since = now - lastJumpAt
-  return since < COOLDOWN_MS ? { kind: 'wait', ms: COOLDOWN_MS - since } : { kind: 'go' }
+  return since < timing.cooldownMs ? { kind: 'wait', ms: timing.cooldownMs - since } : { kind: 'go' }
 }
 
 /**
@@ -116,10 +152,10 @@ export const onFocus = (
 // no focus move (`workspace.changed`) for a while, and nothing in the focused workspace working or
 // asking. It can still jump while you read or type in a plain shell or editor tab; Orca can't see that.
 
-/** No `workspace.changed` for this long before an idle pickup. */
-export const IDLE_QUIET_MS = 20_000
-/** No idle pickup within this long of the last jump (manual, auto or idle). */
-export const IDLE_COOLDOWN_MS = 60_000
+/** No `workspace.changed` for this long before an idle pickup (default of autoJump.idleQuietSeconds). */
+export const IDLE_QUIET_MS = DEFAULT_TIMING.idleQuietMs
+/** No idle pickup within this long of the last jump (default of autoJump.idleCooldownSeconds). */
+export const IDLE_COOLDOWN_MS = DEFAULT_TIMING.idleCooldownMs
 /** The new pane must still wait this long after it started: skips flickers and forms auto-form answers. */
 export const IDLE_DEBOUNCE_MS = 2_000
 
@@ -137,6 +173,11 @@ export type IdleInput = {
   readonly focusedStates: readonly AgentState[]
   /** The new pane is still in line, asking and not snoozed. */
   readonly stillWaiting: boolean
+  readonly timing?: Timing
+  /** pauseAll is on. */
+  readonly paused?: boolean
+  /** The new pane's session type allows idle pickup (src/categories.ts); absent counts as yes. */
+  readonly typeAllows?: boolean
 }
 
 export type IdlePickup = { kind: 'go'; quietMs: number } | { kind: 'skip'; reason: string }
@@ -145,16 +186,19 @@ const seconds = (ms: number): number => Math.round(ms / 1000)
 
 export const decideIdlePickup = (input: IdleInput): IdlePickup => {
   const { now } = input
+  const timing = input.timing ?? DEFAULT_TIMING
   const skip = (reason: string): IdlePickup => ({ kind: 'skip', reason })
+  if (input.paused) return skip('paused (pauseAll)')
   if (!input.on) return skip('auto jump is off')
   if (!input.whenIdle) return skip('idle pickup is off')
+  if (input.typeAllows === false) return skip('its session type has idlePickup off')
   // A stale armed pane is as good as let go; the jump arms the new one.
-  if (input.armed !== null && !isStale(input.armed, now)) return skip(`${input.armed.key} is armed`)
+  if (input.armed !== null && !isStale(input.armed, now, timing.staleMs)) return skip(`${input.armed.key} is armed`)
   if (!input.stillWaiting) return skip('it no longer waits')
   const quietMs = now - input.lastFocusAt
-  if (quietMs < IDLE_QUIET_MS) return skip(`you moved ${seconds(quietMs)} s ago`)
+  if (quietMs < timing.idleQuietMs) return skip(`you moved ${seconds(quietMs)} s ago`)
   const sinceJump = now - input.lastJumpAt
-  if (sinceJump < IDLE_COOLDOWN_MS) return skip(`last jump ${seconds(sinceJump)} s ago`)
+  if (sinceJump < timing.idleCooldownMs) return skip(`last jump ${seconds(sinceJump)} s ago`)
   if (input.focusedStates.includes('working')) return skip('a pane in front of you is working')
   if (input.focusedStates.some(isAsking)) return skip('a pane in front of you is asking')
   return { kind: 'go', quietMs }

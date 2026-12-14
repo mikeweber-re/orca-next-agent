@@ -4,18 +4,21 @@ import type { PanelRow } from './protocol'
 import type { Waiting } from './queue'
 
 /** One workspace as `workspace.list` (and `project.list`, for the project name) describes it. */
-export type WorkspaceName = { readonly name: string; readonly project: string | null }
+export type WorkspaceName = { readonly name: string; readonly project: string | null; readonly path?: string | null }
 /** Keyed by the `workspace.list` id. */
 export type Names = ReadonlyMap<string, WorkspaceName>
 
-type ListedWorkspace = { readonly id: string; readonly name: string; readonly project?: string | null; readonly projectId?: string | null }
+type ListedWorkspace = { readonly id: string; readonly name: string; readonly project?: string | null; readonly projectId?: string | null; readonly path?: string | null }
 type ListedProject = { readonly id: string; readonly name: string }
 
 /** Builds the name cache. A row without `project` takes its project's name from `project.list` by `projectId`. */
 export const toNames = (workspaces: readonly ListedWorkspace[], projects: readonly ListedProject[] = []): Names => {
   const projectName = new Map(projects.map((p) => [p.id, p.name]))
   return new Map(
-    workspaces.map((w) => [w.id, { name: w.name, project: w.project ?? (w.projectId ? projectName.get(w.projectId) : undefined) ?? null }])
+    workspaces.map((w) => [
+      w.id,
+      { name: w.name, project: w.project ?? (w.projectId ? projectName.get(w.projectId) : undefined) ?? null, ...(w.path ? { path: w.path } : {}) }
+    ])
   )
 }
 

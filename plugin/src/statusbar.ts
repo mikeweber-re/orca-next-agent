@@ -9,10 +9,11 @@ export const NEEDS_ID = 'needs-you'
 export const WORKING_ID = 'working'
 export const IDLE_ID = 'idle'
 export const FORM_ID = 'auto-form'
+export const BOTS_ID = 'bots'
 
 type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 /** From Orca's fixed set. `next` draws a chevron-right, `pause` two bars, `check` a tick. */
-type Icon = 'next' | 'pause' | 'bell' | 'activity' | 'check' | 'file-text'
+type Icon = 'next' | 'pause' | 'bell' | 'activity' | 'check' | 'file-text' | 'bot'
 
 export type StatusItem = {
   readonly id: string
@@ -42,6 +43,12 @@ export type StatusInput = {
   readonly keys: KeyHints | null
   /** Which items config.json shows. */
   readonly show: { readonly needsYou: boolean; readonly autoJump: boolean; readonly working: boolean; readonly idle: boolean }
+  /** pauseAll is on: the Auto item says Paused (amber), and a click resumes. */
+  readonly paused?: boolean
+  /** Panes in session types with `statusItem` on; null when no type has it, so the item never shows. */
+  readonly bots?: readonly Named[] | null
+  /** Waiting panes a session type keeps out of the line; the needs-you hover says "+N hidden". */
+  readonly hidden?: number
 }
 
 /** Orca caps tooltips at 256 characters, one line. */
@@ -62,9 +69,9 @@ export const byProvider = (panes: readonly Named[]): string => {
 const toggleTip = (what: string, on: boolean, key: string | null): string =>
   withKey(`${what} ${on ? 'on. Click to stop' : 'off. Click to start'}`, key)
 
-/** The three count items, then Auto, in status bar order. A count of 0 hides its item. */
-export const statusItems = ({ counts, autoOn, keys, show }: StatusInput): readonly StatusItem[] => {
-  const blocked = counts.blocked > 0 ? ` (${counts.blocked} blocked)` : ''
+/** The three count items, Auto, then Bots. A count of 0 hides its item. */
+export const statusItems = ({ counts, autoOn, keys, show, paused = false, bots = null, hidden = 0 }: StatusInput): readonly StatusItem[] => {
+  const blocked = (counts.blocked > 0 ? ` (${counts.blocked} blocked)` : '') + (hidden > 0 ? ` +${hidden} hidden` : '')
   const split = byProvider(counts.working)
   return [
     {
@@ -91,13 +98,24 @@ export const statusItems = ({ counts, autoOn, keys, show }: StatusInput): readon
       tooltip: `Idle ${counts.idle.length}`,
       visible: show.idle && counts.idle.length > 0
     },
+    paused
+      ? { id: AUTO_ID, text: 'Paused', icon: 'pause', tone: 'warning', tooltip: 'Paused: no auto jump, idle pickup, auto-form or approve rules. Click to resume', visible: true }
+      : {
+          id: AUTO_ID,
+          text: 'Auto',
+          icon: autoOn ? 'next' : 'pause',
+          tone: autoOn ? 'success' : 'neutral',
+          tooltip: toggleTip('Auto jump', autoOn, keys?.toggleAuto ?? null),
+          visible: show.autoJump
+        },
+    // Sent last; the manifest order puts it after Idle on the bar.
     {
-      id: AUTO_ID,
-      text: 'Auto',
-      icon: autoOn ? 'next' : 'pause',
-      tone: autoOn ? 'success' : 'neutral',
-      tooltip: toggleTip('Auto jump', autoOn, keys?.toggleAuto ?? null),
-      visible: show.autoJump
+      id: BOTS_ID,
+      text: String(bots?.length ?? 0),
+      icon: 'bot',
+      tone: 'neutral',
+      tooltip: `Bots ${bots?.length ?? 0}${bots && bots.length > 0 ? ` (${byProvider(bots)})` : ''}`,
+      visible: bots !== null && bots.length > 0
     }
   ]
 }
