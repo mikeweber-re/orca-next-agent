@@ -28,18 +28,22 @@ when the line or the feed changes.
 
 One list, top to bottom:
 
-- A bar with "Jump to next" (what the shortcut does), the Auto jump switch, and "N need you".
+- A bar with "Jump to next" (what the shortcut does, a filled accent button), the Auto switch,
+  and an amber "N need you" badge.
 - A warning box when the last action did not work (a jump, an answer, a hold), with a dismiss
   button. It also clears when the next action works.
 - A "Stalled" warning box when an agent's terminal closed while it waited (see Stalled agents).
 - The cards, one per agent, in jump order, grouped (see below). Grey placeholder cards show
   until the worker first answers.
-- Collapsed sections: Snoozed, Resolved (see Approve, Deny and Resolved), Today (see Wait-time
-  stats), and View (the Group by menu).
+- Collapsed sections: Snoozed, Resolved (see Approve, Deny and Resolved), and More (Today's
+  wait-time stats, then the Group by menu).
 
-Each card is compact: title, workspace (or "on <host>"), a state badge (blocked in red, waiting
-in amber, done in grey), a "★ pinned" badge, the wait time, Jump, and an open button. A closed
-card shows the pending tool call on one line. One card is open at a time: the top one, until you
+Each card is a bordered box. Its first row holds the title, a state badge (blocked in red,
+waiting in amber, done in grey), a "★ pinned" badge, the wait time, Jump, and an open button.
+Jump is the only filled accent button on a card; the top card's (the one "Jump to next" picks
+first) is bigger. A second, muted line shows the workspace (or "on <host>") when the list is not
+grouped by workspace (the group header already says it), and on a closed card the pending tool
+call as code, so a closed card takes one or two lines. One card is open at a time: the top one, until you
 open another (opening one closes the last; the open button on the open card closes it). If the
 card you opened leaves the line, the top card opens again. Only the open card shows the pending
 call, what the agent asks, the answer buttons, the refresh, pin and snooze icons, and the reply
@@ -73,7 +77,7 @@ fixed height that scrolls.
 The panel groups the line (since 0.5.9): one section per workspace by default, with a header and
 its count, or one per project (repository or folder), or one flat list. Inside a section agents
 keep their jump order; sections come in the order of their oldest waiting agent. The Group by menu
-in the panel's collapsed View section changes `panel.groupBy` in the config file: the panel sends the worker
+in the panel's collapsed More section changes `panel.groupBy` in the config file: the panel sends the worker
 a `config.set` request with only that key, and the worker writes it into `config.json`, keeping
 the rest of the file as you wrote it. A value `parseConfig` rejects, or a file that is not valid
 JSON, leaves the file alone and the panel says why. Names come from host `workspace.list` (its
@@ -231,7 +235,8 @@ armed pane and its timer.
 ## Pending tool call
 
 Each panel card shows the tool call its agent is waiting to run, for example
-"Wants to run Bash `git push --force`": on one line on a closed card, as code on the open one. The worker hears it from Orca's
+`Bash git push --force`: as inline code on a closed card, as a code block on the open one (with
+a muted "Wants to run" caption only when the agent's prompt shows under it). The worker hears it from Orca's
 `agent.tool.before` hook and keeps one call per terminal. The hook only observes: it always
 passes the call on unchanged, at once, and never denies or edits one. The call leaves the row on
 `agent.tool.after` for the same terminal (and the same call id when both have one), or when the
@@ -391,7 +396,7 @@ and duration in milliseconds.
 - A day keeps at most 500 waits; past that the oldest of that day drop. Days older than
   `stats.days` (default 7, today included) are deleted after each write.
 - Waits still open when the worker stops are not recorded.
-- The panel's "Today" section (collapsed) shows the number of waits that ended today, the average
+- The "Today" part of the panel's collapsed More section shows the number of waits that ended today, the average
   and longest wait, and the 3 agents that waited longest in total. It reads storage itself and
   updates when today's key changes; just after midnight it shows yesterday until the next wait
   ends.

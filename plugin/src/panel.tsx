@@ -2,9 +2,9 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
-  Card,
   Code,
   CodeView,
   Collapsible,
@@ -116,6 +116,9 @@ const STATE_TONE: Record<PanelRow['state'], Tone> = { blocked: 'danger', waiting
 /** Where the agent runs: its paired host, else its workspace. */
 const placeOf = (row: PanelRow): string | undefined => (row.host ? `on ${row.host}` : row.workspace)
 
+/** Grouped by workspace, the group header already names the place (workspace, else paired host), so the card does not. */
+const cardPlace = (row: PanelRow, groupBy: GroupBy): string | undefined => (groupBy === 'workspace' ? undefined : placeOf(row))
+
 const needYou = (count: number): string => `${count} need${count === 1 ? 's' : ''} you`
 
 const GROUP_LABEL: Record<GroupBy, string> = { none: 'No groups', workspace: 'Workspace', project: 'Project' }
@@ -174,6 +177,8 @@ type CardContext = {
   /** Its feed item, when the feed is on and has it. */
   readonly item: FeedItem | undefined
   readonly isOpen: boolean
+  /** First in line: the one "Jump to next" picks first. Its Jump is the biggest button. */
+  readonly isTop: boolean
   readonly full: boolean
   readonly now: number
 }
@@ -245,25 +250,21 @@ const cardBody = (row: PanelRow, context: CardContext) => {
   const { config } = context
   const buttons = answerButtons(row, context)
   const showReply = config.answers.enabled && config.answers.reply && !row.host && (context.item?.local ?? true)
+  const prompt = config.preview.enabled ? promptBody(row, config.preview.cleanup, context.full) : null
   return (
-    <Stack gap="sm">
-      {row.pending &&
-        (row.pendingFull ? (
-          <Stack gap="xs">
+    <Stack gap="xs">
+      {row.pending && (
+        <Stack gap="xs">
+          {/* A caption only when the prompt below could be mistaken for the call. */}
+          {prompt !== null && (
             <Text size="xs" muted>
               Wants to run
             </Text>
-            <Code block>{row.pendingFull}</Code>
-          </Stack>
-        ) : (
-          <Row gap="xs" align="center" wrap>
-            <Text size="xs" muted>
-              Wants to run
-            </Text>
-            <Code>{row.pending}</Code>
-          </Row>
-        ))}
-      {config.preview.enabled && promptBody(row, config.preview.cleanup, context.full)}
+          )}
+          {row.pendingFull ? <Code block>{row.pendingFull}</Code> : <Code>{row.pending}</Code>}
+        </Stack>
+      )}
+      {prompt}
       <Row justify="between" align="center" wrap>
         <Row gap="xs" wrap>
           {buttons}
@@ -286,45 +287,61 @@ const cardBody = (row: PanelRow, context: CardContext) => {
 }
 
 /**
- * One agent in line. Closed: title, place, state, pin, wait and Jump, plus the pending call on one
- * line. Open (one card at a time): also what it asks, the buttons and the reply box. A card, not a
- * pressable ListItem, since a pressable row cannot hold the buttons.
+ * One agent in line, in a bordered box. Closed: one row with the title, state, pin, wait and Jump,
+ * then (when there is one) a muted line with the place and the pending call. Open (one card at a
+ * time): also what it asks, the buttons and the reply box. A box, not a pressable ListItem, since a
+ * pressable row cannot hold the buttons. Jump is the only filled accent button on a card.
  */
 const agentCard = (row: PanelRow, context: CardContext) => {
-  const { isOpen, now, config } = context
+  const { isOpen, isTop, now, config } = context
   const late = config.notify.enabled && now - row.since >= config.notify.afterMinutes * 60_000
-  const place = placeOf(row)
+  const place = cardPlace(row, config.panel.groupBy)
+  const pendingLine = !isOpen && row.pending
   return (
-    <Card key={row.key} title={row.title} {...(place ? { description: place } : {})}>
-      <Stack gap="sm">
-        <Row justify="between" align="center" wrap>
-          <Row gap="xs" align="center">
-            <Badge tone={STATE_TONE[row.state]}>{row.state}</Badge>
-            {row.pinned && <Badge tone="accent">★ pinned</Badge>}
-            <RelativeTime at={row.since} format="short" {...(late ? { tone: 'warning' as const } : { muted: true })} />
-          </Row>
-          <Row gap="xs" align="center">
-            <Button key={`jump:${row.key}`} size="sm" icon="next" tooltip={`Jump to ${row.title}`} onPress={() => jumpTo(row.key)}>
-              Jump
-            </Button>
-            <IconButton
-              key={`open:${row.key}`}
-              icon={isOpen ? 'collapse' : 'expand'}
-              size="sm"
-              variant="ghost"
-              label={isOpen ? `Close ${row.title}` : `Open ${row.title}`}
-              onPress={() => set(open, isOpen ? { kind: 'none' } : { kind: 'picked', key: row.key })}
-            />
-          </Row>
-        </Row>
-        {!isOpen && row.pending && (
-          <Text size="xs" muted truncate>
-            {`Wants to run ${row.pending}`}
+    <Box key={row.key} border radius="md" padding="sm" background="card" gap="xs">
+      <Row justify="between" align="center" wrap>
+        <Row gap="xs" align="center" wrap>
+          <Text weight="semibold" truncate>
+            {row.title}
           </Text>
-        )}
-        {isOpen && cardBody(row, context)}
-      </Stack>
-    </Card>
+          <Badge tone={STATE_TONE[row.state]}>{row.state}</Badge>
+          {row.pinned && <Badge tone="accent">★ pinned</Badge>}
+          <RelativeTime at={row.since} format="short" {...(late ? { tone: 'warning' as const } : { muted: true })} />
+        </Row>
+        <Row gap="xs" align="center">
+          <Button
+            key={`jump:${row.key}`}
+            size={isTop ? 'md' : 'sm'}
+            tone="accent"
+            variant="solid"
+            icon="next"
+            tooltip={`Jump to ${row.title}`}
+            onPress={() => jumpTo(row.key)}
+          >
+            Jump
+          </Button>
+          <IconButton
+            key={`open:${row.key}`}
+            icon={isOpen ? 'collapse' : 'expand'}
+            size="sm"
+            variant="ghost"
+            label={isOpen ? `Close ${row.title}` : `Open ${row.title}`}
+            onPress={() => set(open, isOpen ? { kind: 'none' } : { kind: 'picked', key: row.key })}
+          />
+        </Row>
+      </Row>
+      {(place || pendingLine) && (
+        <Row gap="xs" align="center">
+          {place && (
+            <Text size="xs" muted truncate>
+              {place}
+            </Text>
+          )}
+          {pendingLine && <Code>{row.pending}</Code>}
+        </Row>
+      )}
+      {isOpen && cardBody(row, context)}
+    </Box>
   )
 }
 
@@ -425,7 +442,10 @@ const Note = ({ message }: { message: string | null }) =>
   )
 
 const Today = ({ stats }: { stats: DayStats | null }) => (
-  <Collapsible title="Today" defaultOpen={false}>
+  <Stack gap="xs">
+    <Text size="sm" weight="semibold">
+      Today
+    </Text>
     {stats === null ? (
       <Skeleton shape="text" lines={3} label="Loading today's waits" />
     ) : stats.count === 0 ? (
@@ -442,12 +462,16 @@ const Today = ({ stats }: { stats: DayStats | null }) => (
         <KeyValue label="Waited longest in total" items={stats.top.map((a) => ({ label: a.title, value: formatDuration(a.totalMs) }))} />
       </Stack>
     )}
-  </Collapsible>
+  </Stack>
 )
 
-const View = ({ groupBy }: { groupBy: GroupBy }) => (
-  <Collapsible title="View" defaultOpen={false}>
-    <Select label="Group by" value={groupBy} options={GROUP_BY.map((value) => ({ value, label: GROUP_LABEL[value] }))} onChange={setGroupBy} />
+/** Today's stats (when on), then Group by, folded into one section. */
+const More = ({ groupBy, stats }: { groupBy: GroupBy; stats: DayStats | null | false }) => (
+  <Collapsible title="More" defaultOpen={false}>
+    <Stack gap="sm">
+      {stats !== false && <Today stats={stats} />}
+      <Select label="Group by" value={groupBy} options={GROUP_BY.map((value) => ({ value, label: GROUP_LABEL[value] }))} onChange={setGroupBy} />
+    </Stack>
   </Collapsible>
 )
 
@@ -479,17 +503,19 @@ export default function Panel() {
   const openNow = openKey(read(open), groups.flatMap((group) => group.rows.map((row) => row.key)))
   const full = read(fullPrompt)
   const now = Date.now()
-  const card = (row: PanelRow) => agentCard(row, { config: current, item: items.get(row.key), isOpen: row.key === openNow, full: full[row.key] === true, now })
+  const top = list?.[0]?.key
+  const card = (row: PanelRow) =>
+    agentCard(row, { config: current, item: items.get(row.key), isOpen: row.key === openNow, isTop: row.key === top, full: full[row.key] === true, now })
   return (
-    <Stack gap="md">
-      <Row justify="between" align="center" wrap>
+    <Stack gap="sm">
+      <Row gap="sm" align="center" wrap>
         <Toolbar label="Next Agent controls" gap="sm">
-          <Button size="sm" icon="next" disabled={!list?.length} onPress={() => plugin.request('queue.next').then(showResult)}>
+          <Button size="md" tone="accent" variant="solid" icon="next" disabled={!list?.length} onPress={() => plugin.request('queue.next').then(showResult)}>
             Jump to next
           </Button>
-          <Switch label="Auto jump" checked={read(auto)} onChange={(on) => void settings.set('autoNext', on)} />
+          <Switch label="Auto" checked={read(auto)} onChange={(on) => void settings.set('autoNext', on)} />
         </Toolbar>
-        {list !== null && <Text weight="semibold">{needYou(list.length)}</Text>}
+        {list !== null && <Badge tone={list.length > 0 ? 'warning' : 'neutral'}>{needYou(list.length)}</Badge>}
       </Row>
       <Note message={read(note)} />
       <Stalled lost={read(stalled)} />
@@ -501,14 +527,13 @@ export default function Panel() {
         groups.map((group) => (
           <Stack key={group.key} gap="xs">
             {panel.groupBy !== 'none' && <Text size="sm" weight="semibold">{`${group.label} (${group.rows.length})`}</Text>}
-            <Stack gap="sm">{group.rows.map(card)}</Stack>
+            <Stack gap="xs">{group.rows.map(card)}</Stack>
           </Stack>
         ))
       )}
       <Snoozed rows={snooze.enabled ? (inLine?.snoozed ?? []) : []} />
       <Resolved entries={resolvedEntries(shownFeed?.history ?? [], inLine?.autoApproved ?? [])} />
-      {stats.enabled && <Today stats={read(today)} />}
-      <View groupBy={panel.groupBy} />
+      <More groupBy={panel.groupBy} stats={stats.enabled ? read(today) : false} />
     </Stack>
   )
 }

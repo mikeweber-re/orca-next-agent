@@ -26,13 +26,25 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump from 
     }
   })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: '2 need you' }))
-  assert.equal(view.find({ testId: 'a' })?.props.description, 'api')
-  assert.equal(view.find({ testId: 'b' })?.props.description, 'on runtime:ffdell')
+  // The count is a warning badge next to the controls.
+  assert.equal(view.find({ type: 'Badge', text: '2 need you' })?.props.tone, 'warning')
+  // Grouped by workspace: the group header names the place, so the cards do not.
+  assert.ok(view.find({ text: 'api (1)' }))
+  assert.equal(view.findAll({ type: 'Text', text: 'api' }).length, 0)
+  assert.equal(view.find({ type: 'Box', testId: 'a' })?.props.border, true)
   // The state is a badge, and the pending call is code on its own line.
   assert.equal(view.find({ type: 'Badge', text: 'blocked' })?.props.tone, 'danger')
   assert.equal(view.find({ type: 'Badge', text: 'waiting' })?.props.tone, 'warning')
   assert.ok(view.find({ type: 'Code', text: 'Bash `git push --force`' }))
+  // Jump to next and every card's Jump are filled accent; the top card's is the biggest.
+  assert.deepEqual(
+    [view.find({ text: 'Jump to next' })?.props, view.find({ testId: 'jump:a' })?.props, view.find({ testId: 'jump:b' })?.props].map((p) => [p?.tone, p?.variant, p?.size]),
+    [
+      ['accent', 'solid', 'md'],
+      ['accent', 'solid', 'md'],
+      ['accent', 'solid', 'sm']
+    ]
+  )
 
   await view.press({ testId: 'jump:a' })
   await view.press({ testId: 'jump:b' })
@@ -45,9 +57,9 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump from 
 
   await view.post('queue.changed', { rows: [], snoozed: [] })
   assert.ok(view.find({ text: 'No agent needs you' }))
-  assert.ok(view.find({ text: '0 need you' }))
+  assert.equal(view.find({ type: 'Badge', text: '0 need you' })?.props.tone, 'neutral')
 
-  await view.toggle({ label: 'Auto jump' })
+  await view.toggle({ label: 'Auto' })
   assert.equal(host.data().settings.autoNext, true)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
@@ -98,8 +110,9 @@ test('only one card is open: the top one first, then the one picked; closed card
   assert.deepEqual(openCards(), ['a asks'])
   assert.equal(view.findAll({ type: 'Input' }).length, 1)
   assert.ok(view.find({ label: 'Reply to a' }))
-  // A closed card shows its pending call as one muted line.
-  assert.ok(view.find({ text: 'Wants to run Bash `ls`' }))
+  // A closed card shows its pending call as inline code under the title row, without a label.
+  assert.ok(view.find({ type: 'Code', text: 'Bash `ls`' }))
+  assert.equal(view.find({ text: /Wants to run/ }), null)
 
   await view.press({ label: 'Open b' })
   assert.deepEqual(openCards(), ['b asks'])
@@ -279,7 +292,7 @@ test('the open card shows its terminal preview, a refresh re-reads it, and previ
   await view.unmount()
 })
 
-test('the collapsed Today section sums the waits that ended today, and goes away with stats.enabled false', async () => {
+test('Today sits in the collapsed More section, sums the waits that ended today, and goes away with stats.enabled false', async () => {
   const now = Date.now()
   const key = storageKey(now)
   const wait = (title: string, duration: number) => ({ title, workspace: 'w', state: 'waiting', start: now - duration, end: now, duration })
@@ -289,9 +302,10 @@ test('the collapsed Today section sums the waits that ended today, and goes away
   })
   const view = await mount(panel, { host })
   await view.settled()
-  assert.equal(view.find({ type: 'Collapsible', label: 'Today' })?.props.defaultOpen, false)
+  assert.equal(view.find({ type: 'Collapsible', label: 'More' })?.props.defaultOpen, false)
   assert.equal(view.find({ type: 'KeyValue' }), null)
-  await view.toggle({ type: 'Collapsible', label: 'Today' })
+  await view.toggle({ type: 'Collapsible', label: 'More' })
+  assert.ok(view.find({ text: 'Today' }))
   assert.deepEqual(view.find({ type: 'KeyValue' })?.props.items, [
     { label: 'Waits', value: 3 },
     { label: 'Average wait', value: '2m 0s' },
@@ -303,7 +317,10 @@ test('the collapsed Today section sums the waits that ended today, and goes away
   ])
 
   await view.post('config.changed', { ...DEFAULT_CONFIG, stats: { enabled: false, days: 7 } })
-  assert.equal(view.find({ type: 'Collapsible', label: 'Today' }), null)
+  assert.equal(view.find({ text: 'Today' }), null)
+  assert.equal(view.find({ type: 'KeyValue' }), null)
+  // More still holds Group by.
+  assert.ok(view.find({ label: 'Group by' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -343,7 +360,7 @@ test('stalled agents show in a callout at the top with Resume (when the agent is
   await view.unmount()
 })
 
-test('groups the line by workspace with a count each, and the Group by menu under View asks the worker to save the choice', async () => {
+test('groups the line by workspace with a count each, and the Group by menu under More asks the worker to save the choice', async () => {
   const patches: unknown[] = []
   const grouped = (groupBy: 'none' | 'workspace' | 'project') => ({ ...DEFAULT_CONFIG, panel: { enabled: true, groupBy } })
   const host = mockHost({
@@ -367,13 +384,18 @@ test('groups the line by workspace with a count each, and the Group by menu unde
   assert.ok(view.find({ text: 'api (2)' }))
   assert.ok(view.find({ testId: 'c' }))
 
-  // Group by sits in the collapsed View section.
+  // Grouped by workspace, cards leave the workspace out.
+  assert.equal(view.find({ type: 'Text', text: 'api' }), null)
+  // Group by sits in the collapsed More section.
   assert.equal(view.find({ label: 'Group by' }), null)
-  await view.toggle({ type: 'Collapsible', label: 'View' })
+  await view.toggle({ type: 'Collapsible', label: 'More' })
   await view.select({ label: 'Group by' }, 'project')
   assert.deepEqual(patches, [{ panel: { groupBy: 'project' } }])
   assert.ok(view.find({ text: 'orca (3)' }))
   assert.equal(view.find({ text: 'api (2)' }), null)
+  // Grouped by project, each card names its workspace in a muted line.
+  assert.equal(view.findAll({ type: 'Text', text: 'api' }).length, 2)
+  assert.equal(view.find({ type: 'Text', text: 'web' })?.props.muted, true)
 
   await view.select({ label: 'Group by' }, 'none')
   assert.ok(view.find({ text: 'config.json is not valid JSON, so it was left alone' }))
@@ -462,7 +484,7 @@ test('one list: a local permission card gets Approve and Deny (plus answers they
   await view.settled()
   // No tabs: each agent shows once.
   assert.equal(view.find({ type: 'Tabs' }), null)
-  assert.equal(view.findAll({ type: 'Card' }).length, 3)
+  assert.equal(view.findAll({ type: 'Box' }).length, 3)
   assert.ok(view.find({ testId: 'approve:t_old' }))
   assert.ok(view.find({ testId: 'deny:t_old' }))
   // Yes and No type what Approve and Deny type, so only "Yes, always" stays.
@@ -559,6 +581,27 @@ test('feed.enabled false: no Approve, Deny or Resolved, the answer buttons inste
   assert.equal(view.find({ type: 'Collapsible', label: /^Resolved/ }), null)
   await view.type({ label: 'Reply to Auth fix' }, 'wait', { submit: true })
   assert.deepEqual(answers, ['t_old "wait" true undefined'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('the open card shows the call as a code block, captioned only when a prompt sits under it', async () => {
+  const call = { pending: 'Bash `git push`', pendingFull: 'git push origin main' }
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a', { ...call, preview: 'Push it?' })], snoozed: [] },
+      'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
+      'feed.get': EMPTY_FEED,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ type: 'Code', text: 'git push origin main' })?.props.block)
+  assert.ok(view.find({ text: 'Wants to run' }))
+  await view.post('config.changed', { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const }, preview: { ...DEFAULT_CONFIG.preview, enabled: false } })
+  assert.ok(view.find({ type: 'Code', text: 'git push origin main' }))
+  assert.equal(view.find({ text: 'Wants to run' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
