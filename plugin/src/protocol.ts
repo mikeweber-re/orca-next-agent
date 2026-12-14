@@ -1,4 +1,4 @@
-// The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
+// The panel <-> worker contract, declared once: src/html/ (the panel) and src/worker.ts both read it.
 import type { Config, ConfigPatch } from './config'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'

@@ -1,5 +1,5 @@
 // Wait-time stats: every finished wait (a pane entering the line until it leaves it), stored per day,
-// and today's summary for the panel. Pure: no Orca calls (src/worker.ts writes, src/panel.tsx reads).
+// and today's summary for the panel. Pure: no Orca calls (src/worker.ts writes, src/html/panel.ts reads).
 import { entryKey, type Queue, type Waiting } from './queue'
 
 /** One finished wait. Plain JSON, as it sits in `orca.storage`. */

@@ -22,40 +22,58 @@ any; their provider comes from the host's agent list. Orca has no way for a plug
 panel, so the count items do nothing when clicked.
 
 The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
-jump order, with how long each has waited and the paired host for remote panes. Press a card's
-Jump button to jump to that agent. `src/panel.tsx` draws it; `src/protocol.ts` types the worker
-requests it makes (`queue.get`, `queue.jump`, `queue.next`, `queue.hold`, `queue.answer`,
-`preview.refresh`, `feed.get`) and the `queue.changed` and `feed.changed` posts the worker sends
-when the line or the feed changes.
+jump order, with how long each has waited and the paired host for remote panes. Since 0.9.0 it is
+an HTML panel (`"ui": "html"`) in Orca's sandboxed frame, drawn with Preact and htm vendored as
+plain ES modules in `src/html/vendor/` (no build step, no network). `src/html/panel.ts` is the
+frame entry; `src/html/view.ts` and `src/html/settings-view.ts` are the components;
+`src/html/state.ts`, `model.ts`, `actions.ts` and `settings.ts` hold every rule as pure code with
+node tests. `src/protocol.ts` types the worker requests and posts.
 
-### Panel layout (since 0.6.0)
+### Panel layout (since 0.9.0)
 
-One list, top to bottom:
+Orange on black inside the panel only (a warm light variant when Orca is light); Orca's own theme
+is untouched. One list, top to bottom:
 
-- A bar with "Jump to next" (what the shortcut does, a filled accent button), the Auto switch,
-  and an amber "N need you" badge.
-- A warning box when the last action did not work (a jump, an answer, a hold), with a dismiss
-  button. It also clears when the next action works.
-- A "Stalled" warning box when an agent's terminal closed while it waited (see Stalled agents).
-- The cards, one per agent, in jump order, grouped (see below). Grey placeholder cards show
-  until the worker first answers.
-- Collapsed sections: Snoozed, Resolved (see Approve, Deny and Resolved), and More (Today's
-  wait-time stats, then the Group by menu).
+- A bar: the brand, a "N need you" badge, the Auto switch, "Jump to next" (filled orange), and a
+  gear that opens the settings view. Narrow sidebars drop the brand, then the badge.
+- A warning box when the last action did not work, with Dismiss.
+- A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
+- Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker
+  first answers.
+- Folded sections, each with its count: Working, Idle (panes not in line, with Jump), Snoozed,
+  Resolved, and More (today's wait-time stats, then Group by).
 
-Each card is a bordered box. Its first row holds the title, a state badge (blocked in red,
-waiting in amber, done in grey), a "★ pinned" badge, the wait time, Jump, and an open button.
-Jump is the only filled accent button on a card; the top card's (the one "Jump to next" picks
-first) is bigger. A second, muted line shows the workspace (or "on <host>") when the list is not
-grouped by workspace (the group header already says it), and on a closed card the pending tool
-call as code, so a closed card takes one or two lines. One card is open at a time: the top one, until you
-open another (opening one closes the last; the open button on the open card closes it). If the
-card you opened leaves the line, the top card opens again. Only the open card shows the pending
-call, what the agent asks, the answer buttons, the refresh, pin and snooze icons, and the reply
-box. The wait time turns amber once it passes `notify.afterMinutes` (10 by default), whether or
-not notifications are on; it is checked each time the panel redraws.
+Every row is one line that never wraps, at the sidebar's usual ~300 px and narrower: state dot,
+title (cut with an ellipsis; the full title is in its tooltip and label), state, wait time, Jump,
+and a chevron. Only the title shrinks. The top row's Jump is the filled one. Under a closed row a
+muted line shows the place (when not grouped by workspace) and, for a question form, its first
+question; for any other call, the pending call. Group headers are one line with the count always
+shown. Hovering (or focusing) a closed row shows a card with the workspace, project, host, the
+pending call and the last message; near the panel's bottom it opens upward.
 
-Before 0.6.0 the panel had two tabs, Feed and Line, that showed the same agents twice. They are
-one list now: a permission request's card has the Approve and Deny buttons the Feed tab had.
+Every card and every folded section starts closed each time the panel opens. Click a row (or its
+chevron, or press Space) to open its card; one is open at a time. The open card shows the pending
+call, what the agent asks (Show all for long ones), the answer buttons, refresh, pin and snooze,
+and the reply box. The wait time turns amber past `notify.afterMinutes`.
+
+Keys inside the panel: Up and Down (Home, End) move between rows, Enter jumps, Space or Left and
+Right open and close. Orca's shortcuts do not reach a frame that has focus, so the panel runs the
+three shortcut keys in use (see Shortcuts) itself while it has focus.
+
+### Settings view (since 0.9.0)
+
+The gear opens settings inside the panel; the back arrow returns to the line. Groups (all closed
+when the view opens): Jumping, Auto-form, Notifications, Panel, Status bar, Shortcuts, Files. Orca
+settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`) are written with
+`orca.settings.set`; config.json options go through the worker's `config.set`, which keeps the rest
+of the file. Answer buttons and rules stay in config.json. Shortcuts lists the key each command uses
+now; Orca has no action a plugin can run to open its settings, so it names Orca Settings >
+Shortcuts. Files opens config.json, the jump log and the auto-form log in Orca's editor
+(`files.open` in the worker, `editor.open` in the focused workspace); when Orca will not open one,
+the path shows with a Copy button.
+
+Before 0.9.0 the panel was a components panel (`src/panel.tsx`); 0.8.1 to 0.8.4 shipped the HTML
+panel beside it as "Next Agent (HTML preview)".
 
 ### Terminal preview (since 0.5.6)
 

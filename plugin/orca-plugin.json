@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.8.4",
+  "version": "0.9.0",
   "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {
@@ -128,13 +128,6 @@
         "id": "queue",
         "title": "Next Agent",
         "icon": "agent",
-        "entry": "src/panel.tsx",
-        "ui": "components"
-      },
-      {
-        "id": "queue-html",
-        "title": "Next Agent (HTML preview)",
-        "icon": "bot",
         "entry": "src/html/panel.ts",
         "ui": "html"
       }

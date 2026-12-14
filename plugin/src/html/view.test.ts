@@ -305,9 +305,9 @@ test('the orange and black palette is scoped to the frame and has a light varian
   assert.ok(PANEL_CSS.includes('var(--orca-font-sans'))
 })
 
-test('the manifest lists the HTML panel beside the kit panel (until the kit panel goes)', () => {
+test('the manifest has one panel, queue, and it is this HTML panel', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')) as {
     contributes: { panels: { id: string; ui: string; entry: string }[] }
   }
-  assert.deepEqual(manifest.contributes.panels.map((p) => [p.id, p.ui, p.entry]), [['queue', 'components', 'src/panel.tsx'], ['queue-html', 'html', 'src/html/panel.ts']])
+  assert.deepEqual(manifest.contributes.panels.map((p) => [p.id, p.ui, p.entry]), [['queue', 'html', 'src/html/panel.ts']])
 })

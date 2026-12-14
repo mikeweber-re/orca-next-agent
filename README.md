@@ -12,7 +12,7 @@ The script is not bound to anything.
 | Sees agents already waiting at start | Yes (`agents.list` at start, since 0.2.0) | Yes |
 | Agents on paired Orca hosts | Yes: polled every 5 s, same badge, revealed with the host id (since 0.2.2) | No |
 | Auto jump after you answer | Yes, off by default; `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS) or the status bar item toggles it (since 0.3.0) | No |
-| Sidebar panel | Yes: everyone in line with wait time, click to jump, auto jump switch (since 0.4.0); one list of compact cards with state badges, one card open at a time, controls in a bar at the top (since 0.6.0) | No |
+| Sidebar panel | Yes: everyone in line with wait time, click to jump, auto jump switch (since 0.4.0); one list of compact cards with state badges, one card open at a time, controls in a bar at the top (since 0.6.0); an HTML panel with one-line rows, working and idle lists, hover cards, keyboard moves and a settings view (since 0.9.0) | No |
 | Pending tool call | Yes: each panel card shows what its agent wants to run ("Bash `git push --force`"), from the `agent.tool.before` hook; not for SSH/WSL agents | No |
 | Wait-time stats | Yes: every wait is stored for 7 days; a collapsed "Today" panel section shows the count, average and longest wait, and the 3 agents that waited longest | No |
 | Panel groups | Yes: by workspace (default) or project, a count per group, oldest group first; a menu in the panel saves the choice to the config file (since 0.5.9) | No |
