@@ -183,3 +183,20 @@ test('the worker sends nothing when notify.enabled is false, and the onFirst not
   assert.deepEqual(on.live().map((t) => t.ms), [2 * MIN])
   await worker.deactivate()
 })
+
+test('quiet hours: nothing is sent inside them and no pane is marked; the next check is when they end', () => {
+  const queue = line(pane('a', 0))
+  const quiet = planNotify(input({ queue, now: 20 * MIN, quietForMs: 5 * MIN }))
+  assert.deepEqual([quiet.due.length, quiet.notified.size, quiet.nextInMs], [0, 0, 5 * MIN + 1])
+  // Unset (the default): sent as before.
+  assert.equal(planNotify(input({ queue, now: 20 * MIN })).due.length, 1)
+  assert.equal(planNotify(input({ queue, now: 20 * MIN, quietForMs: null })).due.length, 1)
+})
+
+test('a session type can move the long-wait notice earlier or later per pane', () => {
+  const queue = line(pane('fast', 0), pane('slow', 0))
+  const after = (w: Waiting): number | null => (w.paneKey === 'fast' ? 2 * MIN : null)
+  const plan = planNotify(input({ queue, now: 3 * MIN, afterMsOf: after }))
+  assert.deepEqual(plan.due.map((d) => d.pane.paneKey), ['fast'])
+  assert.equal(plan.nextInMs, 7 * MIN)
+})

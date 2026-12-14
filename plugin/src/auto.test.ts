@@ -1,6 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
-import { arm, COOLDOWN_MS, decideFire, decideIdlePickup, DEBOUNCE_MS, IDLE_COOLDOWN_MS, IDLE_DEBOUNCE_MS, IDLE_QUIET_MS, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
+import { arm, COOLDOWN_MS, decideFire, decideIdlePickup, DEBOUNCE_MS, DEFAULT_TIMING, timingOf, IDLE_COOLDOWN_MS, IDLE_DEBOUNCE_MS, IDLE_QUIET_MS, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
+import { DEFAULT_CONFIG } from './config'
 import { memoryJumpLog } from './jumplog'
 import type { Waiting, RuntimeAgent } from './queue'
 import type { RemoteHosts } from './reveal'
@@ -497,4 +498,25 @@ test('a paired-host pane arms like a local one: its poll showing working jumps t
   assert.ok(mounted.logs.includes(`auto: jump from ${HOST}|t1:l1 to term_b`))
   assert.deepEqual(mounted.host.refusals, [])
   await mounted.deactivate()
+})
+
+test('timing knobs: defaults equal the old constants; config values change cooldown, stale, quiet and idle cooldown', () => {
+  assert.deepEqual(timingOf(DEFAULT_CONFIG.autoJump), DEFAULT_TIMING)
+  assert.deepEqual(DEFAULT_TIMING, { debounceMs: DEBOUNCE_MS, cooldownMs: COOLDOWN_MS, staleMs: STALE_MS, idleQuietMs: IDLE_QUIET_MS, idleCooldownMs: IDLE_COOLDOWN_MS })
+  const timing = timingOf({ idleQuietSeconds: 60, idleCooldownSeconds: 5, debounceMs: 500, cooldownMs: 10_000, staleMinutes: 1 })
+  const fire = { on: true, armed: armedAt(), now: 30_000, lastJumpAt: 25_000 }
+  assert.deepEqual(decideFire(fire), { kind: 'go' })
+  assert.deepEqual(decideFire({ ...fire, timing }), { kind: 'wait', ms: 5_000 })
+  assert.equal(decideFire({ ...fire, now: 61_000, lastJumpAt: 0, timing }).kind, 'skip')
+  const idle = { on: true, whenIdle: true, armed: null, now: 40_000, lastJumpAt: -100_000, lastFocusAt: 0, focusedStates: [] as const, stillWaiting: true }
+  assert.equal(decideIdlePickup(idle).kind, 'go')
+  assert.deepEqual(decideIdlePickup({ ...idle, timing }), { kind: 'skip', reason: 'you moved 40 s ago' })
+  assert.equal(decideIdlePickup({ ...idle, now: 61_000, lastJumpAt: 55_000, timing }).kind, 'go')
+})
+
+test('pauseAll and session types: paused skips both; a type with idlePickup off skips idle pickup', () => {
+  assert.deepEqual(decideFire({ on: true, armed: armedAt(), now: 10_000, lastJumpAt: 0, paused: true }), { kind: 'skip', reason: 'paused (pauseAll)' })
+  const idle = { on: true, whenIdle: true, armed: null, now: 40_000, lastJumpAt: -100_000, lastFocusAt: 0, focusedStates: [] as const, stillWaiting: true }
+  assert.deepEqual(decideIdlePickup({ ...idle, paused: true }), { kind: 'skip', reason: 'paused (pauseAll)' })
+  assert.deepEqual(decideIdlePickup({ ...idle, typeAllows: false }), { kind: 'skip', reason: 'its session type has idlePickup off' })
 })

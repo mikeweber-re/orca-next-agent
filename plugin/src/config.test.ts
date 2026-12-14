@@ -130,3 +130,50 @@ test('rules are off with no rules by default; bad rules and invalid regexes are 
   assert.deepEqual(parseConfig({ rules: { list: {} } }).problems, ['rules.list: expected an array, got object'])
   assert.equal(patchConfigText('{}', { rules: { list: [{ action: 'deny', tool: 'Bash', match: '[' }] } }).ok, false)
 })
+
+test('new knobs: defaults keep old behavior', () => {
+  const c = DEFAULT_CONFIG
+  assert.deepEqual(
+    [c.allowTerminalSend, c.autoForm.dryRun, c.autoForm.activeHours, c.autoForm.perWorkspaceHour, c.notify.quietHours, c.categories, c.jump.duplicatePressMs],
+    [true, false, null, null, null, [], 400]
+  )
+  assert.deepEqual(c.autoJump, { idleQuietSeconds: 20, idleCooldownSeconds: 60, debounceMs: 1500, cooldownMs: 3000, staleMinutes: 10 })
+  assert.equal(c.categoryDefaults.autoForm, false)
+  assert.equal(c.panel.theme.accentUsage, 'sparse')
+})
+
+test('new knobs: ranges clamp with a problem; bad hours, colors and categories keep the default', () => {
+  const { config, problems } = parseConfig({
+    autoJump: { idleQuietSeconds: 1, staleMinutes: 9999 },
+    jump: { duplicatePressMs: -5 },
+    autoForm: { perWorkspaceHour: 3.6, activeHours: { from: '9', to: '17:00' } },
+    notify: { quietHours: { from: '22:00', to: '07:00' } },
+    panel: { theme: { dark: { accent: 'red; } body { x', bg: '#0a0a0a' } } },
+    categories: [{ id: 'a', match: { titles: [''] } }, { id: 'a' }]
+  })
+  assert.deepEqual([config.autoJump.idleQuietSeconds, config.autoJump.staleMinutes, config.jump.duplicatePressMs, config.autoForm.perWorkspaceHour], [5, 240, 0, 4])
+  assert.equal(config.autoForm.activeHours, null)
+  assert.deepEqual(config.notify.quietHours, { from: '22:00', to: '07:00' })
+  assert.deepEqual([config.panel.theme.dark.accent, config.panel.theme.dark.bg], [null, '#0a0a0a'])
+  assert.deepEqual(config.categories, [{ id: 'a' }])
+  assert.deepEqual(problems, [
+    'panel.theme.dark.accent: expected "#rgb" or "#rrggbb", or null, got "red; } body { x"',
+    'autoForm.perWorkspaceHour: 3.6 is outside 0..100 or not whole; using 4',
+    'autoForm.activeHours: from: expected "HH:MM" (00:00 to 23:59), got "9"',
+    'autoJump.idleQuietSeconds: 1 is outside 5..600 or not whole; using 5',
+    'autoJump.staleMinutes: 9999 is outside 1..240 or not whole; using 240',
+    'jump.duplicatePressMs: -5 is outside 0..2000 or not whole; using 0',
+    'categories[0].match.titles[0]: empty glob; glob ignored',
+    'categories: id "a" is listed twice; the first wins'
+  ])
+})
+
+test('migration: old autoForm.workspaces/blockWorkspaces become categories once, with a note; ignored next to categories', () => {
+  const old = parseConfig({ autoForm: { workspaces: ['PROJ-*'], blockWorkspaces: ['home'], perHour: 3 } })
+  assert.deepEqual(old.config.categories.map((c) => c.id), ['blocked', 'auto-form'])
+  assert.equal(old.config.autoForm.perHour, 3)
+  assert.deepEqual(old.problems, ['autoForm.workspaces/blockWorkspaces: read as 2 category row(s) (blocked, auto-form); move them into categories'])
+  const both = parseConfig({ autoForm: { workspaces: ['PROJ-*'] }, categories: [] })
+  assert.deepEqual(both.config.categories, [])
+  assert.deepEqual(both.problems, ['autoForm.workspaces/blockWorkspaces: ignored, categories is set (move them into a category)'])
+})
