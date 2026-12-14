@@ -155,7 +155,7 @@ test('new knobs: ranges clamp with a problem; bad hours, colors and categories k
   assert.equal(config.autoForm.activeHours, null)
   assert.deepEqual(config.notify.quietHours, { from: '22:00', to: '07:00' })
   assert.deepEqual([config.panel.theme.dark.accent, config.panel.theme.dark.bg], [null, '#0a0a0a'])
-  assert.deepEqual(config.categories, [{ id: 'a' }])
+  assert.deepEqual(config.categories, [{ id: 'a', match: { titles: [] } }])
   assert.deepEqual(problems, [
     'panel.theme.dark.accent: expected "#rgb" or "#rrggbb", or null, got "red; } body { x"',
     'autoForm.perWorkspaceHour: 3.6 is outside 0..100 or not whole; using 4',
