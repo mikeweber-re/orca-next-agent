@@ -32,7 +32,7 @@ import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingC
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 import { answerTarget } from './answer'
 import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
-import { cleanPreview, keepKeys, keysToRead, readLines, type Preview } from './preview'
+import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 
@@ -73,8 +73,10 @@ const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, n
     since: w.since,
     ...(w.remote ? { host: w.remote.hostId } : {}),
     ...(call ? { pending: call.summary } : {}),
+    ...(call?.full ? { pendingFull: call.full } : {}),
     ...(pinned.has(key) ? { pinned: true as const } : {}),
     ...(preview ? { preview: preview.text } : {}),
+    ...(preview?.prompt ? { prompt: preview.prompt } : {}),
     ...namesFor(w, names)
   }
 }
@@ -374,16 +376,16 @@ export const makeWorker = (deps: Deps): Worker => {
         if (!target) return
         reading.add(key)
         const { lines, cleanup } = config.preview
-        void readTerminal(target, readLines(lines))
+        void readTerminal(target, previewReadLines(lines, cleanup))
           .then(
-            (tail) => (tail === null ? null : cleanPreview(tail, lines, { cleanup, done: target.state === 'done' })),
+            (tail) => (tail === null ? null : toPreviewText(tail, lines, { cleanup, done: target.state === 'done' })),
             (error: unknown) => (orca.log(`preview: read ${key} failed (${errorText(error)})`), null)
           )
-          .then((text) => {
+          .then((read) => {
             reading.delete(key)
             // Left the line while the read ran: nothing to show.
             if (!queue.has(key)) return
-            previews = new Map([...previews, [key, { state: target.state, text }]])
+            previews = new Map([...previews, [key, read === null ? { state: target.state, text: null } : { state: target.state, ...read }]])
             postRows()
           })
       })

@@ -357,10 +357,11 @@ test('previews: read once per state, again on refresh or a new line count, never
   const reads = (): unknown[] => worker.host.callsOf('terminal.read')
   const previewOf = async (key: string): Promise<unknown> => (await worker.request('queue.get')).rows.find((r) => r.key === key)?.preview
 
-  assert.deepEqual(reads(), [{ terminalId: 'term_old', maxLines: 32 }])
+  // With cleanup on, a read asks for enough lines for the full prompt.
+  assert.deepEqual(reads(), [{ terminalId: 'term_old', maxLines: 220 }])
   assert.equal(await previewOf('term_old'), 'term_old asks')
   assert.equal(await previewOf('runtime:env|t9:l9'), 'far asks')
-  assert.deepEqual(tails, ['t9:l9:32'])
+  assert.deepEqual(tails, ['t9:l9:220'])
 
   // Same state again: no read. Another state: one read.
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'waiting', receivedAt: 5 })
@@ -375,8 +376,11 @@ test('previews: read once per state, again on refresh or a new line count, never
   assert.equal(reads().length, 3)
   assert.deepEqual(await worker.request('preview.refresh', { key: 'nope' }), { ok: false })
 
-  // A new line count reads every pane again with the new size.
+  // A new line count reads every pane again; with cleanup off, a read asks for the line count only.
   file.change(JSON.stringify({ preview: { lines: 3 } }))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(reads().length, 4)
+  file.change(JSON.stringify({ preview: { lines: 3, cleanup: false } }))
   await new Promise((r) => setTimeout(r, 20))
   assert.deepEqual(reads().at(-1), { terminalId: 'term_old', maxLines: 23 })
   assert.equal(tails.at(-1), 't9:l9:23')

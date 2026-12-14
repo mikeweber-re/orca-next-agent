@@ -14,6 +14,8 @@ export type PanelRow = {
   readonly host?: string
   /** The tool call the agent is waiting to run, e.g. "Bash `git push --force`" (see src/pending.ts). */
   readonly pending?: string
+  /** The whole tool call, only when `pending` leaves some of it out (cut, or a multi-line command). */
+  readonly pendingFull?: string
   /** Pinned to the front of the line. */
   readonly pinned?: true
   /**
@@ -21,6 +23,11 @@ export type PanelRow = {
    * yet, or previews are off. null: Orca could not read it. '' : the terminal shows nothing.
    */
   readonly preview?: string | null
+  /**
+   * What the agent asks, in full: its last message, cleaned and capped (see `cleanPrompt` in
+   * src/preview.ts). Only with `preview.cleanup`, and only when it differs from `preview`.
+   */
+  readonly prompt?: string
   /** The pane's workspace name, when `workspace.list` knows it. */
   readonly workspace?: string
   /** The workspace's project (repository or folder) name, when known. */
@@ -76,7 +83,7 @@ declare module 'orca' {
      * Answers what happened. The pane leaves the line by itself when its agent starts working.
      */
     'queue.answer': {
-      /** `as`: sent by a feed button (needs `feed.enabled` instead of `answers.enabled`); the Resolved list says so. */
+      /** `as`: sent by Approve, Deny or a reply (needs `feed.enabled` instead of `answers.enabled`); the Resolved list says so. */
       input: { key: string; text: string; enter: boolean; as?: PanelAnswerKind }
       output: { ok: boolean; message: string }
     }

@@ -70,8 +70,57 @@ export const cleanPreview = (lines: readonly string[], maxLines: number, { clean
 /** How many lines to ask for: extra, since an agent's screen often ends in blank rows and chrome. Host reads stop at 2000. */
 export const readLines = (maxLines: number): number => Math.min(maxLines + 20, 2000)
 
-/** One pane's preview as last read. `text` null: the read failed or the pane has no terminal to read. */
-export type Preview = { readonly state: AgentState; readonly text: string | null }
+// NOTE: the full prompt is capped at PROMPT_MAX_LINES lines and PROMPT_MAX_CHARS characters, keeping
+// the end (the question sits there), so a huge terminal cannot flood the panel. Raise both here if
+// real messages get cut.
+export const PROMPT_MAX_LINES = 200
+export const PROMPT_MAX_CHARS = 16_000
+
+/** The lines a preview read asks for: enough for the full prompt when cleanup is on. */
+export const previewReadLines = (maxLines: number, cleanup: boolean): number => readLines(cleanup ? Math.max(maxLines, PROMPT_MAX_LINES) : maxLines)
+
+/** Keeps the end of `text` within the caps, with a first line saying how much was cut. */
+export const capPrompt = (text: string): string => {
+  const lines = text.split('\n')
+  const byLines = lines.length > PROMPT_MAX_LINES ? lines.slice(-PROMPT_MAX_LINES) : lines
+  const joined = byLines.join('\n')
+  // Past the character cap, drop whole lines from the top until it fits.
+  const kept = joined.length <= PROMPT_MAX_CHARS ? byLines : joined.slice(-PROMPT_MAX_CHARS).split('\n').slice(1)
+  const cut = lines.length - kept.length
+  return cut > 0 ? [`(${cut} earlier line${cut === 1 ? '' : 's'} not shown)`, ...kept].join('\n') : kept.join('\n')
+}
+
+/**
+ * What the agent asks, in full: from the start of its last message (its last message mark, which
+ * a permission question sits under too), or from where the `maxLines` preview starts when that is
+ * earlier, so it always holds the preview. Cleaned like the preview, capped (`capPrompt`). A finished
+ * turn starts at its last message, as its preview does. Empty when nothing is left.
+ */
+export const cleanPrompt = (lines: readonly string[], maxLines: number, done: boolean): string => {
+  const chromeless = dropChrome(lines.flatMap((line) => line.split('\n')).map(cleanLine))
+  const cleaned = done ? lastMessage(chromeless) : chromeless
+  const end = cleaned.reduce((last, line, i) => (line.trim() === '' ? last : i + 1), 0)
+  const message = lastIndex(cleaned, (line) => MESSAGE.test(line))
+  const from = Math.min(message < 0 ? 0 : message, Math.max(0, end - maxLines))
+  const first = cleaned.findIndex((line, i) => i >= from && line.trim() !== '')
+  return first < 0 || first >= end ? '' : capPrompt(cleaned.slice(first, end).join('\n'))
+}
+
+/**
+ * One read's preview: `text`, the last `maxLines` lines as before, and with cleanup on `prompt`, the
+ * full message (`cleanPrompt`), only when it holds more than `text`.
+ */
+export const toPreviewText = (lines: readonly string[], maxLines: number, options: PreviewOptions): { text: string; prompt?: string } => {
+  const text = cleanPreview(lines, maxLines, options)
+  const prompt = options.cleanup ? cleanPrompt(lines, maxLines, options.done) : ''
+  return prompt !== '' && prompt !== text ? { text, prompt } : { text }
+}
+
+/**
+ * One pane's preview as last read. `text` null: the read failed or the pane has no terminal to read.
+ * `prompt`: the full last message, when it differs from `text`.
+ */
+export type Preview = { readonly state: AgentState; readonly text: string | null; readonly prompt?: string }
 
 /** Keys to read now: in line and never read, or read while in another state. */
 export const keysToRead = (

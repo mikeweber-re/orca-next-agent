@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { finishCall, formatToolCall, forgetTerminal, MAX_SUMMARY, rememberCall, type PendingCalls } from './pending'
+import { finishCall, formatToolCall, forgetTerminal, fullToolCall, MAX_SUMMARY, rememberCall, type PendingCalls } from './pending'
 
 test('Bash shows its command on one line, Edit and Write their path', () => {
   assert.equal(formatToolCall('Bash', { command: 'git push --force' }), 'Bash `git push --force`')
@@ -42,4 +42,16 @@ test('calls are kept per terminal; after clears only the same call id, and calls
   const empty: PendingCalls = new Map()
   assert.equal(forgetTerminal(empty, 't1'), empty)
   assert.equal(forgetTerminal(calls, 't1').size, 0)
+})
+
+test('a cut or multi-line call keeps the whole call as full; a short one does not', () => {
+  assert.equal(fullToolCall('Bash', { command: '  cd x &&\n  make test ' }), 'Bash cd x &&\n  make test')
+  assert.equal(fullToolCall('Grep', { pattern: 'todo' }), 'Grep {\n  "pattern": "todo"\n}')
+  assert.equal(fullToolCall('TodoRead', {}), 'TodoRead')
+  const remember = (input: unknown, tool = 'Bash') => rememberCall(new Map(), { terminalId: 't', tool, input }).get('t')
+  assert.deepEqual(remember({ command: 'ls' }), { summary: 'Bash `ls`' })
+  assert.deepEqual(remember({ pattern: 'todo' }, 'Grep'), { summary: 'Grep {"pattern":"todo"}' })
+  assert.deepEqual(remember({ command: 'cd x &&\nmake' }), { summary: 'Bash `cd x && make`', full: 'Bash cd x &&\nmake' })
+  const long = remember({ command: 'x'.repeat(300) })
+  assert.equal(long?.full, `Bash ${'x'.repeat(300)}`)
 })

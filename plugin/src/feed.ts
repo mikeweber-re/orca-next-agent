@@ -4,7 +4,7 @@ import type { PanelRow } from './protocol'
 
 /** How a resolved request ended. */
 export type Resolution =
-  /** Approve, Deny or Reply pressed in the panel's feed. */
+  /** Approve, Deny or a reply sent from the panel. */
   | 'approved'
   | 'denied'
   | 'replied'
@@ -19,7 +19,7 @@ export type Resolution =
   /** A deny rule refused the call before it waited (src/rules.ts). */
   | 'rule-denied'
 
-/** What a feed button did; the worker turns it into a `Resolution` when the request leaves. */
+/** What a panel button did; the worker turns it into a `Resolution` when the request leaves. */
 export type PanelAnswerKind = 'approved' | 'denied' | 'replied'
 
 export type FeedItem = {
@@ -32,13 +32,16 @@ export type FeedItem = {
   readonly since: number
   /** A pending tool call (permission), or any other wait (question). */
   readonly kind: 'permission' | 'question'
-  /** The tool call, else the last lines of its terminal; '' when neither is known. */
+  /** The tool call, else the last lines of its terminal; '' when neither is known. One line or a few. */
   readonly wants: string
+  /** What it asks in full (`promptOf`); '' when nothing is known. */
+  readonly prompt: string
   /** Approve, Deny and Reply can type into it: this machine's pane with a terminal. */
   readonly local: boolean
 }
 
-export type ResolvedItem = FeedItem & { readonly how: Resolution; readonly at: number }
+/** A request that left the line. Without the full prompt, so the history stays small. */
+export type ResolvedItem = Omit<FeedItem, 'prompt'> & { readonly how: Resolution; readonly at: number }
 
 export type Feed = { readonly items: readonly FeedItem[]; readonly history: readonly ResolvedItem[] }
 
@@ -53,6 +56,12 @@ const lastLines = (text: string | null | undefined, count: number): string =>
     .filter((line) => line.trim() !== '')
     .slice(-count)
     .join('\n')
+
+/** A pending tool call, or the blocked state, makes a permission request; any other wait is a question. */
+export const kindOf = (row: PanelRow): FeedItem['kind'] => (row.pending || row.state === 'blocked' ? 'permission' : 'question')
+
+/** What the agent asks in full: its last message when read, else its whole tool call, else ''. */
+export const promptOf = (row: PanelRow): string => row.prompt ?? (row.preview || row.pendingFull || row.pending || '')
 
 /**
  * Rows asking for the person (blocked or waiting, snoozed ones too) as feed items, oldest first like
@@ -69,8 +78,9 @@ export const toItems = (rows: readonly PanelRow[], terminalIds: ReadonlySet<stri
         title: row.title,
         ...(place ? { place } : {}),
         since: row.since,
-        kind: row.pending || row.state === 'blocked' ? 'permission' : 'question',
+        kind: kindOf(row),
         wants: row.pending ?? lastLines(row.preview, WANTS_LINES),
+        prompt: promptOf(row),
         local: !row.host && terminalIds.has(row.key)
       }
     })
@@ -90,7 +100,10 @@ export const stepFeed = (
   const still = new Set(items.map((item) => item.key))
   const resolved = previous.items
     .filter((item) => !still.has(item.key))
-    .map((item): ResolvedItem => ({ ...item, how: how(item), at: now }))
+    .map((item): ResolvedItem => {
+      const { prompt: _prompt, ...rest } = item
+      return { ...rest, how: how(item), at: now }
+    })
     .reverse()
   return { items, history: [...resolved, ...previous.history].slice(0, Math.max(0, historySize)) }
 }

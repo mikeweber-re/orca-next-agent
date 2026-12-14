@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { addResolved, ANSWER_WINDOW_MS, EMPTY_FEED, resolutionOf, stepFeed, toItems, type FeedItem } from './feed'
+import { addResolved, ANSWER_WINDOW_MS, EMPTY_FEED, kindOf, promptOf, resolutionOf, stepFeed, toItems, type FeedItem } from './feed'
 import type { PanelRow } from './protocol'
 
 const row = (key: string, since: number, extra: Partial<PanelRow> = {}): PanelRow => ({ key, title: key, state: 'waiting', since, ...extra })
@@ -17,14 +17,15 @@ test('toItems: asking rows oldest first, done left out, a tool call over the pre
     new Set(['t_new', 't_old', 'far', 't_blank'])
   )
   assert.deepEqual(items, [
-    { key: 't_old', title: 't_old', place: 'api', since: 10, kind: 'permission', wants: 'Bash `rm -rf build`', local: true },
-    { key: 'far', title: 'far', place: 'runtime:ffdell', since: 20, kind: 'question', wants: 'b\nc\nd', local: false },
-    { key: 't_new', title: 't_new', since: 30, kind: 'question', wants: 'Which branch?\n> ', local: true },
-    { key: 't_blank', title: 't_blank', since: 40, kind: 'permission', wants: '', local: true }
+    { key: 't_old', title: 't_old', place: 'api', since: 10, kind: 'permission', wants: 'Bash `rm -rf build`', prompt: 'menu', local: true },
+    { key: 'far', title: 'far', place: 'runtime:ffdell', since: 20, kind: 'question', wants: 'b\nc\nd', prompt: 'a\nb\nc\nd\n', local: false },
+    { key: 't_new', title: 't_new', since: 30, kind: 'question', wants: 'Which branch?\n> ', prompt: 'Which branch?\n\n> ', local: true },
+    { key: 't_blank', title: 't_blank', since: 40, kind: 'permission', wants: '', prompt: '', local: true }
   ])
 })
 
-const item = (key: string, since: number): FeedItem => ({ key, title: key, since, kind: 'question', wants: '', local: true })
+const item = (key: string, since: number): FeedItem => ({ key, title: key, since, kind: 'question', wants: '', prompt: `${key} asks`, local: true })
+const resolved = ({ prompt: _prompt, ...rest }: FeedItem) => rest
 
 test('stepFeed moves requests that left into the history, newest first, capped at historySize', () => {
   const a = item('a', 1)
@@ -38,8 +39,8 @@ test('stepFeed moves requests that left into the history, newest first, capped a
   assert.deepEqual(two.items, [b])
   // c is newer than a in line, so it lands above it.
   assert.deepEqual(two.history, [
-    { ...c, how: 'self', at: 200 },
-    { ...a, how: 'approved', at: 200 }
+    { ...resolved(c), how: 'self', at: 200 },
+    { ...resolved(a), how: 'approved', at: 200 }
   ])
   // Unchanged items ask nothing.
   assert.deepEqual(stepFeed(two, [b], how, 300, 30), two)
@@ -58,9 +59,20 @@ test('resolutionOf: a recent panel answer, then a closed terminal, then focus de
 })
 
 test('addResolved puts a request that never waited on top, capped; a rule answer counts like a panel answer', () => {
-  const denied = { ...item('d', 9), how: 'rule-denied' as const, at: 9 }
-  const old = { ...item('o', 1), how: 'self' as const, at: 2 }
+  const denied = { ...resolved(item('d', 9)), how: 'rule-denied' as const, at: 9 }
+  const old = { ...resolved(item('o', 1)), how: 'self' as const, at: 2 }
   assert.deepEqual(addResolved({ items: [], history: [old] }, denied, 30).history, [denied, old])
   assert.deepEqual(addResolved({ items: [], history: [old] }, denied, 1).history, [denied])
   assert.equal(resolutionOf({ answered: { kind: 'rule-approved', at: 0 }, closed: false, focused: true }, 10), 'rule-approved')
+})
+
+test('promptOf: the full message over the preview, then the whole call; kindOf: a call or blocked is a permission', () => {
+  assert.equal(promptOf(row('a', 1, { preview: 'last 3', prompt: 'the whole\nmessage' })), 'the whole\nmessage')
+  assert.equal(promptOf(row('a', 1, { preview: 'menu', pending: 'Bash `x`' })), 'menu')
+  assert.equal(promptOf(row('a', 1, { preview: null, pending: 'Bash `x…`', pendingFull: 'Bash x y z' })), 'Bash x y z')
+  assert.equal(promptOf(row('a', 1, { pending: 'Bash `x`' })), 'Bash `x`')
+  assert.equal(promptOf(row('a', 1)), '')
+  assert.equal(kindOf(row('a', 1, { pending: 'Bash `x`' })), 'permission')
+  assert.equal(kindOf(row('a', 1, { state: 'blocked' })), 'permission')
+  assert.equal(kindOf(row('a', 1)), 'question')
 })

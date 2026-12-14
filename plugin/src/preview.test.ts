@@ -1,7 +1,22 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
-import { cleanLine, cleanPreview, dropChrome, keepKeys, keysToRead, lastMessage, readLines, type Preview } from './preview'
+import {
+  capPrompt,
+  cleanLine,
+  cleanPreview,
+  cleanPrompt,
+  dropChrome,
+  keepKeys,
+  keysToRead,
+  lastMessage,
+  previewReadLines,
+  PROMPT_MAX_CHARS,
+  PROMPT_MAX_LINES,
+  readLines,
+  toPreviewText,
+  type Preview
+} from './preview'
 
 /** Real Claude Code screens read with `orca terminal read`, trimmed, paths and names replaced. */
 const fixture = (name: string): string[] => readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), 'utf8').split('\n')
@@ -100,4 +115,38 @@ test('a finished turn shows the last message only, or everything when no message
     ].join('\n')
   )
   assert.deepEqual(lastMessage(['plain', 'shell']), ['plain', 'shell'])
+})
+
+test('the full prompt is the whole last message, cleaned; it rides along only when the preview cut it', () => {
+  const screen = ['old output', '⏺ Which of these should I do first?', ...Array.from({ length: 15 }, (_, i) => `  ${i + 1}. option ${i + 1}`), '', '─'.repeat(30), '❯ ', '─'.repeat(30)]
+  const prompt = cleanPrompt(screen, 12, false)
+  assert.ok(prompt.startsWith('⏺ Which of these should I do first?\n  1. option 1'))
+  assert.ok(prompt.endsWith('  15. option 15'))
+  const read = toPreviewText(screen, 12, on)
+  assert.equal(read.text.split('\n').length, 12)
+  assert.equal(read.prompt, prompt)
+  // A short last message under older output: the preview holds it all, so no second copy.
+  assert.deepEqual(toPreviewText(['⏺ Reading files.', '⏺ Done.'], 12, on), { text: '⏺ Reading files.\n⏺ Done.' })
+  // A finished turn: from its last message on, like its preview.
+  assert.equal(cleanPrompt(['⏺ Reading files.', '⏺ Done.', '  all green'], 1, true), '⏺ Done.\n  all green')
+  // Cleanup off: no prompt at all.
+  assert.equal(toPreviewText(screen, 12, { cleanup: false, done: false }).prompt, undefined)
+  assert.equal(cleanPrompt(['', '  '], 12, false), '')
+})
+
+test('the full prompt keeps its end within the caps and says how much it cut', () => {
+  const many = Array.from({ length: PROMPT_MAX_LINES + 5 }, (_, i) => `line ${i}`).join('\n')
+  const cut = capPrompt(many).split('\n')
+  assert.equal(cut[0], '(5 earlier lines not shown)')
+  assert.equal(cut.length, PROMPT_MAX_LINES + 1)
+  assert.equal(cut.at(-1), `line ${PROMPT_MAX_LINES + 4}`)
+  const wide = capPrompt(Array.from({ length: 20 }, () => 'x'.repeat(1000)).join('\n'))
+  assert.ok(wide.length <= PROMPT_MAX_CHARS + 40)
+  assert.ok(wide.startsWith('(5 earlier lines not shown)'))
+  assert.equal(capPrompt('short'), 'short')
+})
+
+test('with cleanup on, reads ask for enough lines for the full prompt', () => {
+  assert.equal(previewReadLines(12, true), PROMPT_MAX_LINES + 20)
+  assert.equal(previewReadLines(12, false), 32)
 })
