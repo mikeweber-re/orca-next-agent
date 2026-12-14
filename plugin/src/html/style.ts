@@ -1,37 +1,39 @@
-// The panel's styles: orange and black for this panel only. Orca's app theme stays as it is; fonts,
+// The panel's styles: RentEngine Threshold colors (brand #ff4f00 used sparingly on neutral greys) for this panel only. Orca's app theme stays as it is; fonts,
 // radius and the light/dark switch come from the frame's `--orca-*` variables and `<html>` class.
 // Rows never wrap: each closed row is one grid line where only the title shrinks (ellipsis).
 export const PANEL_CSS = `
 :root {
-  --na-orange: #ff7a1a;
-  --na-orange-soft: #ff9a4d;
-  --na-on-orange: #0b0b0b;
-  --na-bg: #0b0b0b;
-  --na-surface: #151210;
-  --na-raise: #1f1813;
-  --na-line: #2b2420;
-  --na-text: #f2e8dc;
-  --na-muted: #9a8c80;
-  --na-red: #ff4d3d;
-  --na-amber: #ffb547;
-  --na-green: #5fd38d;
+  --na-orange: #ff4f00;
+  --na-orange-soft: #e64700;
+  --na-on-orange: #ffffff;
+  --na-bg: #0a0a0a;
+  --na-surface: #171717;
+  --na-raise: #1f1f1f;
+  --na-line: #262626;
+  --na-line-strong: #404040;
+  --na-text: #fafafa;
+  --na-muted: #a1a1a1;
+  --na-red: oklch(0.704 0.191 22.216);
+  --na-amber: oklch(0.82 0.15 80);
+  --na-green: oklch(0.6731 0.1624 144.208);
   --na-radius: var(--orca-radius, 6px);
   --na-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   color-scheme: dark;
 }
 html.light {
-  --na-bg: #fffaf4;
-  --na-surface: #fff1e3;
-  --na-raise: #ffe6cc;
-  --na-line: #f0d6bd;
-  --na-text: #1a120b;
-  --na-muted: #7a6656;
-  --na-orange: #e85d00;
-  --na-orange-soft: #c44f00;
-  --na-on-orange: #fffaf4;
-  --na-red: #d42a1a;
-  --na-amber: #b86e00;
-  --na-green: #1f8a4c;
+  --na-bg: #ffffff;
+  --na-surface: #f5f5f5;
+  --na-raise: #ffede5;
+  --na-line: #e5e5e5;
+  --na-line-strong: #d4d4d4;
+  --na-text: #0a0a0a;
+  --na-muted: #6a7282;
+  --na-orange: #ff4f00;
+  --na-orange-soft: #bd2802;
+  --na-on-orange: #ffffff;
+  --na-red: oklch(0.577 0.245 27.325);
+  --na-amber: oklch(0.6 0.13 65);
+  --na-green: oklch(0.5234 0.1347 144.167);
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -51,7 +53,7 @@ p { margin: 0; }
 
 /* Top bar: one line; the brand drops out first when narrow. */
 .na-bar { display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
-.na-brand { font-weight: 700; letter-spacing: 0.12em; font-size: 10px; color: var(--na-orange); text-transform: uppercase; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.na-brand { font-weight: 700; letter-spacing: 0.12em; font-size: 10px; color: var(--na-text); text-transform: uppercase; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .na-badge { flex: none; font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--na-line); color: var(--na-muted); }
 .na-badge--hot { border-color: var(--na-orange); color: var(--na-orange); }
 .na-next {
@@ -71,7 +73,7 @@ p { margin: 0; }
 
 .na-note {
   display: flex; gap: 6px; align-items: start; padding: 6px 8px; border-radius: var(--na-radius);
-  border: 1px solid var(--na-orange); background: var(--na-raise);
+  border: 1px solid var(--na-line-strong); background: var(--na-raise);
 }
 .na-note-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
@@ -117,7 +119,7 @@ p { margin: 0; }
 .na-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--na-muted); font-size: 11px; }
 .na-state { font-size: 10px; color: var(--na-muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .na-item--blocked .na-state { color: var(--na-red); }
-.na-item--waiting .na-state { color: var(--na-orange); }
+.na-item--waiting .na-state { color: var(--na-text); }
 .na-age { font-variant-numeric: tabular-nums; color: var(--na-muted); min-width: 22px; text-align: right; white-space: nowrap; }
 .na-age.is-late { color: var(--na-amber); font-weight: 600; }
 @media (max-width: 230px) { .na-state { display: none; } }
@@ -125,7 +127,7 @@ p { margin: 0; }
 .na-jump {
   border: 1px solid var(--na-line); background: transparent; border-radius: var(--na-radius); padding: 1px 7px; font-size: 11px;
 }
-.na-jump:hover { border-color: var(--na-orange); color: var(--na-orange); }
+.na-jump:hover { border-color: var(--na-line-strong); color: var(--na-text); background: var(--na-raise); }
 .na-jump--next { background: var(--na-orange); border-color: var(--na-orange); color: var(--na-on-orange); font-weight: 600; }
 .na-jump--next:hover { background: var(--na-orange-soft); color: var(--na-on-orange); }
 .na-chev, .na-icon-btn {
@@ -149,14 +151,14 @@ p { margin: 0; }
 .na-card {
   display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 5; margin-top: 2px;
   padding: 8px; border-radius: var(--na-radius); background: var(--na-bg); max-height: 220px; overflow: hidden;
-  border: 1px solid var(--na-orange); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); pointer-events: none;
+  border: 1px solid var(--na-line-strong); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); pointer-events: none;
 }
 .na-item.is-flip .na-card { top: auto; bottom: 100%; margin: 0 0 2px; }
 .na-item:not(.is-open):hover .na-card, .na-item:not(.is-open) .na-row:focus-visible ~ .na-card { display: block; }
 .na-fact { display: flex; gap: 6px; min-width: 0; white-space: nowrap; }
 .na-fact-label { color: var(--na-muted); min-width: 64px; }
 .na-fact-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.na-card-label { margin-top: 6px; color: var(--na-orange); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.na-card-label { margin-top: 6px; color: var(--na-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
 .na-code {
   display: block; margin: 2px 0 0; font: 11px/1.4 var(--na-mono); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 140px; overflow: auto; color: var(--na-text);
@@ -176,7 +178,7 @@ p { margin: 0; }
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 11px; white-space: nowrap;
   border: 1px solid var(--na-line); border-radius: var(--na-radius); background: transparent;
 }
-.na-btn:hover { border-color: var(--na-orange); color: var(--na-orange); }
+.na-btn:hover { border-color: var(--na-line-strong); color: var(--na-text); background: var(--na-raise); }
 .na-btn--ghost { border-color: transparent; color: var(--na-muted); }
 .na-btn--approve { background: var(--na-green); border-color: var(--na-green); color: #08130c; font-weight: 600; }
 .na-btn--approve:hover { color: #08130c; filter: brightness(1.1); border-color: var(--na-green); }
@@ -236,7 +238,7 @@ p { margin: 0; }
 }
 .na-input:focus { border-color: var(--na-orange); outline: none; }
 .na-input--num { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
-.na-kbd { font: 11px var(--na-mono); color: var(--na-orange); padding: 0 5px; border: 1px solid var(--na-line); border-radius: 4px; }
+.na-kbd { font: 11px var(--na-mono); color: var(--na-text); padding: 0 5px; border: 1px solid var(--na-line); border-radius: 4px; }
 .na-files { display: flex; flex-direction: column; gap: 6px; }
 .na-path { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--na-line); border-radius: var(--na-radius); }
 .na-path-row { display: flex; gap: 4px; min-width: 0; }
