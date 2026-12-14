@@ -21,9 +21,28 @@ test('counts first, then Auto: needs you, working, idle, Auto, each with its own
     'needs-you:2:bell:warning:shown',
     'working:5:activity:accent:shown',
     'idle:3:check:neutral:shown',
-    'auto-next:Auto:next:success:shown'
+    'auto-next:Auto:next:success:shown',
+    'bots:0:bot:neutral:hidden'
   ])
   assert.deepEqual(brief(input({ autoOn: false }))[3], 'auto-next:Auto:pause:neutral:shown')
+})
+
+test('bots: hidden unless a session type turns statusItem on; then "N" with the bot icon, hidden at 0', () => {
+  assert.equal(statusItems(input({ bots: null }))[4].visible, false)
+  assert.equal(statusItems(input({ bots: [] }))[4].visible, false)
+  const bots = statusItems(input({ bots: [{ title: 'structured-agent-session-1', agent: 'claude' }, { title: 'job', agent: null }] }))[4]
+  assert.deepEqual([bots.id, bots.text, bots.icon, bots.visible, bots.tooltip], ['bots', '2', 'bot', true, 'Bots 2 (claude 1, other 1)'])
+})
+
+test('pauseAll: the Auto item reads Paused in amber, shown even when config hides Auto, and a click resumes', () => {
+  const auto = statusItems(input({ paused: true, show: { needsYou: true, autoJump: false, working: true, idle: true } }))[3]
+  assert.deepEqual([auto.id, auto.text, auto.icon, auto.tone, auto.visible], ['auto-next', 'Paused', 'pause', 'warning', true])
+  assert.ok(auto.tooltip.endsWith('Click to resume'))
+})
+
+test('panes a session type keeps out of the line show as +N hidden in the needs-you hover', () => {
+  assert.ok(statusItems(input({ hidden: 3 }))[0].tooltip.startsWith('Needs you 2 +3 hidden.'))
+  assert.ok(!statusItems(input())[0].tooltip.includes('hidden'))
 })
 
 test('needs you turns red when one is blocked; a count of 0 hides its item but never Auto', () => {
@@ -32,14 +51,15 @@ test('needs you turns red when one is blocked; a count of 0 hides its item but n
     'needs-you:1:bell:danger:shown',
     'working:0:activity:accent:hidden',
     'idle:0:check:neutral:hidden',
-    'auto-next:Auto:next:success:shown'
+    'auto-next:Auto:next:success:shown',
+    'bots:0:bot:neutral:hidden'
   ])
-  assert.deepEqual(statusItems(input({ counts: none })).map((s) => s.visible), [false, false, false, true])
+  assert.deepEqual(statusItems(input({ counts: none })).map((s) => s.visible), [false, false, false, true, false])
 })
 
 test('config.json hides each item on its own', () => {
   const show = { needsYou: false, autoJump: false, working: false, idle: true }
-  assert.deepEqual(statusItems(input({ show })).map((s) => s.visible), [false, false, true, false])
+  assert.deepEqual(statusItems(input({ show })).map((s) => s.visible), [false, false, true, false, false])
 })
 
 test('hovers are short: counts, the provider split and the key, never names', () => {
@@ -106,7 +126,7 @@ test('working panes count as working; done panes count as idle unless they are i
   assert.deepEqual(countRest(states, new Set(['c', 'd', 'e'])).idle, [{ title: 'B', agent: null }])
 })
 
-test('the manifest declares the five items in status bar order; each runs a command', () => {
+test('the manifest declares the six items in status bar order (Bots after Idle); each runs a command', () => {
   const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as {
     contributes: { statusBarItems: { id: string; command?: string; icon?: string }[] }
   }
@@ -116,13 +136,16 @@ test('the manifest declares the five items in status bar order; each runs a comm
       ['needs-you', 'next'],
       ['working', 'show-working'],
       ['idle', 'show-idle'],
+      ['bots', 'show-working'],
       ['auto-next', 'toggle-auto'],
       ['auto-form', 'toggle-auto-form']
     ]
   )
-  assert.ok(manifest.contributes.statusBarItems.length <= 5)
-  // The manifest's starting icons match what the worker sends (Auto off, Form off).
-  const items = [...statusItems(input({ autoOn: false })), formItem(false)]
-  assert.deepEqual(items.map((s) => s.id), manifest.contributes.statusBarItems.map((s) => s.id))
-  assert.deepEqual(items.map((s) => s.icon), manifest.contributes.statusBarItems.map((s) => s.icon))
+  // Orca caps a plugin at 8; Bots (0.9.4) is the sixth and shows only for session types with statusItem on.
+  assert.ok(manifest.contributes.statusBarItems.length <= 6)
+  // The manifest's starting icons match what the worker sends (Auto off, Form off). The worker sends
+  // Bots last; the manifest order places it.
+  const items = new Map([...statusItems(input({ autoOn: false })), formItem(false)].map((s) => [s.id, s.icon]))
+  assert.deepEqual([...items.keys()].sort(), manifest.contributes.statusBarItems.map((s) => s.id).sort())
+  assert.deepEqual(manifest.contributes.statusBarItems.map((s) => items.get(s.id)), manifest.contributes.statusBarItems.map((s) => s.icon))
 })

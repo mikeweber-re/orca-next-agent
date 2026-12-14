@@ -25,6 +25,30 @@ export type TypedAnswer = { readonly text: string; readonly enter: boolean }
 export const FEED_TABS = ['feed', 'line'] as const
 export type FeedTab = (typeof FEED_TABS)[number]
 
+/** Panel colors for one mode; each "#rrggbb" or null (null: follow Orca, or the built-in accent). */
+export type ThemeColors = {
+  readonly accent: string | null
+  readonly bg: string | null
+  readonly surface: string | null
+  readonly raise: string | null
+  readonly line: string | null
+  readonly lineStrong: string | null
+  readonly text: string | null
+  readonly muted: string | null
+}
+
+export const ACCENT_USAGE = ['sparse', 'full'] as const
+export type AccentUsage = (typeof ACCENT_USAGE)[number]
+
+export type PanelTheme = {
+  /** sparse: accent on Jump, Needs you, waiting dots, switches, focus and the flash. full: also brand text, borders and hovers. */
+  readonly accentUsage: AccentUsage
+  readonly dark: ThemeColors
+  readonly light: ThemeColors
+}
+
+const NO_COLORS: ThemeColors = { accent: null, bg: null, surface: null, raise: null, line: null, lineStrong: null, text: null, muted: null }
+
 export type Config = {
   /** Shape version, so a later shape can migrate an older file. */
   readonly version: 1
@@ -43,6 +67,8 @@ export type Config = {
     readonly enabled: boolean
     /** One section per workspace or per project, or one flat list. */
     readonly groupBy: GroupBy
+    /** Colors over the built-in look (src/html/theme.ts). */
+    readonly theme: PanelTheme
   }
   readonly pendingTool: {
     /** Show the tool call each agent is waiting to run on its panel row. */
@@ -144,7 +170,7 @@ export type Config = {
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true, working: true, idle: true },
-  panel: { enabled: true, groupBy: 'workspace' },
+  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS } },
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false, quietHours: null },
   snooze: { enabled: true, minutes: 10 },
@@ -191,6 +217,7 @@ type Leaf =
   | { readonly kind: 'string' }
   | { readonly kind: 'strings' }
   | { readonly kind: 'hours' }
+  | { readonly kind: 'color' }
   | { readonly kind: 'intOrNull'; readonly min: number; readonly max: number }
   | { readonly kind: 'categories' }
   | { readonly kind: 'controls' }
@@ -198,12 +225,14 @@ type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
 const typed: Spec = { text: { kind: 'string' }, enter: bool }
+const color: Leaf = { kind: 'color' }
+const COLORS: Spec = { accent: color, bg: color, surface: color, raise: color, line: color, lineStrong: color, text: color, muted: color }
 
 /** Mirrors `Config`; `parseConfig` checks a file against it. */
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool, working: bool, idle: bool },
-  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY } },
+  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS } },
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool, quietHours: { kind: 'hours' } },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
@@ -283,6 +312,11 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
     if (value === null) return { value: null }
     const why = hoursProblem(value)
     return why ? { problem: `${path}: ${why}` } : { value }
+  }
+  if (leaf.kind === 'color') {
+    // Hex only: the panel writes these into a style sheet, so nothing else may reach it.
+    if (value === null) return { value: null }
+    return typeof value === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? { value } : { problem: `${path}: expected "#rgb" or "#rrggbb", or null, got ${JSON.stringify(value)}` }
   }
   if (leaf.kind === 'intOrNull') return value === null ? { value: null } : clampInt(leaf, value, path)
   if (leaf.kind === 'categories') {

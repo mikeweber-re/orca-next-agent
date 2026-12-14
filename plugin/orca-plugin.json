@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {
@@ -70,6 +70,11 @@
       {
         "id": "toggle-auto-form-key",
         "title": "Next Agent: toggle auto-form (shortcut)",
+        "when": "global"
+      },
+      {
+        "id": "pause-all",
+        "title": "Next Agent: pause all",
         "when": "global"
       },
       {
@@ -165,6 +170,13 @@
         "command": "show-idle"
       },
       {
+        "id": "bots",
+        "icon": "bot",
+        "tone": "neutral",
+        "tooltip": "Bots",
+        "command": "show-working"
+      },
+      {
         "id": "auto-next",
         "text": "Auto",
         "icon": "pause",
@@ -199,7 +211,14 @@
       {
         "key": "autoJumpWhenIdle",
         "title": "When idle",
-        "description": "Auto jump also picks up a new waiter when you look idle (20 s). Needs Auto jump on.",
+        "description": "Auto jump also picks up a new waiter when you look idle (no focus move for autoJump.idleQuietSeconds in config.json, 20 s by default). Needs Auto jump on.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "pauseAll",
+        "title": "Pause all",
+        "description": "Stops auto jump, idle pickup, auto-form and approve rules. Manual jumps still work. Toggle: Next Agent: pause all, or click the Auto item while it reads Paused.",
         "type": "boolean",
         "default": false
       },
@@ -213,7 +232,7 @@
       {
         "key": "autoForm",
         "title": "Auto-form",
-        "description": "Answer forms where each question has one Recommended pick, after autoForm.delayMinutes. Workspaces and log: config.json. Toggle: Cmd+Shift+Alt+F (Mac) / Ctrl+Shift+Alt+F, or the Form item.",
+        "description": "Answer forms where each question has one Recommended pick, after autoForm.delayMinutes. Which session types: categories in config.json. Toggle: Cmd+Shift+Alt+F (Mac) / Ctrl+Shift+Alt+F, or the Form item.",
         "type": "boolean",
         "default": false
       }

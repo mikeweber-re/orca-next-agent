@@ -298,12 +298,14 @@ test('worker strings are text, never markup', () => {
   assert.ok(textOf(tree).includes('<img src=x onerror=alert(1)>'))
 })
 
-test('the Threshold palette is scoped to the frame, keeps brand orange sparse, and has a light variant', () => {
-  assert.ok(PANEL_CSS.includes('--na-orange: #ff4f00'))
+test('the palette: Orca greys, one generic accent used sparsely, a light variant, and a full-accent class', () => {
+  assert.ok(PANEL_CSS.includes('--na-accent: #7c5cff'))
   assert.ok(PANEL_CSS.includes('--na-bg: var(--orca-background, #0a0a0a)'))
   assert.ok(PANEL_CSS.includes('.na-brand { font-weight: 700; letter-spacing: 0.12em; font-size: 10px; color: var(--na-text)'))
   assert.ok(PANEL_CSS.includes('html.light'))
   assert.ok(PANEL_CSS.includes('var(--orca-font-sans'))
+  assert.ok(PANEL_CSS.includes('html.na-accent-full .na-brand'))
+  assert.ok(!/orange|#ff4f00/i.test(PANEL_CSS))
 })
 
 test('the manifest has one panel, queue, and it is this HTML panel', () => {

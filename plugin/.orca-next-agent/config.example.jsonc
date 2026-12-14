@@ -41,7 +41,21 @@
     // Group the panel's list: one section per workspace, one per project (repository or folder),
     // or "none" for one flat list. Inside a section agents keep their jump order; sections come in
     // the order of their oldest waiting agent. The Group by menu in the panel changes this value.
-    "groupBy": "workspace"
+    "groupBy": "workspace",
+
+    // The panel's colors. Grey keys (bg, surface, raise, line, lineStrong, text, muted) follow
+    // Orca's own theme when null; accent null is the built-in violet. Each value is "#rgb" or
+    // "#rrggbb" (other CSS is refused, since it goes into the panel's style sheet). Separate
+    // values for Orca's dark and light themes.
+    "theme": {
+      // string. Allowed: "sparse", "full". Default: "sparse".
+      // sparse: the accent only on Jump buttons, the Needs you header, waiting dots, switches, the
+      // focus ring and the status bar flash. full: also on the brand text, waiting states, card
+      // borders and button hovers.
+      "accentUsage": "sparse",
+      "dark": { "accent": null, "bg": null, "surface": null, "raise": null, "line": null, "lineStrong": null, "text": null, "muted": null },
+      "light": { "accent": null, "bg": null, "surface": null, "raise": null, "line": null, "lineStrong": null, "text": null, "muted": null }
+    }
   },
 
   "pendingTool": {
@@ -64,7 +78,12 @@
 
     // boolean. Default: false.
     // Also notify when the line goes from empty to one agent.
-    "onFirst": false
+    "onFirst": false,
+
+    // { "from": "HH:MM", "to": "HH:MM" } in local time, or null. Default: null (never quiet).
+    // No notifications inside this window ("22:00" to "07:00" runs past midnight). Long waits are
+    // not forgotten: they get their notice when the window ends.
+    "quietHours": null
   },
 
   "snooze": {
@@ -227,16 +246,11 @@
   // Off by default: turn it on with the autoForm setting, the "turn auto-form on or off" command
   // or the Form status bar item. Workspace lists take simple globs: * matches any run of
   // characters, the whole name must match, any case ("REN-*" matches "REN-3888 ren-3888-...").
+  // Where auto-form may answer is each session type's autoForm control (see "categories"
+  // below): off for every type until you turn it on for one. Files from 0.9.1 and older with
+  // autoForm.workspaces / blockWorkspaces still work: when "categories" is missing they are read
+  // as two rows (blocked first, then allowed) and the log says so once.
   "autoForm": {
-    // array of globs. Default: ["REN-*"] (ticket workspaces).
-    // Workspace names or ids where forms may be answered.
-    "workspaces": ["REN-*"],
-
-    // array of globs. Default: the office cards below.
-    // Workspace names or ids never answered in, even when allowed above: the office role tabs
-    // (OfficeHQ and office-* cards, the office cards renamed in Orca, and alien's home).
-    "blockWorkspaces": ["office*", "Execs", "Leads", "Product", "Secretaries", "Talent", "alien/*"],
-
     // array of strings. Default: ["claude"].
     // Agents whose forms may be answered. Only Claude Code waits on the hook this uses.
     "agents": ["claude"],
@@ -257,6 +271,20 @@
     // you get one notification. The same form asked again in the same pane always goes to you.
     "perHour": 10,
 
+    // whole number, 0 to 100, or null. Default: null (same as perHour).
+    // At most this many forms answered per hour in one workspace, so one busy pane can't spend the
+    // whole hourly budget.
+    "perWorkspaceHour": null,
+
+    // true or false. Default: false.
+    // Check every form as usual and log the picks with "dryRun": true, but answer nothing and type
+    // nothing. Use it to see what auto-form would do before you trust it.
+    "dryRun": false,
+
+    // { "from": "HH:MM", "to": "HH:MM" } in local time, or null. Default: null (any time).
+    // Answer forms only inside this window; outside it forms go to you (logged as left for you).
+    "activeHours": null,
+
     // number of minutes, 0 or more. Default: 5.
     // 0: the form is refused at once with the picks as the reason, so it never shows. Above 0: the
     // form shows as usual; if the pane still waits on that same form after this many minutes, the
@@ -276,5 +304,56 @@
       // a file path; ~ is your home folder. Default: "~/.orca-next-agent/auto-form.jsonl".
       "path": "~/.orca-next-agent/auto-form.jsonl"
     }
+  },
+
+  // true or false. Default: true.
+  // The one switch in front of every terminal send: answer buttons, Approve and Deny, approve
+  // rules, and auto-form's Esc and [auto-form] message. false: the plugin never types into a
+  // terminal (auto-form with delayMinutes 0 still refuses forms at the hook, which types nothing).
+  "allowTerminalSend": true,
+
+  // Auto jump and idle pickup timings. Values outside the range are clamped (and logged).
+  "autoJump": {
+    // whole seconds, 5 to 600. Default: 20. No focus move for this long before an idle pickup.
+    "idleQuietSeconds": 20,
+    // whole seconds, 0 to 3600. Default: 60. No idle pickup within this long of the last jump.
+    "idleCooldownSeconds": 60,
+    // whole ms, 200 to 10000. Default: 1500. The answered pane must keep working this long first.
+    "debounceMs": 1500,
+    // whole ms, 0 to 60000. Default: 3000. No auto jump within this long of the previous jump.
+    "cooldownMs": 3000,
+    // whole minutes, 1 to 240. Default: 10. Auto jump lets go of an unanswered pane after this.
+    "staleMinutes": 10
+  },
+
+  "jump": {
+    // whole ms, 0 to 2000. Default: 400. A second "jump to next" press inside this long is ignored.
+    "duplicatePressMs": 400
+  },
+
+  // Session types: an ordered list, first match wins. A row is
+  //   { "id": "name", "label": "Shown name", "enabled": true,
+  //     "match": { "titles": [globs], "workspaces": [globs], "paths": [globs], "projects": [globs],
+  //                "agents": [globs], "hosts": ["local" | "paired" | glob], "dispatched": true },
+  //     "controls": { ...any of categoryDefaults' keys } }
+  // Match fields are OR'd; globs use * and ignore case. Omitted controls come from
+  // categoryDefaults. A row can only turn things off for its panes: the global switches (Orca
+  // autoNext, autoJumpWhenIdle, autoForm, pauseAll; rules.enabled, notify.enabled,
+  // allowTerminalSend) stay in charge.
+  // Built in: "bot" (titles "structured-agent-session-*", or a dispatched task) sits first, out of
+  // the line and the counts, with its own "Bots N" status bar item. List a row with id "bot" to
+  // add globs, change its controls, move it, or switch it off ("enabled": false).
+  // Example: { "id": "tickets", "match": { "workspaces": ["PROJ-*"] }, "controls": { "autoForm": true } }
+  "categories": [],
+
+  // The "other" row: what panes no row matches get, and what every row starts from.
+  // queue: in the jump line and panel. count: in the status bar counts. autoJump / idlePickup: may
+  // be jumped to. autoForm: forms may be answered. notify: long-wait notices. approveRules: approve
+  // rules may answer (deny rules always apply). statusItem: counted in the "Bots N" item.
+  // priority: whole number -100 to 100, higher first among equal waits. notifyAfterMinutes:
+  // overrides notify.afterMinutes, or null.
+  "categoryDefaults": {
+    "queue": true, "count": true, "autoJump": true, "idlePickup": true, "autoForm": false,
+    "notify": true, "approveRules": true, "statusItem": false, "priority": 0, "notifyAfterMinutes": null
   }
 }

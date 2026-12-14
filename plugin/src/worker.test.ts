@@ -163,10 +163,10 @@ test('the command opens the workspace when the tab reveal and focus fail, or the
   const reveal = fakeReveal({ ok: false, reason: 'runtime gone' })
   const worker = await mountWorker(reveal.main, { host })
   assert.equal(await worker.command('next'), 'No agent needs you right now')
-  await worker.emit('agent.status.changed', { workspaceId: 'ws-1', paneKey: 'tab:leaf', title: 'REN-1', state: 'blocked', receivedAt: 1 })
-  assert.equal(await worker.command('next'), 'Opened the workspace for REN-1 (blocked); pane focus was not available')
-  await worker.emit('agent.status.changed', { workspaceId: 'ws-1', paneKey: 'tab:leaf', terminalId: 'term_a', title: 'REN-1', state: 'blocked', receivedAt: 2 })
-  assert.equal(await worker.command('next'), 'Opened the workspace for REN-1 (blocked); pane focus was not available')
+  await worker.emit('agent.status.changed', { workspaceId: 'ws-1', paneKey: 'tab:leaf', title: 'PROJ-1', state: 'blocked', receivedAt: 1 })
+  assert.equal(await worker.command('next'), 'Opened the workspace for PROJ-1 (blocked); pane focus was not available')
+  await worker.emit('agent.status.changed', { workspaceId: 'ws-1', paneKey: 'tab:leaf', terminalId: 'term_a', title: 'PROJ-1', state: 'blocked', receivedAt: 2 })
+  assert.equal(await worker.command('next'), 'Opened the workspace for PROJ-1 (blocked); pane focus was not available')
   assert.deepEqual(worker.host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
   assert.deepEqual(reveal.calls, ['term_a'])
   assert.ok(worker.logs.includes('activate tab term_a failed (runtime gone)'))
@@ -284,7 +284,7 @@ test('config.json: written with the defaults when missing, hides what it turns o
 
   file.change(JSON.stringify({ statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false, size: 3 } }))
   await new Promise((r) => setTimeout(r, 20))
-  const off = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: false, working: true, idle: true }, panel: { enabled: false, groupBy: 'workspace' } }
+  const off = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: false, working: true, idle: true }, panel: { ...DEFAULT_CONFIG.panel, enabled: false } }
   assert.deepEqual(worker.posts.at(-1), { event: 'config.changed', payload: off })
   assert.equal(visible('needs-you'), false)
   assert.equal(visible('auto-next'), false)
@@ -618,7 +618,7 @@ test('config.set writes the patch into config.json, keeps the rest, applies it, 
   const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
   await new Promise((r) => setTimeout(r, 20))
-  const want = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: true, working: true, idle: true }, panel: { enabled: true, groupBy: 'project' } }
+  const want = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: true, working: true, idle: true }, panel: { ...DEFAULT_CONFIG.panel, groupBy: 'project' } }
   assert.deepEqual(await worker.request('config.set', { patch: { panel: { groupBy: 'project' } } }), { ok: true, config: want })
   assert.deepEqual(JSON.parse(file.text() ?? ''), { statusBar: { needsYou: false }, mine: true, panel: { groupBy: 'project' } })
   assert.deepEqual(worker.posts.filter((p) => p.event === 'config.changed').at(-1)?.payload, want)
@@ -975,15 +975,15 @@ test('status bar: working and idle counts follow each pane; auto jump with no on
   await worker.deactivate()
 })
 
-/** A host with a ticket workspace and the office workspace, both named in `workspace.list`. */
+/** A host with a ticket workspace and a home folder workspace, both named in `workspace.list`. */
 const formHost = (settings: Record<string, boolean> = {}) =>
   mockHost({
     settings,
     results: {
       'workspace.list': {
         workspaces: [
-          { id: 'w-ticket', kind: 'worktree', name: 'REN-1234', path: '/t', branch: 'b', hostId: 'local' },
-          { id: 'w-office', kind: 'folder', name: 'office', path: '/office', branch: null, hostId: 'local' }
+          { id: 'w-ticket', kind: 'worktree', name: 'PROJ-1234', path: '/t', branch: 'b', hostId: 'local' },
+          { id: 'w-home', kind: 'folder', name: 'home', path: '/home-dir', branch: null, hostId: 'local' }
         ],
         truncated: false
       },
@@ -1000,39 +1000,52 @@ const formWorker = async (settings: Record<string, boolean>, configText: Record<
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: formHost(settings) })
   await new Promise((r) => setTimeout(r, 20))
   // Status events tie each terminal to its workspace's list id (the hook names neither).
-  await worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'REN-1234 agent', state: 'working', receivedAt: 1 })
-  await worker.emit('agent.status.changed', { workspaceId: 'ev-office', workspaceListId: 'w-office', paneKey: 'p2', terminalId: 'term_office', title: 'beth', state: 'working', receivedAt: 1 })
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'PROJ-1234 agent', state: 'working', receivedAt: 1 })
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-home', workspaceListId: 'w-home', paneKey: 'p2', terminalId: 'term_home', title: 'helper', state: 'working', receivedAt: 1 })
   await new Promise((r) => setTimeout(r, 20))
   return { worker, file }
 }
 
 const ask = (terminalId: string, questions: JsonValue[], callId = 'call-1') => ({
   agent: 'claude',
-  workspaceId: terminalId === 'term_office' ? 'ev-office' : 'ev-ticket',
+  workspaceId: terminalId === 'term_home' ? 'ev-home' : 'ev-ticket',
   terminalId,
   tool: 'AskUserQuestion',
   input: { questions },
   callId
 })
 const modelQ = { question: 'Which model?', header: 'Model', multiSelect: false, options: [{ label: 'Opus (Recommended)', description: 'deeper' }, { label: 'Sonnet', description: 'faster' }] }
-const ticketOnly = { autoForm: { workspaces: ['REN-1234', 'office'], delayMinutes: 0 } }
+const TICKETS = { id: 'tickets', match: { workspaces: ['PROJ-*'] }, controls: { autoForm: true } }
+const ticketOnly = { categories: [TICKETS], autoForm: { delayMinutes: 0 } }
 
-test('auto-form: off by default; on with the default globs it answers in a REN card; with an empty list nothing', async () => {
+test('auto-form: off by default; on, the generic defaults answer nowhere; a session type with autoForm turns it on there only', async () => {
   const off = await formWorker({}, ticketOnly)
   const call = ask('term_ticket', [modelQ])
   assert.deepEqual(await off.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
   await off.worker.deactivate()
 
   const defaults = await formWorker({ autoForm: true }, { autoForm: { delayMinutes: 0 } })
-  assert.equal(((await defaults.worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'deny')
-  const office = ask('term_office', [modelQ])
-  assert.deepEqual(await defaults.worker.hooks.fire('agent.tool.before', office), { kind: 'continue', event: office })
+  assert.deepEqual(await defaults.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  assert.ok(defaults.worker.logs.includes('auto-form: left for you (session type other has autoForm off)'))
   await defaults.worker.deactivate()
 
-  const unlisted = await formWorker({ autoForm: true }, { autoForm: { workspaces: [] } })
-  assert.deepEqual(await unlisted.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
-  assert.ok(unlisted.worker.logs.includes('auto-form: left for you (workspace REN-1234 not in autoForm.workspaces)'))
-  await unlisted.worker.deactivate()
+  const typed = await formWorker({ autoForm: true }, ticketOnly)
+  assert.equal(((await typed.worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'deny')
+  const home = ask('term_home', [modelQ])
+  assert.deepEqual(await typed.worker.hooks.fire('agent.tool.before', home), { kind: 'continue', event: home })
+  assert.ok(typed.worker.logs.includes('auto-form: left for you (session type other has autoForm off)'))
+  await typed.worker.deactivate()
+})
+
+test('auto-form: old autoForm.workspaces/blockWorkspaces still work, read as session types (blocked first)', async () => {
+  const old = await formWorker({ autoForm: true }, { autoForm: { workspaces: ['*'], blockWorkspaces: ['home'], delayMinutes: 0 } })
+  assert.ok(old.worker.logs.some((l) => l.includes('autoForm.workspaces/blockWorkspaces: read as 2 category row(s) (blocked, auto-form)')), old.worker.logs.join('\n'))
+  const call = ask('term_ticket', [modelQ])
+  assert.equal(((await old.worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'deny')
+  const home = ask('term_home', [modelQ])
+  assert.deepEqual(await old.worker.hooks.fire('agent.tool.before', home), { kind: 'continue', event: home })
+  assert.ok(old.worker.logs.includes('auto-form: left for you (session type blocked has autoForm off)'))
+  await old.worker.deactivate()
 })
 
 test('auto-form: answers a listed ticket workspace form with its recommended option, logs it, and never answers the same form twice', async () => {
@@ -1041,13 +1054,13 @@ test('auto-form: answers a listed ticket workspace form with its recommended opt
   const result = (await worker.hooks.fire('agent.tool.before', call)) as { kind: string; reason?: string }
   assert.equal(result.kind, 'deny')
   assert.ok(result.reason?.includes('Q1 Model: "Which model?" -> Opus (Recommended)'), result.reason)
-  assert.ok(worker.logs.includes('auto-form: answered REN-1234 in REN-1234 call=call-1 (Model: Opus (Recommended))'), worker.logs.filter((l) => l.startsWith('auto-form')).join('\n'))
+  assert.ok(worker.logs.includes('auto-form: answered PROJ-1234 in PROJ-1234 call=call-1 (Model: Opus (Recommended))'), worker.logs.filter((l) => l.startsWith('auto-form')).join('\n'))
   await new Promise((r) => setTimeout(r, 20))
   // Feed item and audit line.
   const { history } = await worker.request('feed.get')
   assert.deepEqual(history.map((h) => [h.key, h.how, h.wants]), [['term_ticket', 'auto-form', 'Model: Opus (Recommended)']])
   const audit = worker.host.data().storage[AUTO_FORM_LOG_KEY] as { callId: string; workspace: string; answers: unknown[] }[]
-  assert.deepEqual(audit.map((a) => [a.callId, a.workspace, a.answers]), [['call-1', 'REN-1234', [{ header: 'Model', label: 'Opus (Recommended)' }]]])
+  assert.deepEqual(audit.map((a) => [a.callId, a.workspace, a.answers]), [['call-1', 'PROJ-1234', [{ header: 'Model', label: 'Opus (Recommended)' }]]])
   // The agent asks the same form again: that one goes to Mike.
   const again = ask('term_ticket', [modelQ], 'call-2')
   assert.deepEqual(await worker.hooks.fire('agent.tool.before', again), { kind: 'continue', event: again })
@@ -1059,10 +1072,10 @@ test('auto-form: answers a listed ticket workspace form with its recommended opt
   await worker.deactivate()
 })
 
-test('auto-form skips: office tab, deny word, multi-select, zero or two recommended', async () => {
+test('auto-form skips: a type with autoForm off, deny word, multi-select, zero or two recommended', async () => {
   const { worker } = await formWorker({ autoForm: true }, ticketOnly)
   const cases: [ReturnType<typeof ask>, string][] = [
-    [ask('term_office', [modelQ]), 'workspace office is blocked'],
+    [ask('term_home', [modelQ]), 'session type other has autoForm off'],
     [ask('term_ticket', [{ ...modelQ, question: 'Push the branch now?' }]), 'Q1: deny word "push"'],
     [ask('term_ticket', [{ ...modelQ, multiSelect: true }]), 'Q1: multi-select'],
     [ask('term_ticket', [{ ...modelQ, options: [{ label: 'Opus' }, { label: 'Sonnet' }] }]), 'Q1: 0 recommended options'],
@@ -1077,7 +1090,7 @@ test('auto-form skips: office tab, deny word, multi-select, zero or two recommen
 })
 
 test('auto-form: past perHour it leaves forms for Mike and notifies once; the toggle and status item follow the setting', async () => {
-  const { worker } = await formWorker({ autoForm: true }, { autoForm: { workspaces: ['REN-1234'], perHour: 1, delayMinutes: 0 } })
+  const { worker } = await formWorker({ autoForm: true }, { categories: [TICKETS], autoForm: { perHour: 1, delayMinutes: 0 } })
   const first = ask('term_ticket', [modelQ])
   assert.equal(((await worker.hooks.fire('agent.tool.before', first)) as { kind: string }).kind, 'deny')
   const other = ask('term_ticket', [{ ...modelQ, header: 'Other' }], 'call-2')
@@ -1093,7 +1106,7 @@ test('auto-form: past perHour it leaves forms for Mike and notifies once; the to
   assert.equal(`${items().at(-1)?.text} ${items().at(-1)?.tone}`, 'Form neutral')
   const fourth = ask('term_ticket', [{ ...modelQ, header: 'Fourth' }], 'call-4')
   assert.deepEqual(await worker.hooks.fire('agent.tool.before', fourth), { kind: 'continue', event: fourth })
-  assert.equal(await worker.command('toggle-auto-form'), 'Auto-form on in REN-1234')
+  assert.equal(await worker.command('toggle-auto-form'), 'Auto-form on for tickets')
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
@@ -1112,7 +1125,7 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
   const screen = { lines: FORM_SCREEN }
   const live = { terminals: [{ id: 'term_ticket' }] }
   const file = memoryConfigFiles()
-  file.change(JSON.stringify({ autoForm: { workspaces: ['REN-1234'], delayMinutes: 5, ...config } }))
+  file.change(JSON.stringify({ categories: [TICKETS], autoForm: { delayMinutes: 5, ...config } }))
   const formLog = memoryFormLog()
   const orcaCli = memoryOrcaCli(cli)
   const main = makeWorker({
@@ -1134,11 +1147,11 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
     settings: { autoForm: true },
     storage: { [FIRST_ENABLE_KEY]: true, ...storage },
     results: {
-      'workspace.list': { workspaces: [{ id: 'w-ticket', kind: 'worktree', name: 'REN-1234', path: '/t', branch: 'b', hostId: 'local' }], truncated: false },
+      'workspace.list': { workspaces: [{ id: 'w-ticket', kind: 'worktree', name: 'PROJ-1234', path: '/t', branch: 'b', hostId: 'local' }], truncated: false },
       'agents.list': { agents: [] },
       'terminal.list': () => ({ terminals: live.terminals, truncated: false }),
       'notifications.show': { delivered: true },
-      'workspace.readContext': { workspaceId: 'w-ticket', branch: 'b', displayName: 'REN-1234', terminals: focused ? [{ id: 'term_ticket' }] : [{ id: 'term_other' }] },
+      'workspace.readContext': { workspaceId: 'w-ticket', branch: 'b', displayName: 'PROJ-1234', terminals: focused ? [{ id: 'term_ticket' }] : [{ id: 'term_other' }] },
       'terminal.read': () => ({ lines: screen.lines, truncated: false }),
       'terminal.sendText': sendThrows ? () => hostError('action_failed', 'terminal is outside the active worktree') : { accepted: true }
     }
@@ -1146,7 +1159,7 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
   await new Promise((r) => setTimeout(r, 20))
   const status = (state: StatusEvent['state']) =>
-    worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'REN-1234 agent', state, receivedAt: now })
+    worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'PROJ-1234 agent', state, receivedAt: now })
   await status('working')
   await new Promise((r) => setTimeout(r, 20))
   /** Moves the clock and runs every timer now due, in order. */
@@ -1193,7 +1206,7 @@ test('delayed auto-form: the form shows; after the delay Esc, then once it close
   const [record] = d.records()
   assert.deepEqual(
     [record.decision, record.path, record.terminal, record.tool_use_id, record.workspace, record.agent, record.waitedMs],
-    ['answered', 'cancel-message', 'term_ticket', 'call-1', 'REN-1234', 'claude', 5 * 60_000 + 300]
+    ['answered', 'cancel-message', 'term_ticket', 'call-1', 'PROJ-1234', 'claude', 5 * 60_000 + 300]
   )
   assert.deepEqual(record.questions, [{ header: 'Model', text: 'Which model?', options: ['Opus (Recommended)', 'Sonnet'], pick: 'Opus (Recommended)' }])
   assert.ok(record.why.includes('form closed (state)'), record.why)
@@ -1373,7 +1386,7 @@ test('first enable: one notice that logs are on, with the path and how to change
   assert.ok(notices()[0].body.includes('~/.orca-next-agent/auto-form.jsonl'))
   assert.equal(d.worker.host.data().storage[FIRST_ENABLE_KEY], true)
   assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form off')
-  assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form on in REN-1234')
+  assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form on for tickets')
   assert.equal(notices().length, 1)
   await d.worker.deactivate()
 
@@ -1383,7 +1396,7 @@ test('first enable: one notice that logs are on, with the path and how to change
   const fresh = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: formHost({}) })
   await new Promise((r) => setTimeout(r, 20))
   const answer = (await fresh.command('toggle-auto-form')) as string
-  assert.ok(answer.startsWith('Auto-form on in REN-*. Auto-form decision logs are on.'), answer)
+  assert.ok(answer.startsWith('Auto-form on, but no session type has autoForm on (categories in config.json), so it answers nothing yet. Auto-form decision logs are on.'), answer)
   assert.ok(answer.includes('autoForm.log.enabled'))
   await new Promise((r) => setTimeout(r, 20))
   assert.equal((fresh.host.callsOf('notifications.show') as { title: string }[]).filter((n) => n.title === 'Auto-form decision logs are on').length, 1)

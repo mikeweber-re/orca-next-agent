@@ -27,6 +27,7 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
     id: 'jumping',
     label: 'Jumping',
     fields: [
+      { id: 'pauseAll', label: 'Pause all', hint: 'Stops auto jump, idle pickup, auto-form and approve rules', source: orca('pauseAll'), control: 'bool' },
       { id: 'autoNext', label: 'Auto jump', hint: 'After you answer, jump to the next agent', source: orca('autoNext'), control: 'bool' },
       { id: 'autoJumpWhenIdle', label: 'When idle', hint: 'Auto jump also picks up a new waiter when you look idle', source: orca('autoJumpWhenIdle'), control: 'bool' },
       { id: 'includeDone', label: 'Count finished turns', hint: 'Also jump to agents that finished a turn', source: orca('includeDone'), control: 'bool' }
@@ -37,8 +38,6 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
     label: 'Auto-form',
     fields: [
       { id: 'autoForm', label: 'Auto-form', hint: 'Answer forms that have one Recommended pick each', source: orca('autoForm'), control: 'bool' },
-      { id: 'af.workspaces', label: 'Workspaces', hint: 'Globs, comma-separated', source: file('autoForm', 'workspaces'), control: 'list' },
-      { id: 'af.block', label: 'Never in', hint: 'Globs, comma-separated', source: file('autoForm', 'blockWorkspaces'), control: 'list' },
       { id: 'af.agents', label: 'Agents', source: file('autoForm', 'agents'), control: 'list' },
       { id: 'af.delay', label: 'Delay (min)', hint: '0 answers at once', source: file('autoForm', 'delayMinutes'), control: 'number', min: 0 },
       { id: 'af.perHour', label: 'Most per hour', source: file('autoForm', 'perHour'), control: 'number', min: 0, max: 100, int: true },

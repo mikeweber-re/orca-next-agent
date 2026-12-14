@@ -10,6 +10,7 @@ import { before, runAction, type Action, type Bridge } from './actions'
 import { chordMatches, flipsUp, moveFocus, rowKeyIntent } from './model'
 import { initialState, reduce, type Msg, type PanelState } from './state'
 import { PANEL_CSS } from './style'
+import { FULL_CLASS, themeCss } from './theme'
 import { html } from './ui'
 import { useEffect, useReducer, useRef } from './vendor/hooks.mjs'
 import { render } from './vendor/preact.mjs'
@@ -195,6 +196,13 @@ const App = () => {
     return () => clearTimeout(done)
   }, [state.flash?.n])
 
+  // panel.theme: variables over the sheet, and the full-accent class.
+  const theme = state.config.panel.theme
+  useEffect(() => {
+    themeStyle.textContent = themeCss(theme)
+    document.documentElement.classList.toggle(FULL_CLASS, theme.accentUsage === 'full')
+  }, [JSON.stringify(theme)])
+
   const copy = (text: string): void => void copyText(text).then((note) => send({ type: 'note', note }))
 
   const on: On = { msg: send, act, hover, copy }
@@ -204,6 +212,8 @@ const App = () => {
 const style = document.createElement('style')
 style.textContent = PANEL_CSS
 document.head.append(style)
+const themeStyle = document.createElement('style')
+document.head.append(themeStyle)
 
 const root = document.createElement('div')
 root.id = 'next-agent'

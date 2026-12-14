@@ -1,11 +1,14 @@
-// The panel's styles: Orca's own theme greys (--orca-background/card/border/foreground) with brand #ff4f00 used sparingly. Orca's app theme stays as it is; fonts,
+// The panel's styles: Orca's own theme greys (--orca-background/card/border/foreground) with one
+// accent color, used sparingly by default. `panel.theme` in config.json overrides any of these
+// variables (src/html/theme.ts writes them after this sheet) and can spread the accent wider
+// (`accentUsage: "full"`, the `na-accent-full` class at the end). Orca's app theme stays as it is; fonts,
 // radius and the light/dark switch come from the frame's `--orca-*` variables and `<html>` class.
 // Rows never wrap: each closed row is one grid line where only the title shrinks (ellipsis).
 export const PANEL_CSS = `
 :root {
-  --na-orange: #ff4f00;
-  --na-orange-soft: #e64700;
-  --na-on-orange: #ffffff;
+  --na-accent: #7c5cff;
+  --na-accent-soft: color-mix(in srgb, var(--na-accent) 85%, #000000);
+  --na-on-accent: #ffffff;
   --na-bg: var(--orca-background, #0a0a0a);
   --na-surface: var(--orca-card, #171717);
   --na-raise: color-mix(in srgb, var(--na-surface) 88%, var(--na-text));
@@ -23,14 +26,14 @@ export const PANEL_CSS = `
 html.light {
   --na-bg: var(--orca-background, #ffffff);
   --na-surface: var(--orca-card, #f5f5f5);
-  --na-raise: #ffede5;
+  --na-raise: color-mix(in srgb, var(--na-surface) 92%, var(--na-text));
   --na-line: var(--orca-border, #e5e5e5);
   --na-line-strong: color-mix(in srgb, var(--na-line) 80%, var(--na-text));
   --na-text: var(--orca-foreground, #0a0a0a);
   --na-muted: #6a7282;
-  --na-orange: #ff4f00;
-  --na-orange-soft: #bd2802;
-  --na-on-orange: #ffffff;
+  --na-accent: #6941e0;
+  --na-accent-soft: color-mix(in srgb, var(--na-accent) 80%, #000000);
+  --na-on-accent: #ffffff;
   --na-red: oklch(0.577 0.245 27.325);
   --na-amber: oklch(0.6 0.13 65);
   --na-green: oklch(0.5234 0.1347 144.167);
@@ -42,7 +45,7 @@ body { font: 12px/1.35 var(--orca-font-sans, system-ui, sans-serif); overflow-x:
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: 0.4; cursor: default; }
-:focus-visible { outline: 2px solid var(--na-orange); outline-offset: 1px; }
+:focus-visible { outline: 2px solid var(--na-accent); outline-offset: 1px; }
 ul { list-style: none; margin: 0; padding: 0; }
 p { margin: 0; }
 
@@ -55,19 +58,19 @@ p { margin: 0; }
 .na-bar { display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
 .na-brand { font-weight: 700; letter-spacing: 0.12em; font-size: 10px; color: var(--na-text); text-transform: uppercase; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .na-badge { flex: none; font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--na-line); color: var(--na-muted); }
-.na-badge--hot { border-color: var(--na-orange); color: var(--na-orange); }
+.na-badge--hot { border-color: var(--na-accent); color: var(--na-accent); }
 .na-next {
-  flex: none; display: inline-flex; align-items: center; gap: 3px; background: var(--na-orange); color: var(--na-on-orange);
+  flex: none; display: inline-flex; align-items: center; gap: 3px; background: var(--na-accent); color: var(--na-on-accent);
   border: 0; border-radius: var(--na-radius); padding: 4px 9px 4px 6px; font-weight: 600;
 }
-.na-next:hover:not(:disabled) { background: var(--na-orange-soft); }
+.na-next:hover:not(:disabled) { background: var(--na-accent-soft); }
 .na-switch {
   flex: none; display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 1px solid var(--na-line);
   border-radius: 999px; padding: 2px 8px 2px 3px; color: var(--na-muted); font-size: 11px;
 }
 .na-switch-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--na-line); transition: background 0.15s; }
-.na-switch.is-on { border-color: var(--na-orange); color: var(--na-orange); }
-.na-switch.is-on .na-switch-knob { background: var(--na-orange); }
+.na-switch.is-on { border-color: var(--na-accent); color: var(--na-accent); }
+.na-switch.is-on .na-switch-knob { background: var(--na-accent); }
 @media (max-width: 300px) { .na-brand { display: none; } }
 @media (max-width: 250px) { .na-badge { display: none; } }
 
@@ -84,7 +87,7 @@ p { margin: 0; }
   border: 0; border-bottom: 1px solid var(--na-line); background: none; text-align: left; white-space: nowrap;
 }
 .na-head-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.na-section--needs .na-head { color: var(--na-orange); border-color: var(--na-orange); }
+.na-section--needs .na-head { color: var(--na-accent); border-color: var(--na-accent); }
 .na-fold-head:hover { color: var(--na-text); }
 .na-fold-chev { width: 10px; height: 10px; transform: rotate(-90deg); transition: transform 0.12s; }
 .na-fold.is-open .na-fold-chev { transform: none; }
@@ -110,12 +113,12 @@ p { margin: 0; }
 .na-row--pane { grid-template-columns: 7px minmax(0, auto) minmax(0, 1fr) auto auto; cursor: default; }
 .na-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--na-muted); }
 .na-item--blocked .na-dot { background: var(--na-red); }
-.na-item--waiting .na-dot { background: var(--na-orange); }
+.na-item--waiting .na-dot { background: var(--na-accent); }
 .na-item--working .na-dot { background: var(--na-amber); animation: na-pulse 1.6s ease-in-out infinite; }
 @keyframes na-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .na-item--working .na-dot { animation: none; } }
 .na-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.na-pin { color: var(--na-orange); margin-right: 3px; }
+.na-pin { color: var(--na-accent); margin-right: 3px; }
 .na-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--na-muted); font-size: 11px; }
 .na-state { font-size: 10px; color: var(--na-muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .na-item--blocked .na-state { color: var(--na-red); }
@@ -128,8 +131,8 @@ p { margin: 0; }
   border: 1px solid var(--na-line); background: transparent; border-radius: var(--na-radius); padding: 1px 7px; font-size: 11px;
 }
 .na-jump:hover { border-color: var(--na-line-strong); color: var(--na-text); background: var(--na-raise); }
-.na-jump--next { background: var(--na-orange); border-color: var(--na-orange); color: var(--na-on-orange); font-weight: 600; }
-.na-jump--next:hover { background: var(--na-orange-soft); color: var(--na-on-orange); }
+.na-jump--next { background: var(--na-accent); border-color: var(--na-accent); color: var(--na-on-accent); font-weight: 600; }
+.na-jump--next:hover { background: var(--na-accent-soft); color: var(--na-on-accent); }
 .na-chev, .na-icon-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
   border: 0; border-radius: 4px; background: transparent; color: var(--na-muted);
@@ -137,7 +140,7 @@ p { margin: 0; }
 .na-chev:hover, .na-icon-btn:hover { color: var(--na-text); background: var(--na-line); }
 .na-chev .na-icon { transform: rotate(-90deg); transition: transform 0.12s; }
 .is-open > .na-row .na-chev .na-icon { transform: none; }
-.na-icon-btn.is-on { color: var(--na-orange); }
+.na-icon-btn.is-on { color: var(--na-accent); }
 
 /* The muted line under a closed row: place and the form's question or pending call. One line. */
 .na-sub {
@@ -187,7 +190,7 @@ p { margin: 0; }
   width: 100%; padding: 4px 6px; border-radius: var(--na-radius); border: 1px solid var(--na-line);
   background: var(--na-surface);
 }
-.na-reply:focus { border-color: var(--na-orange); outline: none; }
+.na-reply:focus { border-color: var(--na-accent); outline: none; }
 
 /* Stalled, Snoozed, Resolved lines: one line each. */
 .na-stalled { border: 1px solid var(--na-amber); border-radius: var(--na-radius); padding: 6px 8px; background: var(--na-surface); }
@@ -201,10 +204,10 @@ p { margin: 0; }
 .na-line--check .na-icon { color: var(--na-green); }
 .na-line--close .na-icon { color: var(--na-red); }
 .na-fold-body { display: flex; flex-direction: column; gap: 6px; }
-/* A status bar click (panel.focusSection) lights its section orange for a moment. */
-@keyframes na-flash { 0%, 60% { box-shadow: inset 0 0 0 2px var(--na-orange); background: color-mix(in srgb, var(--na-orange) 14%, transparent); } 100% { box-shadow: inset 0 0 0 2px transparent; background: transparent; } }
+/* A status bar click (panel.focusSection) lights its section in the accent for a moment. */
+@keyframes na-flash { 0%, 60% { box-shadow: inset 0 0 0 2px var(--na-accent); background: color-mix(in srgb, var(--na-accent) 14%, transparent); } 100% { box-shadow: inset 0 0 0 2px transparent; background: transparent; } }
 .na-section.is-flash { border-radius: var(--na-radius); animation: na-flash 1.6s ease-out; }
-.na-section.is-flash > .na-head { color: var(--na-orange); }
+.na-section.is-flash > .na-head { color: var(--na-accent); }
 
 /* More: today's stats and Group by. */
 .na-more { display: flex; flex-direction: column; gap: 8px; }
@@ -236,11 +239,16 @@ p { margin: 0; }
   min-width: 0; width: 100%; padding: 2px 5px; border-radius: var(--na-radius); border: 1px solid var(--na-line);
   background: var(--na-bg);
 }
-.na-input:focus { border-color: var(--na-orange); outline: none; }
+.na-input:focus { border-color: var(--na-accent); outline: none; }
 .na-input--num { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
 .na-kbd { font: 11px var(--na-mono); color: var(--na-text); padding: 0 5px; border: 1px solid var(--na-line); border-radius: 4px; }
 .na-files { display: flex; flex-direction: column; gap: 6px; }
 .na-path { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--na-line); border-radius: var(--na-radius); }
 .na-path-row { display: flex; gap: 4px; min-width: 0; }
 .na-path-row .na-input { flex: 1; font-family: var(--na-mono); font-size: 11px; }
+
+/* accentUsage "full": the accent also on brand text, waiting states, borders and hovers. */
+html.na-accent-full .na-brand, html.na-accent-full .na-item--waiting .na-state, html.na-accent-full .na-card-label, html.na-accent-full .na-kbd { color: var(--na-accent); }
+html.na-accent-full .na-note, html.na-accent-full .na-card { border-color: var(--na-accent); }
+html.na-accent-full .na-jump:not(.na-jump--next):hover, html.na-accent-full .na-btn:hover { border-color: var(--na-accent); color: var(--na-accent); background: transparent; }
 `

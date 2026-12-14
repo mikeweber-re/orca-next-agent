@@ -3,6 +3,7 @@ import type { Config, ConfigPatch } from './config'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
+import type { PermissionRow } from './settings-schema'
 
 /** One agent in line, as the panel draws it. */
 export type PanelRow = {
@@ -104,6 +105,11 @@ declare module 'orca' {
     'preview.refresh': { input: { key: string }; output: { ok: boolean } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
     'config.get': { output: Config }
+    /**
+     * The read-only permissions view (src/settings-schema.ts): each capability the manifest asks for,
+     * what it is used for, and the switches that gate it, with their state now.
+     */
+    'permissions.get': { output: { rows: PermissionRow[] } }
     /** The shortcut names in use (src/keys.ts); `keys` null while the `shortcuts` setting is off. */
     'keys.get': { output: KeyHintsPayload }
     /** Agents whose terminal closed while they waited, newest loss first. */

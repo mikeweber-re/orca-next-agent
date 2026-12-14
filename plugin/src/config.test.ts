@@ -92,7 +92,7 @@ test('patchConfigText writes the patch and keeps the rest of the file, unknown k
   assert.ok(result.ok)
   assert.deepEqual(JSON.parse(result.ok ? result.text : ''), { statusBar: { needsYou: false }, panel: { enabled: true, groupBy: 'project' }, note: 'mine' })
   const fresh = patchConfigText(null, { panel: { groupBy: 'none' } })
-  assert.deepEqual(parseConfigText(fresh.ok ? fresh.text : '').config, { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' } })
+  assert.deepEqual(parseConfigText(fresh.ok ? fresh.text : '').config, { ...DEFAULT_CONFIG, panel: { ...DEFAULT_CONFIG.panel, groupBy: 'none' } })
 })
 
 test('patchConfigText refuses a bad value and leaves a broken file alone', () => {

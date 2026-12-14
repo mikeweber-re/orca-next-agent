@@ -39,16 +39,16 @@ test('every config.json field points at a real option of the matching kind', () 
 })
 
 test('valueOf reads Orca settings and config.json; parseInput checks numbers, options and lists', () => {
-  const af = allFields.find((f) => f.id === 'af.workspaces') as SettingField
+  const af = allFields.find((f) => f.id === 'af.agents') as SettingField
   const delay = allFields.find((f) => f.id === 'af.delay') as SettingField
   const lines = allFields.find((f) => f.id === 'preview.lines') as SettingField
   const group = allFields.find((f) => f.id === 'panel.groupBy') as SettingField
   const auto = allFields.find((f) => f.id === 'autoNext') as SettingField
-  assert.deepEqual(valueOf(af, DEFAULT_CONFIG, {}), ['REN-*'])
+  assert.deepEqual(valueOf(af, DEFAULT_CONFIG, {}), ['claude'])
   assert.equal(valueOf(delay, DEFAULT_CONFIG, {}), 5)
   assert.equal(valueOf(auto, DEFAULT_CONFIG, {}), false)
   assert.equal(valueOf(auto, DEFAULT_CONFIG, { autoNext: true }), true)
-  assert.deepEqual(parseInput(af, ' REN-*, office ,, '), ['REN-*', 'office'])
+  assert.deepEqual(parseInput(af, ' claude, codex ,, '), ['claude', 'codex'])
   assert.equal(parseInput(delay, '0'), 0)
   assert.equal(parseInput(delay, '-1'), null)
   assert.equal(parseInput(delay, ''), null)
@@ -90,7 +90,7 @@ test('switches write Orca settings or config.json; numbers, lists and selects wr
   press(one(tree, (el) => el.props['aria-label'] === 'Auto-form' && el.props.role === 'switch'))
   press(one(tree, byLabel('Working')))
   fire(one(tree, byLabel('Delay (min)')), 'onChange', { currentTarget: { value: '2' } })
-  fire(one(tree, byLabel('Workspaces')), 'onChange', { currentTarget: { value: 'REN-*, PROJ-*' } })
+  fire(one(tree, byLabel('Agents')), 'onChange', { currentTarget: { value: 'claude, codex' } })
   fire(one(tree, byLabel('Group by')), 'onChange', { currentTarget: { value: 'none' } })
   fire(one(tree, byLabel('Preview lines')), 'onChange', { currentTarget: { value: '99' } })
   assert.deepEqual(acts, [
@@ -98,7 +98,7 @@ test('switches write Orca settings or config.json; numbers, lists and selects wr
     { kind: 'setting', key: 'autoForm', value: true },
     { kind: 'config', patch: { statusBar: { working: false } } },
     { kind: 'config', patch: { autoForm: { delayMinutes: 2 } } },
-    { kind: 'config', patch: { autoForm: { workspaces: ['REN-*', 'PROJ-*'] } } },
+    { kind: 'config', patch: { autoForm: { agents: ['claude', 'codex'] } } },
     { kind: 'config', patch: { panel: { groupBy: 'none' } } }
   ])
   assert.deepEqual(sent.at(-1), { type: 'note', note: 'Preview lines: needs a whole number, 1 to 60' })

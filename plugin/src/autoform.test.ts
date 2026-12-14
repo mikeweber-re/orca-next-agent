@@ -78,7 +78,7 @@ test('skip: a deny word anywhere in a question, header, label, description or pr
 })
 
 test('skip: an approval tag on the last line, or a [chain] question, even with no deny words', () => {
-  const tagged = question('Model', ['Opus (Recommended)', 'Sonnet'], { question: 'Pick one\nbypass REN-1 sha256:abc123' })
+  const tagged = question('Model', ['Opus (Recommended)', 'Sonnet'], { question: 'Pick one\nbypass PROJ-1 sha256:abc123' })
   assert.deepEqual(recommendedAnswers(form(tagged), []), { ok: false, why: 'Q1: approval tag' })
   const chain = question('Model', ['Opus (Recommended)', 'Sonnet'], { question: '[chain] Pick one' })
   assert.deepEqual(recommendedAnswers(form(chain), []), { ok: false, why: 'Q1: approval tag' })
@@ -89,15 +89,21 @@ test('fail closed on input it does not understand', () => {
     assert.equal(parseForm(input).ok, false, JSON.stringify(input))
 })
 
-test('scope: off for unknown, unlisted and blocked workspaces and other agents; on for a listed ticket workspace', () => {
-  const config = { ...DEFAULT_AUTO_FORM, workspaces: ['REN-1234', 'id-ok'] }
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-1234', workspaceIds: ['w1'] }, config), null)
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: null, workspaceIds: ['id-ok'] }, config), null)
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-1234', workspaceIds: [] }, { ...DEFAULT_AUTO_FORM, workspaces: [] }), 'workspace REN-1234 not in autoForm.workspaces')
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: null, workspaceIds: [] }, config), 'workspace unknown')
-  assert.equal(outOfScope({ agent: 'codex', workspaceName: 'REN-1234', workspaceIds: [] }, config), 'agent codex not in autoForm.agents')
-  // The office tabs stay out even when someone lists them.
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'Office', workspaceIds: ['w2'] }, { ...config, workspaces: ['office'] }), 'workspace Office is blocked')
+test('scope: agent, known workspace, and the session type must allow it', () => {
+  const on = { id: 'tickets', autoForm: true }
+  const off = { id: 'other', autoForm: false }
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'PROJ-1234', workspaceIds: ['w1'] }, DEFAULT_AUTO_FORM, on), null)
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: null, workspaceIds: ['id-ok'] }, DEFAULT_AUTO_FORM, on), null)
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'PROJ-1234', workspaceIds: [] }, DEFAULT_AUTO_FORM, off), 'session type other has autoForm off')
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: null, workspaceIds: [] }, DEFAULT_AUTO_FORM, on), 'workspace unknown')
+  assert.equal(outOfScope({ agent: 'codex', workspaceName: 'PROJ-1234', workspaceIds: [] }, DEFAULT_AUTO_FORM, on), 'agent codex not in autoForm.agents')
+  // The fallback type with autoForm on still waits for the workspace name: a named type could match it.
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: null, workspaceIds: ['w9'] }, DEFAULT_AUTO_FORM, { id: 'other', autoForm: true }), 'workspace name unknown')
+})
+
+test('the plugin defaults are generic: auto-form scope lives in session types, no workspace lists', () => {
+  assert.ok(!('workspaces' in DEFAULT_AUTO_FORM) && !('blockWorkspaces' in DEFAULT_AUTO_FORM))
+  assert.deepEqual([DEFAULT_AUTO_FORM.dryRun, DEFAULT_AUTO_FORM.activeHours, DEFAULT_AUTO_FORM.perWorkspaceHour], [false, null, null])
 })
 
 test('rate limit: one answer per pane and form, at most perHour an hour', () => {
@@ -110,6 +116,22 @@ test('rate limit: one answer per pane and form, at most perHour an hour', () => 
   const third = rateCheck(second.next, 't3|h', 30, 2)
   assert.deepEqual([third.ok, third.ok ? null : third.why], [false, 'hourly'])
   assert.ok(rateCheck(third.next, 't3|h', HOUR_MS + 1, 2).ok)
+})
+
+test('perWorkspaceHour: null is the same as perHour (old behavior); a lower cap stops one workspace only', () => {
+  const ws = (workspace: string, perWorkspace: number | null) => ({ workspace, perWorkspace })
+  // Default: two answers in one workspace with perHour 2 both pass; the third hits the overall cap, as before.
+  const a = rateCheck(NO_RATE, 't1|h', 0, 2, ws('alpha', null))
+  const b = rateCheck(a.next, 't2|h', 1, 2, ws('alpha', null))
+  assert.ok(a.ok && b.ok)
+  const c = rateCheck(b.next, 't3|h', 2, 2, ws('beta', null))
+  assert.deepEqual([c.ok, c.ok ? null : c.why], [false, 'hourly'])
+  // Cap 1 per workspace: alpha's second form waits, beta still gets one.
+  const one = rateCheck(NO_RATE, 't1|h', 0, 10, ws('alpha', 1))
+  const again = rateCheck(one.next, 't2|h', 1, 10, ws('alpha', 1))
+  assert.deepEqual([again.ok, again.ok ? null : again.why], [false, 'workspace-hourly'])
+  assert.ok(rateCheck(again.next, 't3|h', 2, 10, ws('beta', 1)).ok)
+  assert.ok(rateCheck(again.next, 't2|h', HOUR_MS + 1, 10, ws('alpha', 1)).ok)
 })
 
 test('the deny text names every pick and says it is not Mike', () => {
@@ -137,26 +159,15 @@ test('form hash is stable and tells forms apart; the audit log keeps the newest 
 })
 
 test('globs: * is any run of characters, whole name, any case', () => {
-  assert.ok(globMatch('REN-*', 'REN-3419-1 erase-applicant-esa-paths'))
-  assert.ok(globMatch('ren-*', 'REN-3888'))
-  assert.ok(globMatch('office*', 'OfficeHQ (main)'))
-  assert.ok(globMatch('*-ui', 'office-ui'))
-  assert.ok(globMatch('Execs', 'execs'))
-  assert.ok(!globMatch('REN-*', 'INC-31-2 ai-cancel-guard-followups'))
-  assert.ok(!globMatch('REN-*', 'cody/ren3883-kickoff-map'))
-  assert.ok(!globMatch('Execs', 'Execs2'))
+  assert.ok(globMatch('PROJ-*', 'PROJ-3419-1 some-branch-name'))
+  assert.ok(globMatch('proj-*', 'PROJ-3888'))
+  assert.ok(globMatch('home*', 'HomeBase (main)'))
+  assert.ok(globMatch('*-ui', 'site-ui'))
+  assert.ok(globMatch('Docs', 'docs'))
+  assert.ok(!globMatch('PROJ-*', 'OPS-31-2 follow-ups'))
+  assert.ok(!globMatch('PROJ-*', 'bot/proj3883-map'))
+  assert.ok(!globMatch('Docs', 'Docs2'))
   // Regex characters are literal.
-  assert.ok(!globMatch('REN.1', 'RENX1'))
-  assert.ok(globMatch('OfficeHQ (main)', 'officehq (main)'))
-})
-
-test('scope defaults: REN cards allowed, every office card blocked, blocked wins over allowed', () => {
-  const at = (workspaceName: string) => outOfScope({ agent: 'claude', workspaceName, workspaceIds: [] }, DEFAULT_AUTO_FORM)
-  assert.equal(at('REN-3888 ren-3888-score-each-animal'), null)
-  assert.equal(at('INC-31-2 ai-cancel-guard-followups'), 'workspace INC-31-2 ai-cancel-guard-followups not in autoForm.workspaces')
-  for (const office of ['OfficeHQ (main)', 'office-board-of-directors', 'office-ui', 'Execs', 'Leads', 'Product', 'Secretaries', 'Talent', 'alien/home'])
-    assert.ok(at(office)?.endsWith('is blocked'), office)
-  const both = { ...DEFAULT_AUTO_FORM, workspaces: ['*'], blockWorkspaces: ['REN-3888*'] }
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-3888 x', workspaceIds: [] }, both), 'workspace REN-3888 x is blocked')
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-3889 x', workspaceIds: [] }, both), null)
+  assert.ok(!globMatch('PROJ.1', 'PROJX1'))
+  assert.ok(globMatch('HomeBase (main)', 'homebase (main)'))
 })
