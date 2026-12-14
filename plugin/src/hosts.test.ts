@@ -148,15 +148,15 @@ const quietHost = () =>
   })
 
 const lastBadge = (worker: { host: { callsOf: (m: 'statusBar.update') => readonly unknown[] } }): unknown =>
-  (worker.host.callsOf('statusBar.update').at(-1) as { text?: string } | undefined)?.text
+  (worker.host.callsOf('statusBar.update').filter((c) => (c as { id: string }).id === 'needs-you').at(-1) as { text?: string } | undefined)?.text
 
 test('the worker counts paired-host agents in the badge and reveals them with the host id', async () => {
   const fake = fakeHosts()
   const worker = await mountWorker(fake.main, { host: quietHost() })
   await new Promise((r) => setTimeout(r, 20))
-  assert.equal(lastBadge(worker), '1 agent needs you')
+  assert.equal(lastBadge(worker), '1')
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'local', terminalId: 'term_local', title: 'local one', state: 'waiting', receivedAt: 50 })
-  assert.equal(lastBadge(worker), '2 agents need you')
+  assert.equal(lastBadge(worker), '2')
   assert.equal(await worker.command('next'), 'Jumped to remote one (waiting)')
   assert.deepEqual(fake.state.reveals, [{ hostId: HOST_A, worktreeId: 'wt-t1:l1', tabId: 't1', leafId: 'l1' }])
   assert.equal(await worker.command('next'), 'Jumped to local one (waiting)')
@@ -171,14 +171,14 @@ test('a host that goes away, or keeps failing, drops its agents; it comes back w
   const fake = fakeHosts()
   const worker = await mountWorker(fake.main, { host: quietHost() })
   await new Promise((r) => setTimeout(r, 20))
-  assert.equal(lastBadge(worker), '1 agent needs you')
+  assert.equal(lastBadge(worker), '1')
 
   // Two failed polls in a row drop the host's panes; the first failure is logged once.
   fake.state.agents.set(HOST_A, new Error('box asleep'))
   assert.equal(await worker.command('next'), 'Jumped to remote one (waiting)')
   fake.state.clock += backoffMs(0, 1) + 1
   assert.equal(await worker.command('next'), 'No agent needs you right now')
-  assert.equal(lastBadge(worker), '0 agents need you')
+  assert.equal(lastBadge(worker), '0')
   assert.equal(worker.logs.filter((l) => l.startsWith(`host ${HOST_A} poll failed`)).length, 1)
 
   // It answers again.

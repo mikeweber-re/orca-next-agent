@@ -114,16 +114,27 @@
     ],
     "statusBarItems": [
       {
-        "id": "needs-you",
-        "icon": "bell",
-        "tone": "accent",
-        "command": "next"
-      },
-      {
         "id": "auto-next",
+        "text": "Auto",
         "icon": "stop",
         "tone": "neutral",
         "command": "toggle-auto"
+      },
+      {
+        "id": "needs-you",
+        "icon": "bell",
+        "tone": "warning",
+        "command": "next"
+      },
+      {
+        "id": "working",
+        "icon": "activity",
+        "tone": "accent"
+      },
+      {
+        "id": "idle",
+        "icon": "check",
+        "tone": "neutral"
       }
     ],
     "settings": [

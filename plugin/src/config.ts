@@ -28,8 +28,12 @@ export type Config = {
   readonly statusBar: {
     /** Show the "N agents need you" item. */
     readonly needsYou: boolean
-    /** Show the "Auto: on/off" item. */
+    /** Show the "Auto" item. */
     readonly autoJump: boolean
+    /** Show the count of working agents. */
+    readonly working: boolean
+    /** Show the count of finished, idle agents. */
+    readonly idle: boolean
   }
   readonly panel: {
     /** Draw the sidebar panel's list. Off: the panel says it is turned off, and the worker stops posting rows to it. */
@@ -109,7 +113,7 @@ export type Config = {
 
 export const DEFAULT_CONFIG: Config = {
   version: 1,
-  statusBar: { needsYou: true, autoJump: true },
+  statusBar: { needsYou: true, autoJump: true, working: true, idle: true },
   panel: { enabled: true, groupBy: 'workspace' },
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false },
@@ -157,7 +161,7 @@ const typed: Spec = { text: { kind: 'string' }, enter: bool }
 /** Mirrors `Config`; `parseConfig` checks a file against it. */
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
-  statusBar: { needsYou: bool, autoJump: bool },
+  statusBar: { needsYou: bool, autoJump: bool, working: bool, idle: bool },
   panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY } },
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool },

@@ -123,8 +123,14 @@ type Mounted = Awaited<ReturnType<typeof mountWorker>>
 const status = (worker: Mounted, pane: string, state: 'working' | 'waiting' | 'blocked' | 'done', at: number, workspaceListId = 'w') =>
   worker.emit('agent.status.changed', { workspaceId: `raw-${workspaceListId}`, workspaceListId, paneKey: pane, terminalId: `term_${pane}`, title: pane, state, receivedAt: at })
 
-const autoItem = (worker: Mounted): { text?: string } | undefined =>
-  worker.host.callsOf('statusBar.update').filter((c) => (c as { id: string }).id === 'auto-next').at(-1) as { text?: string } | undefined
+const autoItem = (worker: Mounted): { text?: string; icon?: string; tone?: string } | undefined =>
+  worker.host.callsOf('statusBar.update').filter((c) => (c as { id: string }).id === 'auto-next').at(-1) as { text?: string; icon?: string; tone?: string } | undefined
+
+/** The Auto item reads "Auto" with a green play icon when on, a grey stop icon when off, and never carries a note. */
+const autoState = (worker: Mounted): string | undefined => {
+  const item = autoItem(worker)
+  return item ? `${item.text} ${item.icon} ${item.tone}` : undefined
+}
 
 /** Two agents waiting, a older than b; the command jumps to a and arms it. */
 const twoWaiting = async (setup: ReturnType<typeof localSetup>): Promise<Mounted> => {
@@ -151,7 +157,7 @@ test('answering the armed pane jumps to the next waiting one after the debounce'
   setup.clock.now += 5_000
   await setup.timers.fire()
   assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
-  assert.equal(autoItem(worker)?.text, 'Auto: on (no one else waiting)')
+  assert.equal(autoState(worker), 'Auto play success')
   assert.ok(worker.logs.includes('auto: let go of term_b (no one else is waiting)'))
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
@@ -197,7 +203,7 @@ test('an empty line: answering the only waiting agent jumps nowhere', async () =
   setup.clock.now += 5_000
   await setup.timers.fire()
   assert.deepEqual(setup.reveals, ['term_a'])
-  assert.equal(autoItem(worker)?.text, 'Auto: on (no one else waiting)')
+  assert.equal(autoState(worker), 'Auto play success')
   await worker.deactivate()
 })
 
@@ -230,7 +236,7 @@ test('auto jump off: the command still jumps, answering does not', async () => {
   const worker = await twoWaiting(setup)
   await status(worker, 'a', 'working', 30)
   assert.equal(setup.timers.live().length, 0)
-  assert.equal(autoItem(worker)?.text, 'Auto: off')
+  assert.equal(autoState(worker), 'Auto stop neutral')
   await worker.deactivate()
 })
 
@@ -238,20 +244,20 @@ test('the toggle flips the saved setting and the status bar item; a new worker s
   const setup = localSetup({ autoNext: false })
   const worker = await mountWorker(setup.main, { host: setup.host })
   await settle()
-  assert.equal(autoItem(worker)?.text, 'Auto: off')
+  assert.equal(autoState(worker), 'Auto stop neutral')
   assert.match(String(await worker.command('toggle-auto')), /^Auto jump on/)
   assert.equal(worker.host.data().settings.autoNext, true)
-  assert.equal(autoItem(worker)?.text, 'Auto: on')
+  assert.equal(autoState(worker), 'Auto play success')
   await worker.deactivate()
 
   // A restart reads the saved value.
   const again = localSetup({ autoNext: true })
   const restarted = await mountWorker(again.main, { host: again.host })
   await settle()
-  assert.equal(autoItem(restarted)?.text, 'Auto: on')
+  assert.equal(autoState(restarted), 'Auto play success')
   assert.equal(await restarted.command('toggle-auto'), 'Auto jump off')
   assert.equal(restarted.host.data().settings.autoNext, false)
-  assert.equal(autoItem(restarted)?.text, 'Auto: off')
+  assert.equal(autoState(restarted), 'Auto stop neutral')
   await restarted.deactivate()
 })
 

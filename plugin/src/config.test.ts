@@ -21,7 +21,7 @@ test('an empty object, and the generated file, give the defaults with no problem
 test('a partial file overrides only the keys it has', () => {
   const { config, problems } = parseConfig({ statusBar: { autoJump: false } })
   assert.deepEqual(problems, [])
-  assert.deepEqual(config, { ...DEFAULT_CONFIG, statusBar: { needsYou: true, autoJump: false } })
+  assert.deepEqual(config, { ...DEFAULT_CONFIG, statusBar: { needsYou: true, autoJump: false, working: true, idle: true } })
 })
 
 test('wrong types, bad union values and unknown keys are reported and keep the default', () => {
@@ -31,7 +31,7 @@ test('wrong types, bad union values and unknown keys are reported and keep the d
     panel: 'off',
     colour: 'red'
   })
-  assert.deepEqual(config, { ...DEFAULT_CONFIG, statusBar: { needsYou: true, autoJump: false } })
+  assert.deepEqual(config, { ...DEFAULT_CONFIG, statusBar: { needsYou: true, autoJump: false, working: true, idle: true } })
   assert.deepEqual(problems, [
     'colour: unknown key',
     'version: expected one of 1, got 2',

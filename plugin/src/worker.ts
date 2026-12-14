@@ -13,6 +13,7 @@ import {
   learnAgents,
   ordered,
   pickNext,
+  remoteKey,
   replaceHost,
   seed,
   summary,
@@ -35,10 +36,9 @@ import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candi
 import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
+import { countRest, statusItems } from './statusbar'
 import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress } from './jumplog'
 
-const STATUS_ID = 'needs-you'
-const AUTO_ID = 'auto-next'
 /** How often paired hosts are polled for their agents; they send no events. */
 const POLL_MS = 5_000
 /** How often the list of paired hosts is read again. */
@@ -49,6 +49,8 @@ const MAX_BACKOFF_MS = 120_000
 const DROP_AFTER_FAILURES = 2
 /** A press waits this long at most for a paired-host poll, so a slow or sleeping host never holds up a jump. */
 const PRESS_WAIT_MS = 250
+/** Panes whose workspace has nothing in line are checked for closed terminals at most this often (status bar counts). */
+const PRUNE_STATES_EVERY_MS = 30_000
 /** How long the panel shows an automatic approval. */
 const AUTO_APPROVED_SHOW_MS = 60_000
 /** A pane whose workspace the name cache lacks reads `workspace.list` again, at most this often. */
@@ -163,6 +165,13 @@ export const makeWorker = (deps: Deps): Worker => {
     let lastJumpAt = Number.NEGATIVE_INFINITY
     /** The last "jump to next" press, to drop a second one that follows within 400 ms. */
     let lastPress: LastPress | null = null
+    /** Every local pane's last state (working and idle included), for the status bar counts. */
+    let states: ReadonlyMap<string, { readonly state: AgentState; readonly workspaceId: string | null }> = new Map()
+    /** Each paired host's panes and states from its last poll. */
+    let remoteStates: ReadonlyMap<string, readonly (readonly [string, AgentState])[]> = new Map()
+    let statesPrunedAt = Number.NEGATIVE_INFINITY
+    /** What each status bar item last got, so an unchanged item is not sent again. */
+    let sentItems: ReadonlyMap<string, string> = new Map()
     /** What open panels last heard, so an unchanged line is not posted again. */
     let posted = ''
     /** Agents whose terminal closed while they waited (`resume`), and what open panels last heard of them. */
@@ -425,27 +434,46 @@ export const makeWorker = (deps: Deps): Worker => {
       postRows()
       postStalled()
       await checkNotify()
-      const { count, asking } = summary(line())
-      const keys = await readShortcuts(orca)
-      await orca.host.call('statusBar.update', {
-        id: STATUS_ID,
-        text: count === 1 ? '1 agent needs you' : `${count} agents need you`,
-        tone: asking > 0 ? 'warning' : 'accent',
-        tooltip: `Click${keys ? ' or press Ctrl+Shift+U (or Cmd+Shift+U on macOS)' : ''} to jump to the one that has waited longest.`,
-        visible: count > 0 && config.statusBar.needsYou
-      })
+      await refreshItems(await readAutoNext(orca))
     }
 
-    const refreshAutoItem = async (on: boolean, note?: string): Promise<void> => {
-      const keys = await readShortcuts(orca)
-      await orca.host.call('statusBar.update', {
-        id: AUTO_ID,
-        text: `Auto: ${on ? 'on' : 'off'}${note ? ` (${note})` : ''}`,
-        icon: on ? 'play' : 'stop',
-        tone: on ? 'success' : 'neutral',
-        tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click${keys ? ' or press Ctrl+Shift+Alt+U (or Cmd+Shift+Alt+U on macOS)' : ''} to turn it ${on ? 'off' : 'on'}.`,
-        visible: config.statusBar.autoJump
+    /** Sends the four status bar items (Auto, needs you, working, idle); only the ones that changed. */
+    const refreshItems = async (autoOn: boolean): Promise<void> => {
+      const waiting = line()
+      const { count } = summary(waiting)
+      const first = ordered(waiting, holds.pinned)[0]
+      const rest = countRest([...[...states].map(([key, s]) => [key, s.state] as const), ...[...remoteStates.values()].flat()], new Set(waiting.keys()))
+      const items = statusItems({
+        counts: {
+          needs: count,
+          blocked: [...waiting.values()].filter((w) => w.state === 'blocked').length,
+          next: first ? { title: first.title ?? first.paneKey, since: first.since } : null,
+          ...rest
+        },
+        autoOn,
+        keys: await readShortcuts(orca),
+        show: config.statusBar,
+        paired: hosts.size > 0,
+        now: deps.now()
       })
+      for (const item of items) {
+        const sent = JSON.stringify(item)
+        if (sentItems.get(item.id) === sent) continue
+        sentItems = new Map([...sentItems, [item.id, sent]])
+        await orca.host.call('statusBar.update', item)
+      }
+    }
+
+    const refreshAutoItem = (on: boolean): Promise<void> => refreshItems(on)
+
+    /** Records a local pane's state for the working and idle counts. */
+    const noteState = (key: string, state: AgentState, workspaceId: string | null): void => {
+      states = new Map([...states, [key, { state, workspaceId }]])
+    }
+
+    /** Drops local panes whose terminal Orca no longer lists in `workspaceId`. */
+    const keepStates = (workspaceId: string, live: ReadonlySet<string>): void => {
+      states = new Map([...states].filter(([key, s]) => s.workspaceId !== workspaceId || live.has(key)))
     }
 
     const stopTimer = (): void => {
@@ -470,6 +498,9 @@ export const makeWorker = (deps: Deps): Worker => {
           try {
             const { agents } = await orca.host.call('agents.list', { workspaceId: w.id })
             setQueue(learnAgents(seed(queue, w.id, agents, includeDone), agents))
+            agents.forEach((a) => {
+              if (a.terminalId !== null && !states.has(a.terminalId)) noteState(a.terminalId, a.state, w.id)
+            })
           } catch (error) {
             orca.log(`seed: agents.list ${w.name} failed (${errorText(error)})`)
           }
@@ -488,16 +519,26 @@ export const makeWorker = (deps: Deps): Worker => {
     const pruneClosed = async (): Promise<boolean> => {
       const was = queue
       const before = queue.size
-      const workspaceIds = [...new Set([...queue.values()].flatMap((w) => (w.workspaceId && w.terminalId ? [w.workspaceId] : [])))]
+      const statesBefore = states.size
+      const inLine = new Set([...queue.values()].flatMap((w) => (w.workspaceId && w.terminalId ? [w.workspaceId] : [])))
+      // Workspaces with only working or idle panes: every 30 s, for the status bar counts.
+      const statesDue = deps.now() - statesPrunedAt >= PRUNE_STATES_EVERY_MS
+      if (statesDue) statesPrunedAt = deps.now()
+      const others = statesDue ? [...states.values()].flatMap((s) => (s.workspaceId && !inLine.has(s.workspaceId) ? [s.workspaceId] : [])) : []
+      const workspaceIds = [...new Set([...inLine, ...others])]
       for (const workspaceId of workspaceIds) {
         try {
           const { terminals, truncated } = await orca.host.call('terminal.list', { workspaceId })
-          if (!truncated) setQueue(keepLive(queue, workspaceId, new Set(terminals.map((t) => t.id))))
+          if (truncated) continue
+          const live = new Set(terminals.map((t) => t.id))
+          keepStates(workspaceId, live)
+          setQueue(keepLive(queue, workspaceId, live))
         } catch (error) {
           orca.log(`prune: terminal.list ${workspaceId} failed (${errorText(error)})`)
         }
       }
-      if (queue.size === before) return false
+      // Only working or idle panes closed: the counts changed, the line did not.
+      if (queue.size === before) return states.size !== statesBefore
       const dropped = [...was].filter(([key]) => !queue.has(key)).map(([, w]) => w)
       closed = new Set([...closed, ...dropped.map(entryKey)])
       if (config.resume.enabled) stalled = stallPruned(stalled, dropped, deps.now())
@@ -525,6 +566,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const listed = new Set(await deps.remote.listHosts())
         const before = hosts
         hosts = new Map([...listed].map((id) => [id, before.get(id) ?? { failures: 0, nextAt: 0 }]))
+        remoteStates = new Map([...remoteStates].filter(([id]) => listed.has(id)))
         setQueue(keepHosts(queue, listed))
         const changed = before.size !== hosts.size || [...listed].some((id) => !before.has(id))
         if (changed || lastHostError !== null) orca.log(`paired hosts: ${[...listed].join(', ') || 'none'}`)
@@ -545,6 +587,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const agents = await deps.remote.listAgents(hostId)
         if (!hosts.has(hostId)) return
         setQueue(replaceHost(queue, hostId, agents, includeDone))
+        remoteStates = new Map([...remoteStates, [hostId, agents.map((a) => [remoteKey(hostId, a.paneKey), a.state] as const)]])
         if (armed?.hostId === hostId) {
           const pane = agents.find((a) => a.paneKey === armed?.paneKey)
           if (pane) onArmedState(pane.state)
@@ -555,7 +598,10 @@ export const makeWorker = (deps: Deps): Worker => {
       } catch (error) {
         const failed = failures + 1
         if (failed === 1) orca.log(`host ${hostId} poll failed (${errorText(error)}); backing off`)
-        if (failed >= DROP_AFTER_FAILURES) setQueue(replaceHost(queue, hostId, [], includeDone))
+        if (failed >= DROP_AFTER_FAILURES) {
+          setQueue(replaceHost(queue, hostId, [], includeDone))
+          remoteStates = new Map([...remoteStates].filter(([id]) => id !== hostId))
+        }
         next({ failures: failed, nextAt: now + backoffMs(deps.pollMs, failed) })
       }
     }
@@ -699,7 +745,6 @@ export const makeWorker = (deps: Deps): Worker => {
       const target = pickNext(others, null, holds.pinned)
       if (!target) {
         disarm('no one else is waiting')
-        await refreshAutoItem(true, 'no one else waiting')
         return
       }
       orca.log(`auto: jump from ${owner.key} to ${entryKey(target)}`)
@@ -717,6 +762,7 @@ export const makeWorker = (deps: Deps): Worker => {
       // Only that switch counts; a working event while it was not in line may come right after `agent.tool.before`.
       const wasInLine = event.terminalId !== undefined && queue.has(event.terminalId)
       setQueue(applyEvent(queue, event, await readIncludeDone(orca)))
+      noteState(event.terminalId ?? event.paneKey, effectiveState(event).state, event.workspaceId ?? null)
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
       // Status events come from this machine's agents only; paired hosts are polled.
       const candidate = event.terminalId ? candidates.get(event.terminalId) : undefined
@@ -738,6 +784,7 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.events.on('workspace.removed', async ({ workspaceId, workspaceListId }) => {
       closed = new Set([...closed, ...[...queue].filter(([, w]) => w.workspaceId === workspaceId).map(([key]) => key)])
       setQueue(dropWorkspace(queue, workspaceId))
+      states = new Map([...states].filter(([, s]) => s.workspaceId !== workspaceId))
       if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
       await refreshNames()
       await refreshStatusBar()

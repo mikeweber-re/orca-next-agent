@@ -11,13 +11,24 @@
 
   "statusBar": {
     // boolean. Default: true.
-    // Show the "N agents need you" status bar item (it still hides when no one is waiting).
+    // Show the bell item: how many agents need you (it still hides when no one is waiting).
+    // Amber, red when one is blocked. Click it to jump to the next one.
     "needsYou": true,
 
     // boolean. Default: true.
-    // Show the "Auto: on/off" status bar item. Auto jump itself keeps working; turn it on or off
-    // with the autoNext setting or its key.
-    "autoJump": true
+    // Show the "Auto" item: green play when auto jump is on, grey stop when off. Click it to turn
+    // auto jump on or off. Auto jump itself keeps working when the item is hidden; turn it on or
+    // off with the autoNext setting or its key.
+    "autoJump": true,
+
+    // boolean. Default: true.
+    // Show how many agents are working (blue). Hidden at 0. Clicking it does nothing.
+    "working": true,
+
+    // boolean. Default: true.
+    // Show how many agents finished their turn and sit idle (grey). Hidden at 0. Clicking it does
+    // nothing (Orca has no way for a plugin to open its panel).
+    "idle": true
   },
 
   "panel": {

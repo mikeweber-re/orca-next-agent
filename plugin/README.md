@@ -2,8 +2,20 @@
 
 One shortcut (`Ctrl+Shift+U`, or `Cmd+Shift+U` on macOS) jumps to the agent pane that has waited longest for you. Agents
 waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished turns (`done`) come
-after them only when the `includeDone` setting is on (off by default). Press again to cycle. A
-status bar item shows how many agents need you; click it to jump.
+after them only when the `includeDone` setting is on (off by default). Press again to cycle.
+
+The status bar shows four items side by side, each with its own icon and colour:
+
+| Item | Shows | Colour | Click |
+|---|---|---|---|
+| Auto | play when auto jump is on, stop when off | green on, grey off | turns auto jump on or off |
+| bell | how many agents need you (hidden at 0) | amber, red when one is blocked | jumps to the next one |
+| activity | how many agents are working (hidden at 0) | blue | nothing |
+| check | how many agents finished and sit idle (hidden at 0) | grey | nothing |
+
+Tooltips carry the words ("2 agents need you (1 blocked). Next: REN-3423, waiting 4m."). Paired
+hosts count too once Orca lists any. Orca has no way for a plugin to open its own panel, so the
+idle item does nothing when clicked.
 
 The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
 jump order, with how long each has waited and the paired host for remote panes. Press a card's
@@ -151,7 +163,7 @@ two collide on any platform.
 
 The `shortcuts` setting ("Keyboard shortcuts" in Orca Settings, under the plugin) is on by
 default. Turn it off and the keys above do nothing. It changes at once, no reload. The palette
-commands and both status bar items keep working, and the status bar tooltips stop naming the
+commands and the Auto and bell status bar items keep working, and the status bar tooltips stop naming the
 keys.
 
 Orca still takes the keys while the setting is off. They do not reach the terminal or other
@@ -190,7 +202,7 @@ terminals. Found in Orca 1.4.305's renderer bundle (the plugin keybinding matche
 
 ## Auto jump (since 0.3.0)
 
-Off by default. Turn it on or off with `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS), by clicking the "Auto: on/off" status
+Off by default. Turn it on or off with `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS), by clicking the "Auto" status
 bar item, or with the `autoNext` switch in Orca Settings. The choice is saved and changes at once,
 no reload.
 
@@ -204,7 +216,7 @@ It does nothing when:
 - the pane flips back to resting within 1.5 s (a flicker; it stays armed for your real answer);
 - you moved to another workspace in the main window since the jump, or its terminal closed (it lets go of the pane);
 - the pane was `done`, not asking (a message waking an idle agent is not an answer);
-- no one else is waiting (the item shows "no one else waiting" and lets go);
+- no one else is waiting (it lets go; the log says so);
 - the pane got no answer for 10 min.
 
 Pop-out cards work too (since 0.6.1): Orca reports only the main window's focus, so the plugin no
@@ -349,7 +361,7 @@ the one list: a card is a permission request when its agent has a pending tool c
 ## Snooze and pin (since 0.5.5)
 
 The open card has a Snooze button (pause icon) and a Pin button (star icon, filled in accent
-while pinned). A pinned card also shows a "★ pinned" badge. The "Auto: on/off" status bar item
+while pinned). A pinned card also shows a "★ pinned" badge. The "Auto" status bar item
 uses play and stop (since 0.6.0), so pause means snooze only.
 
 - Snooze hides the agent from the line for `snooze.minutes` (default 10). A snoozed agent does
@@ -404,8 +416,10 @@ default.
 | Key | Type | Default | What it does |
 |---|---|---|---|
 | `version` | `1` | `1` | Shape of the file, for later migrations. |
-| `statusBar.needsYou` | boolean | `true` | Show the "N agents need you" item. |
-| `statusBar.autoJump` | boolean | `true` | Show the "Auto: on/off" item. Auto jump itself keeps working. |
+| `statusBar.needsYou` | boolean | `true` | Show the bell item (how many agents need you). |
+| `statusBar.autoJump` | boolean | `true` | Show the "Auto" item. Auto jump itself keeps working. |
+| `statusBar.working` | boolean | `true` | Show the activity item (how many agents are working). |
+| `statusBar.idle` | boolean | `true` | Show the check item (how many agents finished and sit idle). |
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
 | `panel.groupBy` | `"none"`, `"workspace"` or `"project"` | `"workspace"` | Group the panel's list by workspace, by project, or not at all. The panel's Group by menu writes this key. |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). |

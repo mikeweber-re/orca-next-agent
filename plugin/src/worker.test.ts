@@ -225,7 +225,7 @@ test('config.json: written with the defaults when missing, hides what it turns o
 
   file.change(JSON.stringify({ statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false, size: 3 } }))
   await new Promise((r) => setTimeout(r, 20))
-  const off = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: false }, panel: { enabled: false, groupBy: 'workspace' } }
+  const off = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: false, working: true, idle: true }, panel: { enabled: false, groupBy: 'workspace' } }
   assert.deepEqual(worker.posts.at(-1), { event: 'config.changed', payload: off })
   assert.equal(visible('needs-you'), false)
   assert.equal(visible('auto-next'), false)
@@ -314,7 +314,7 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
   const badge = (): unknown => (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((c) => c.id === 'needs-you').at(-1)?.text
 
   assert.deepEqual(await worker.request('queue.hold', { key: 'term_old', action: 'snooze' }), { ok: true, message: 'Snoozed old for 10 min' })
-  assert.equal(badge(), '1 agent needs you')
+  assert.equal(badge(), '1')
   const line = await worker.request('queue.get')
   assert.deepEqual(line.rows.map((r) => r.key), ['term_live'])
   assert.deepEqual(line.snoozed, [{ key: 'term_old', title: 'old', state: 'waiting', since: 1, workspace: 'w', until: 1_000 + 600_000 }])
@@ -327,7 +327,7 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
   now = 1_000 + 600_000
   timers.find((t) => t.at > now)?.fn()
   await new Promise((r) => setTimeout(r, 20))
-  assert.equal(badge(), '2 agents need you')
+  assert.equal(badge(), '2')
   assert.deepEqual((await worker.request('queue.get')).rows.map((r) => [r.key, r.pinned ?? false]), [['term_live', true], ['term_old', false]])
   assert.deepEqual((worker.posts.filter((p) => p.event === 'queue.changed').at(-1)?.payload as PanelLine | undefined)?.snoozed, [])
 
@@ -559,7 +559,7 @@ test('config.set writes the patch into config.json, keeps the rest, applies it, 
   const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
   await new Promise((r) => setTimeout(r, 20))
-  const want = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: true }, panel: { enabled: true, groupBy: 'project' } }
+  const want = { ...DEFAULT_CONFIG, statusBar: { needsYou: false, autoJump: true, working: true, idle: true }, panel: { enabled: true, groupBy: 'project' } }
   assert.deepEqual(await worker.request('config.set', { patch: { panel: { groupBy: 'project' } } }), { ok: true, config: want })
   assert.deepEqual(JSON.parse(file.text() ?? ''), { statusBar: { needsYou: false }, mine: true, panel: { groupBy: 'project' } })
   assert.deepEqual(worker.posts.filter((p) => p.event === 'config.changed').at(-1)?.payload, want)
@@ -889,4 +889,29 @@ test('jump log: every jump names its source; a second press of "next" inside 400
   )
   assert.deepEqual(jumps.records[0], { ts: 10_000, source: 'key', event: 'jump', from: null, to: 'term_old', title: 'old', state: 'waiting', queue: 2 })
   assert.deepEqual(jumps.records[1], { ts: 10_180, source: 'key', event: 'duplicate', from: 'term_old', to: null, queue: 2, afterMs: 180, previous: 'key' })
+})
+
+test('status bar: working and idle counts follow each pane; auto jump with no one left adds no note', async () => {
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  const item = (id: string): { text?: string; visible?: boolean } | undefined =>
+    (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((c) => c.id === id).at(-1)
+  // Seeded: one waiting agent (old), nobody working or idle.
+  assert.deepEqual([item('needs-you')?.text, item('working')?.visible, item('idle')?.visible], ['1', false, false])
+
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: 4 })
+  assert.deepEqual([item('working')?.text, item('working')?.visible], ['1', true])
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'done', receivedAt: 5 })
+  assert.deepEqual([item('working')?.visible, item('idle')?.text, item('idle')?.visible], [false, '1', true])
+  // Answered: old goes working, so needs you hides and working shows 1.
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'working', receivedAt: 6 })
+  assert.deepEqual([item('needs-you')?.visible, item('working')?.text, item('idle')?.text], [false, '1', '1'])
+  // An unchanged item is not sent again.
+  const before = worker.host.callsOf('statusBar.update').length
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'old', terminalId: 'term_old', title: 'old', state: 'working', receivedAt: 7 })
+  assert.equal(worker.host.callsOf('statusBar.update').length, before)
+  assert.ok(!(worker.host.callsOf('statusBar.update') as StatusUpdate[]).some((c) => c.text?.includes('no one else')))
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
 })
