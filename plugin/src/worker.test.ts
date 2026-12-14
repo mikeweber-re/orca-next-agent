@@ -216,6 +216,25 @@ test('panels get the line in jump order, hear when it changes, and jump by key',
   await worker.deactivate()
 })
 
+test('HTML panel: panes.get lists working and idle panes, panes.changed posts them, panes.jump reveals by key', async () => {
+  const reveal = fakeReveal({ ok: true })
+  const worker = await mountWorker(reveal.main, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'busy', state: 'working', receivedAt: 5 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'idle', terminalId: 'term_idle', title: 'idle', state: 'done', receivedAt: 6 })
+  const lists = await worker.request('panes.get')
+  assert.deepEqual(lists.working.map((r) => [r.key, r.title, r.state]), [['term_busy', 'busy', 'working']])
+  // includeDone is off by default, so a finished turn is idle, not in line.
+  assert.deepEqual(lists.idle.map((r) => [r.key, r.title, r.state]), [['term_idle', 'idle', 'idle']])
+  assert.deepEqual(worker.posts.filter((p) => p.event === 'panes.changed').at(-1), { event: 'panes.changed', payload: lists })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_busy' }), { message: 'Jumped to busy' })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_idle' }), { message: 'Jumped to idle' })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_old' }), { message: 'That agent is no longer working or idle' })
+  assert.deepEqual(reveal.calls, ['term_busy', 'term_idle'])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
 test('config.json: written with the defaults when missing, hides what it turns off, reloads on change', async () => {
   const file = memoryConfigFiles()
   const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })

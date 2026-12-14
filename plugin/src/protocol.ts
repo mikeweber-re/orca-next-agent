@@ -1,6 +1,7 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
 import type { Config, ConfigPatch } from './config'
 import type { Feed, PanelAnswerKind } from './feed'
+import type { PaneLists } from './panes'
 
 /** One agent in line, as the panel draws it. */
 export type PanelRow = {
@@ -104,6 +105,10 @@ declare module 'orca' {
      * use, or why the file was left alone.
      */
     'config.set': { input: { patch: ConfigPatch }; output: { ok: true; config: Config } | { ok: false; message: string } }
+    /** This machine's working and idle panes (not in line), for the HTML panel. */
+    'panes.get': { output: PaneLists }
+    /** Brings a working or idle pane forward by its key; answers what happened. */
+    'panes.jump': { input: { key: string }; output: { message: string } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
@@ -114,5 +119,7 @@ declare module 'orca' {
     'stalled.changed': { stalled: StalledRow[] }
     /** Posted to every open panel when the feed or its history changes. */
     'feed.changed': Feed
+    /** Posted to every open panel when the working or idle panes change. */
+    'panes.changed': PaneLists
   }
 }

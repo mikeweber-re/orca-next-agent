@@ -115,6 +115,13 @@
         "icon": "agent",
         "entry": "src/panel.tsx",
         "ui": "components"
+      },
+      {
+        "id": "queue-html",
+        "title": "Next Agent (HTML preview)",
+        "icon": "bot",
+        "entry": "src/html/panel.ts",
+        "ui": "html"
       }
     ],
     "statusBarItems": [

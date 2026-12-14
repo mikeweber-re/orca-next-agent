@@ -37,6 +37,7 @@ import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } f
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 import { countRest, statusItems } from './statusbar'
+import { mergePaneState, toPaneLists, type PaneLists, type PaneState } from './panes'
 import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
@@ -212,7 +213,9 @@ export const makeWorker = (deps: Deps): Worker => {
     /** The last "jump to next" press, to drop a second one that follows within 400 ms. */
     let lastPress: LastPress | null = null
     /** Every local pane's last state (working and idle included), for the status bar counts. */
-    let states: ReadonlyMap<string, { readonly state: AgentState; readonly workspaceId: string | null }> = new Map()
+    let states: ReadonlyMap<string, PaneState> = new Map()
+    /** What open panels last heard of the working and idle panes. */
+    let postedPanes = ''
     /** Each paired host's panes and states from its last poll. */
     let remoteStates: ReadonlyMap<string, readonly (readonly [string, AgentState])[]> = new Map()
     let statesPrunedAt = Number.NEGATIVE_INFINITY
@@ -515,6 +518,7 @@ export const makeWorker = (deps: Deps): Worker => {
         paired: hosts.size > 0,
         now: deps.now()
       })
+      postPanes()
       for (const item of items) {
         const sent = JSON.stringify(item)
         if (sentItems.get(item.id) === sent) continue
@@ -526,8 +530,21 @@ export const makeWorker = (deps: Deps): Worker => {
     const refreshAutoItem = (on: boolean): Promise<void> => refreshItems(on)
 
     /** Records a local pane's state for the working and idle counts. */
-    const noteState = (key: string, state: AgentState, workspaceId: string | null): void => {
-      states = new Map([...states, [key, { state, workspaceId }]])
+    const noteState = (key: string, state: AgentState, workspaceId: string | null, extra: Omit<PaneState, 'state' | 'workspaceId'> = {}): void => {
+      states = new Map([...states, [key, mergePaneState(states.get(key), { state, workspaceId, ...extra })]])
+    }
+
+    const paneLists = (): PaneLists =>
+      toPaneLists(states, new Set(line().keys()), (id) => names.get(listIds.get(id) ?? id)?.name)
+
+    /** Posts the working and idle panes to open panels when they changed (the HTML panel shows them). */
+    const postPanes = (): void => {
+      if (!config.panel.enabled) return
+      const lists = paneLists()
+      const sent = JSON.stringify(lists)
+      if (sent === postedPanes) return
+      postedPanes = sent
+      orca.panels.post('panes.changed', lists)
     }
 
     /** Drops local panes whose terminal Orca no longer lists in `workspaceId`. */
@@ -558,7 +575,8 @@ export const makeWorker = (deps: Deps): Worker => {
             const { agents } = await orca.host.call('agents.list', { workspaceId: w.id })
             setQueue(learnAgents(seed(queue, w.id, agents, includeDone), agents))
             agents.forEach((a) => {
-              if (a.terminalId !== null && !states.has(a.terminalId)) noteState(a.terminalId, a.state, w.id)
+              if (a.terminalId !== null && !states.has(a.terminalId))
+                noteState(a.terminalId, a.state, w.id, { title: a.title ?? undefined, agent: a.agent ?? undefined, since: a.stateStartedAt })
             })
           } catch (error) {
             orca.log(`seed: agents.list ${w.name} failed (${errorText(error)})`)
@@ -883,7 +901,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const lineBefore = new Set(line().keys())
       setQueue(applyEvent(queue, event, await readIncludeDone(orca)))
       const joined = [...line()].filter(([key, w]) => !lineBefore.has(key) && isAsking(w.state)).map(([key]) => key)
-      noteState(event.terminalId ?? event.paneKey, effectiveState(event).state, event.workspaceId ?? null)
+      noteState(event.terminalId ?? event.paneKey, effectiveState(event).state, event.workspaceId ?? null, { title: event.title, since: effectiveState(event).since })
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
       if (event.terminalId) formStateChanged(event.terminalId, effectiveState(event).state)
       // Status events come from this machine's agents only; paired hosts are polled.
@@ -1100,6 +1118,20 @@ export const makeWorker = (deps: Deps): Worker => {
       await prepareQueue()
       const target = queue.get(key)
       return { message: target ? await jumpTo(target, 'panel-jump') : 'That agent no longer needs you' }
+    })
+    orca.panels.handle('panes.get', () => paneLists())
+    orca.panels.handle('panes.jump', async ({ key }) => {
+      const pane = states.get(key)
+      if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return { message: 'That agent is no longer working or idle' }
+      const label = pane.title ?? key
+      orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
+      const revealed = await deps.revealTab(key)
+      orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
+      if (revealed.ok) return { message: `Jumped to ${label}` }
+      const listId = pane.workspaceId ? (listIds.get(pane.workspaceId) ?? pane.workspaceId) : null
+      const opened = listId ? await openWorkspace(listId) : false
+      const focused = await focusPane(key)
+      return { message: opened || focused ? `Moved toward ${label}; its tab may not be in front` : `Orca did not move to ${label}` }
     })
     orca.panels.handle('stalled.get', () => {
       postStalled()
