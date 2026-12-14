@@ -213,7 +213,8 @@ export type KeyPress = {
  * True when the press is exactly this shortcut, written as the hints write it ("Cmd+Shift+U",
  * "Ctrl+Shift+Alt+U"). Lets the frame forward Orca's shortcuts, which do not fire while focus is in it.
  */
-export const chordMatches = (chord: string, press: KeyPress): boolean => {
+export const chordMatches = (chord: string | null | undefined, press: KeyPress): boolean => {
+  if (!chord) return false
   const parts = chord.split('+').map((part) => part.trim().toLowerCase())
   const last = parts[parts.length - 1] ?? ''
   if (last === '') return false

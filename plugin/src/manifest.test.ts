@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
+import { DEFAULT_KEYS, KEY_COMMANDS } from './keys'
+
 type Keybinding = { readonly command: string; readonly key: string }
 type Setting = { readonly key: string; readonly title: string; readonly description: string; readonly default: unknown }
 type Platform = 'darwin' | 'linux' | 'win32'
@@ -44,7 +46,8 @@ test('the palette commands carry no key, so the shortcuts setting never blocks t
   assert.deepEqual(keysFor('next'), [])
   assert.deepEqual(keysFor('toggle-auto'), [])
   const ids = manifest.contributes.commands.map((c) => c.id)
-  assert.deepEqual(ids, ['next', 'toggle-auto', 'next-key', 'toggle-auto-key', 'toggle-auto-form'])
+  assert.deepEqual(ids, ['next', 'toggle-auto', 'next-key', 'toggle-auto-key', 'toggle-auto-form', 'toggle-auto-form-key'])
+  assert.deepEqual(keysFor('toggle-auto-form'), [])
 })
 
 test('the shortcuts setting is on by default and names every key', () => {
@@ -63,9 +66,22 @@ test('no two keybindings land on the same chord on any platform', () => {
   })
 })
 
-test('auto-form is off by default and has no key', () => {
+test('auto-form is off by default; its key command has the Cmd key and a literal Ctrl key', () => {
   const setting = manifest.contributes.settings.find((s) => s.key === 'autoForm')
   assert.ok(setting)
   assert.equal(setting.default, false)
-  assert.deepEqual(keysFor('toggle-auto-form'), [])
+  assert.deepEqual(keysFor('toggle-auto-form-key').sort(), ['Cmd+Shift+Alt+F', 'Ctrl+Shift+Alt+F'])
+})
+
+test('every key command has a key, and the hint defaults in src/keys.ts are its keys', () => {
+  KEY_COMMANDS.forEach((command) => {
+    assert.deepEqual(keysFor(command).sort(), [DEFAULT_KEYS.mac[command], DEFAULT_KEYS.other[command]].sort(), command)
+  })
+  const keyed = new Set(bindings.map((b) => b.command))
+  assert.deepEqual([...keyed].sort(), [...KEY_COMMANDS].sort())
+})
+
+test('the settings text says where to change the keys', () => {
+  const setting = manifest.contributes.settings.find((s) => s.key === 'shortcuts')
+  assert.ok(setting?.description.includes('Orca Settings > Shortcuts'))
 })

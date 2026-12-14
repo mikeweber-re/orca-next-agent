@@ -7,7 +7,7 @@ The script is not bound to anything.
 | | `plugin/` | `script/next-agent` |
 |---|---|---|
 | Source of status | Orca's `agent.status.changed` events (supported API) | Orca's private `last-status.db` (can break on an update) |
-| Shortcut | Built in: `Ctrl+Shift+U` everywhere, also `Cmd+Shift+U` on macOS (since 0.3.1), plus a status bar counter; the `shortcuts` setting turns the keys off (since 0.3.2) | Bind it yourself (macOS Shortcuts, "Run Shell Script") |
+| Shortcut | Built in: `Ctrl+Shift+U` everywhere, also `Cmd+Shift+U` on macOS (since 0.3.1), plus a status bar counter; the `shortcuts` setting turns the keys off (since 0.3.2); change or clear any key in Orca Settings > Shortcuts (hints follow since 0.8.4) | Bind it yourself (macOS Shortcuts, "Run Shell Script") |
 | Pane focus | runtime `terminal.reveal` (workspace, tab, pane; since 0.2.1), else `workspace.open` + host `terminal.focus` | `orca terminal switch` (focuses the pane, does not bring its tab forward) |
 | Sees agents already waiting at start | Yes (`agents.list` at start, since 0.2.0) | Yes |
 | Agents on paired Orca hosts | Yes: polled every 5 s, same badge, revealed with the host id (since 0.2.2) | No |

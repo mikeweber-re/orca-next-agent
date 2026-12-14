@@ -58,7 +58,7 @@ export type AutoApprovedRow = {
  */
 export type PanelLine = { rows: PanelRow[]; snoozed: SnoozedRow[]; autoApproved?: AutoApprovedRow[] }
 
-/** The key names panels show in their hints; null while the shortcuts are off. */
+/** The key names panels show in their hints (Orca's keybindings over the defaults); null while the shortcuts are off. */
 export type KeyHintsPayload = { readonly keys: KeyHints | null }
 
 export type HoldAction = 'snooze' | 'unsnooze' | 'pin' | 'unpin'
@@ -98,7 +98,7 @@ declare module 'orca' {
     'preview.refresh': { input: { key: string }; output: { ok: boolean } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
     'config.get': { output: Config }
-    /** This machine's shortcut names (Cmd on macOS, Ctrl elsewhere); `keys` null while the `shortcuts` setting is off. */
+    /** The shortcut names in use (src/keys.ts); `keys` null while the `shortcuts` setting is off. */
     'keys.get': { output: KeyHintsPayload }
     /** Agents whose terminal closed while they waited, newest loss first. */
     'stalled.get': { output: { stalled: StalledRow[] } }
@@ -127,7 +127,7 @@ declare module 'orca' {
     'feed.changed': Feed
     /** Posted to every open panel when the working or idle panes change. */
     'panes.changed': PaneLists
-    /** Posted to every open panel when the `shortcuts` setting changes. */
+    /** Posted to every open panel when the `shortcuts` setting or a key in Orca's keybindings changes. */
     'keys.changed': KeyHintsPayload
   }
 }

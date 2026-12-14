@@ -2,6 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
 import { makeWorker, shortcutsOn } from './worker'
 import type { RemoteHosts } from './reveal'
+import { memoryKeybindingsFile, type KeybindingsFile } from './keybindings-file'
 
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
@@ -13,7 +14,7 @@ const noPairedHosts: RemoteHosts = {
 const settle = () => new Promise((r) => setTimeout(r, 20))
 
 /** One agent waiting in workspace w; `settings` is what the plugin's settings hold at start. */
-const setup = async (settings: Record<string, boolean>, platform = 'linux') => {
+const setup = async (settings: Record<string, boolean>, platform = 'linux', keybindingsFile?: KeybindingsFile) => {
   const reveals: string[] = []
   const worker = makeWorker({
     revealTab: async (terminalId) => (reveals.push(terminalId), { ok: true }),
@@ -21,7 +22,8 @@ const setup = async (settings: Record<string, boolean>, platform = 'linux') => {
     remote: noPairedHosts,
     pollMs: 0,
     now: Date.now,
-    platform
+    platform,
+    keybindingsFile
   })
   const host = mockHost({
     settings,
@@ -52,7 +54,7 @@ test('with the setting unset the keys jump and toggle auto jump', async () => {
   assert.equal(mounted.host.data().settings.autoNext, true)
   assert.deepEqual(reveals, ['term_a'])
   assert.ok(tooltips(mounted).some((t) => t.includes('Ctrl+Shift+U')))
-  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U' } })
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' } })
   await mounted.deactivate()
 })
 
@@ -60,7 +62,7 @@ test('on macOS the hints name Cmd, never Ctrl', async () => {
   const { mounted } = await setup({}, 'darwin')
   assert.ok(tooltips(mounted).some((t) => t.includes('Cmd+Shift+U')))
   assert.ok(tooltips(mounted).every((t) => !t.includes('Ctrl')))
-  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Cmd+Shift+U', toggleAuto: 'Cmd+Shift+Alt+U' } })
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Cmd+Shift+U', toggleAuto: 'Cmd+Shift+Alt+U', toggleAutoForm: 'Cmd+Shift+Alt+F' } })
   await mounted.deactivate()
 })
 
@@ -87,5 +89,51 @@ test('turning the setting back on restores the keys at once, no reload', async (
   mounted.host.respond('settings.get', { settings: { shortcuts: true } })
   assert.equal(await mounted.command('next-key'), 'Jumped to a (waiting)')
   assert.deepEqual(reveals, ['term_a'])
+  await mounted.deactivate()
+})
+
+test('the auto-form key toggles auto-form, and does nothing with the setting off', async () => {
+  const on = await setup({})
+  assert.match(String(await on.mounted.command('toggle-auto-form-key')), /^Auto-form on/)
+  assert.equal(on.mounted.host.data().settings.autoForm, true)
+  assert.ok(tooltips(on.mounted).some((t) => t.includes('Auto-form on. Click to stop (Ctrl+Shift+Alt+F)')))
+  await on.mounted.deactivate()
+
+  const off = await setup({ shortcuts: false })
+  assert.equal(await off.mounted.command('toggle-auto-form-key'), undefined)
+  assert.equal(off.mounted.host.data().settings.autoForm, undefined)
+  assert.ok(off.mounted.logs.includes('toggle-auto-form-key: shortcuts are off; key ignored'))
+  assert.match(String(await off.mounted.command('toggle-auto-form')), /^Auto-form on/)
+  await off.mounted.deactivate()
+})
+
+const rebound = JSON.stringify({
+  version: 1,
+  keybindings: { 'plugin:local.next-agent/next-key': ['Mod+Alt+J'] },
+  platforms: { darwin: { 'plugin:local.next-agent/toggle-auto-key': [] }, linux: {}, win32: {} }
+})
+
+test('hints name the keys set in Orca Settings > Shortcuts, and none for a cleared key', async () => {
+  const file = memoryKeybindingsFile(rebound)
+  const { mounted } = await setup({}, 'darwin', file.file)
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Cmd+Alt+J', toggleAuto: null, toggleAutoForm: 'Cmd+Shift+Alt+F' } })
+  assert.ok(tooltips(mounted).some((t) => t.includes('Click to jump (Cmd+Alt+J)')))
+  assert.ok(tooltips(mounted).every((t) => !t.includes('Shift+U')))
+  await mounted.deactivate()
+  assert.equal(file.watching(), 0)
+})
+
+test('a change in Orca keybindings reaches the hints and the panels at once', async () => {
+  const file = memoryKeybindingsFile(null)
+  const { mounted } = await setup({}, 'linux', file.file)
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' } })
+  file.change(rebound)
+  await settle()
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Ctrl+Alt+J', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' } })
+  assert.ok(tooltips(mounted).some((t) => t.includes('Click to jump (Ctrl+Alt+J)')))
+  file.change('{ not json')
+  await settle()
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' } })
+  assert.ok(mounted.logs.some((l) => l.startsWith('keys: memory: not JSON')))
   await mounted.deactivate()
 })

@@ -44,7 +44,7 @@ const line = atom<PanelLine | null>(null)
 /** Agents whose terminal closed while they waited. */
 const stalled = atom<readonly StalledRow[]>([])
 const auto = atom(false)
-/** This machine's shortcut names (Cmd on macOS, Ctrl elsewhere); null while the shortcuts are off or unknown. */
+/** The shortcut names in use (src/keys.ts); null while the shortcuts are off or unknown. */
 const keys = atom<KeyHints | null>(null)
 /** `~/.orca-next-agent/config.json`; the defaults until the worker answers. */
 const config = atom<Config>(DEFAULT_CONFIG)
@@ -57,9 +57,8 @@ const feed = atom<Feed | null>(null)
 /** What each card's reply box holds, by queue key. */
 const drafts = atom<Readonly<Record<string, string>>>({})
 
-/** Which card is open: the top one (the default), the one picked, or none. One at a time. */
-export type OpenCard = { readonly kind: 'top' } | { readonly kind: 'picked'; readonly key: string } | { readonly kind: 'none' }
-const open = atom<OpenCard>({ kind: 'top' })
+/** The open card's queue key, or null: every card starts closed. One at a time. */
+const open = atom<string | null>(null)
 /** Cards whose prompt shows in full, by queue key. */
 const fullPrompt = atom<Readonly<Record<string, true>>>({})
 
@@ -67,9 +66,8 @@ const fullPrompt = atom<Readonly<Record<string, true>>>({})
 const toggleKey = (keys: Readonly<Record<string, true>>, key: string, on: boolean): Readonly<Record<string, true>> =>
   on ? { ...keys, [key]: true as const } : Object.fromEntries(Object.entries(keys).filter(([k]) => k !== key))
 
-/** The open card's key among `keys` (in drawing order). A picked card that left the line falls back to the top one. */
-export const openKey = (choice: OpenCard, keys: readonly string[]): string | null =>
-  choice.kind === 'none' ? null : choice.kind === 'picked' && keys.includes(choice.key) ? choice.key : (keys[0] ?? null)
+/** The open card's key, while it is still in line (`keys`); a card that left closes. */
+export const openKey = (picked: string | null, keys: readonly string[]): string | null => (picked !== null && keys.includes(picked) ? picked : null)
 
 // NOTE: reads on a storage change only, so just after midnight "Today" shows yesterday until the next wait ends.
 const loadToday = async (): Promise<void> => {
@@ -98,6 +96,9 @@ const hold = (key: string, action: HoldAction): void => void plugin.request('que
 const loadAuto = async (): Promise<void> => set(auto, (await settings.get('autoNext')) === true)
 
 export function setup(ctx: PanelContext): void {
+  // Each time the panel opens, every card starts closed with its prompt cut short.
+  set(open, null)
+  set(fullPrompt, {})
   ctx.subscriptions.push(
     plugin.on('queue.changed', (payload) => set(line, payload)),
     plugin.on('config.changed', (next) => set(config, next)),
@@ -227,6 +228,25 @@ const answerButtons = (row: PanelRow, context: CardContext) => {
   ]
 }
 
+/** A form's first question as it sits in the call's JSON, escapes and all. */
+const QUESTION = /"question":\s*"((?:[^"\\]|\\.)*)"/
+
+/**
+ * The closed card's call line: a form reads as its first question ("Form: ..."), on one line;
+ * anything else, or a form whose question can't be read, keeps the worker's summary.
+ */
+export const formSummary = (pending: string, pendingFull: string | undefined): string => {
+  const call = pendingFull ?? pending
+  const found = call.startsWith('AskUserQuestion ') ? QUESTION.exec(call)?.[1] : undefined
+  if (found === undefined) return pending
+  try {
+    const question = String(JSON.parse(`"${found}"`)).replace(/\s+/g, ' ').trim()
+    return question === '' ? pending : `Form: ${question}`
+  } catch {
+    return pending
+  }
+}
+
 /** Refresh, pin and snooze, as small icons. */
 const holdIcons = (row: PanelRow, { snooze, pin, preview }: Config) => [
   ...(preview.enabled
@@ -293,28 +313,30 @@ const cardBody = (row: PanelRow, context: CardContext) => {
 }
 
 /**
- * One agent in line, in a bordered box. Closed: one row with the title, state, pin, wait and Jump,
- * then (when there is one) a muted line with the place and the pending call. Open (one card at a
- * time): also what it asks, the buttons and the reply box. A box, not a pressable ListItem, since a
+ * One agent in line, in a bordered box. Closed (the default each time the panel opens): one line
+ * with the title (cut short to fit), state, pin, wait and Jump, then (when there is one) one muted
+ * line with the place and the pending call. Open (one card at a time): also what it asks, the
+ * buttons and the reply box. A box, not a pressable ListItem, since a
  * pressable row cannot hold the buttons. Jump is the only filled accent button on a card.
  */
 const agentCard = (row: PanelRow, context: CardContext) => {
   const { isOpen, isTop, now, config } = context
   const late = config.notify.enabled && now - row.since >= config.notify.afterMinutes * 60_000
   const place = cardPlace(row, config.panel.groupBy)
-  const pendingLine = !isOpen && row.pending
+  const pendingLine = !isOpen && row.pending ? formSummary(row.pending, row.pendingFull) : undefined
   return (
     <Box key={row.key} border radius="md" padding="sm" background="card" gap="xs">
-      <Row justify="between" align="center" wrap>
-        <Row gap="xs" align="center" wrap>
+      {/* One line: the title takes the free space and truncates; the rest keeps its size. */}
+      <Box direction="row" align="center" gap="xs">
+        <Box grow minWidth={0}>
           <Text weight="semibold" truncate>
             {row.title}
           </Text>
+        </Box>
+        <Box direction="row" align="center" gap="xs" shrink={false}>
           <Badge tone={STATE_TONE[row.state]}>{row.state}</Badge>
-          {row.pinned && <Badge tone="accent">★ pinned</Badge>}
+          {row.pinned && <Badge tone="accent">★</Badge>}
           <RelativeTime at={row.since} format="short" {...(late ? { tone: 'warning' as const } : { muted: true })} />
-        </Row>
-        <Row gap="xs" align="center">
           <Button
             key={`jump:${row.key}`}
             size={isTop ? 'md' : 'sm'}
@@ -333,19 +355,16 @@ const agentCard = (row: PanelRow, context: CardContext) => {
             variant="ghost"
             label={isOpen ? `Close ${row.title}` : `Open ${row.title}`}
             tooltip={isOpen ? 'Close' : 'Open'}
-            onPress={() => set(open, isOpen ? { kind: 'none' } : { kind: 'picked', key: row.key })}
+            onPress={() => set(open, isOpen ? null : row.key)}
           />
-        </Row>
-      </Row>
+        </Box>
+      </Box>
       {(place || pendingLine) && (
-        <Row gap="xs" align="center">
-          {place && (
-            <Text size="xs" muted truncate>
-              {place}
-            </Text>
-          )}
-          {pendingLine && <Code>{row.pending}</Code>}
-        </Row>
+        <Box minWidth={0}>
+          <Text size="xs" muted truncate>
+            {[place, pendingLine].filter(Boolean).join(' · ')}
+          </Text>
+        </Box>
       )}
       {isOpen && cardBody(row, context)}
     </Box>
@@ -533,7 +552,18 @@ export default function Panel() {
       ) : (
         groups.map((group) => (
           <Stack key={group.key} gap="xs">
-            {panel.groupBy !== 'none' && <Text size="sm" weight="semibold">{`${group.label} (${group.rows.length})`}</Text>}
+            {panel.groupBy !== 'none' && (
+              <Box direction="row" align="center" gap="xs">
+                <Box grow minWidth={0}>
+                  <Text size="sm" weight="semibold" truncate>
+                    {group.label}
+                  </Text>
+                </Box>
+                <Box shrink={false}>
+                  <Text size="sm" weight="semibold">{`(${group.rows.length})`}</Text>
+                </Box>
+              </Box>
+            )}
             <Stack gap="xs">{group.rows.map(card)}</Stack>
           </Stack>
         ))

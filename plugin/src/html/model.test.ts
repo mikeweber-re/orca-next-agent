@@ -123,6 +123,7 @@ test('chordMatches: the hint text matches exactly that press, by physical key', 
   assert.equal(chordMatches('Ctrl+Shift+U', press({ metaKey: true, shiftKey: true })), false)
   assert.equal(chordMatches('Ctrl+Shift+U', press({ ctrlKey: true, shiftKey: true, code: 'KeyI' })), false)
   assert.equal(chordMatches('', press({})), false)
+  assert.equal(chordMatches(null, press({ metaKey: true, shiftKey: true })), false)
 })
 
 test('flipsUp: a card that would run past the bottom opens upward when there is more room above', () => {

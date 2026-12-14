@@ -42,7 +42,7 @@ export type Counts = {
 export type StatusInput = {
   readonly counts: Counts
   readonly autoOn: boolean
-  /** This machine's key names while the shortcuts work (see src/keys.ts); null when they are off, and tooltips name none. */
+  /** The key names in use while the shortcuts work (see src/keys.ts); null when they are off, and tooltips name none. */
   readonly keys: KeyHints | null
   /** Which items config.json shows. */
   readonly show: { readonly needsYou: boolean; readonly autoJump: boolean; readonly working: boolean; readonly idle: boolean }
@@ -139,12 +139,13 @@ export const statusItems = ({ counts, autoOn, keys, show, now }: StatusInput): r
 }
 
 /** The Form item (auto-form), sent by the worker on its own. */
-export const formItem = (on: boolean): StatusItem => ({
+/** `key`: the auto-form key's name while the shortcuts work (see src/keys.ts), else null. */
+export const formItem = (on: boolean, key: string | null = null): StatusItem => ({
   id: FORM_ID,
   text: 'Form',
   icon: 'file-text',
   tone: on ? 'success' : 'neutral',
-  tooltip: toggleTip('Auto-form', on, null),
+  tooltip: toggleTip('Auto-form', on, key),
   visible: true
 })
 
