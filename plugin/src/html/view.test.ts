@@ -28,7 +28,7 @@ const draw = (msgs: readonly Msg[], now: number = 12 * MIN) => {
   const sent: Msg[] = []
   const acts: Action[] = []
   const hovered: string[] = []
-  const on: On = { msg: (m) => void sent.push(m), act: (a) => void acts.push(a), hover: (key) => void hovered.push(key) }
+  const on: On = { msg: (m) => void sent.push(m), act: (a) => void acts.push(a), hover: (key) => void hovered.push(key), copy: () => undefined }
   const tree = expand(Panel({ state, on }))
   return { tree, sent, acts, hovered, state }
 }
@@ -278,9 +278,9 @@ test('More: today\'s waits (loading, none, summed), Group by asks the worker; st
   assert.equal(findAll(off, hasClass('na-today')).length, 0)
 })
 
-test('panel.enabled false shows only that it is off', () => {
+test('panel.enabled false shows only that it is off, and the gear', () => {
   const { tree } = draw([withConfig((c) => ({ ...c, panel: { ...c.panel, enabled: false } }))])
-  assert.equal(textOf(tree), 'Next Agent panel is turned off Turn on panel.enabled in config.json')
+  assert.equal(textOf(tree), 'Next Agent panel is turned off Turn on panel.enabled in config.json, or in Settings')
 })
 
 test('keyboard: rows are focusable with their kind and key, for arrows, Enter and Space', () => {

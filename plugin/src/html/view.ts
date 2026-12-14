@@ -25,6 +25,7 @@ import {
   type ResolvedEntry
 } from './model'
 import { openKey, type Msg, type PanelState, type Section } from './state'
+import { SettingsView } from './settings-view'
 import { html, icon, type VNode } from './ui'
 
 /** What the components call; src/html/panel.ts supplies them. */
@@ -33,6 +34,8 @@ export type On = {
   readonly act: (action: Action) => void
   /** A pointer entered a closed row: the frame measures whether its hover card opens upward. */
   readonly hover: (key: string, row: Element) => void
+  /** Puts text on the clipboard. */
+  readonly copy: (text: string) => void
 }
 
 type Pressed = { readonly stopPropagation?: () => void }
@@ -63,8 +66,12 @@ const TopBar = ({ count, auto, keys, on }: { count: number | null; auto: boolean
       onClick=${() => on.act({ kind: 'auto', on: !auto })}
     ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
     <button class="na-next" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
+    ${Gear({ on })}
   </header>
 `
+
+const Gear = ({ on }: { on: On }): VNode =>
+  html`<button class="na-icon-btn na-gear" aria-label="Settings" title="Settings" onClick=${() => on.msg({ type: 'view', view: 'settings' })}>${icon('gear')}</button>`
 
 const Note = ({ note, on }: { note: string | null; on: On }): VNode | null =>
   note === null
@@ -394,11 +401,13 @@ const More = ({ state, on }: { state: PanelState; on: On }): VNode => html`
 /** The whole panel. */
 export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const { config, line, panes, now, sections } = state
+  if (state.view === 'settings') return SettingsView({ state, on, note: Note({ note: state.note, on }) })
   // Orca cannot remove a manifest panel at runtime, so a turned-off panel says so instead.
   if (!config.panel.enabled) {
     return html`<div class="na-root"><div class="na-off">
       <p class="na-off-title">Next Agent panel is turned off</p>
-      <p class="na-muted">Turn on panel.enabled in config.json</p>
+      <p class="na-muted">Turn on panel.enabled in config.json, or in Settings</p>
+      ${Gear({ on })}
     </div></div>`
   }
   const isOpen = (section: Section): boolean => sections.includes(section)

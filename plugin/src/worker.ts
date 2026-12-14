@@ -45,7 +45,7 @@ import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSo
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
 import { nodeOrcaCli, type OrcaCli } from './orcacli'
-import { FIRST_ENABLE_KEY, firstEnableText, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, type FormDecision, type FormLogRecord, type FormLogWriter, type FormPath } from './formlog'
+import { expandHome, FIRST_ENABLE_KEY, firstEnableText, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, type FormDecision, type FormLogRecord, type FormLogWriter, type FormPath } from './formlog'
 
 /** Plugin storage key of the auto-form audit log (src/autoform.ts `appendAudit`). */
 export const AUTO_FORM_LOG_KEY = 'auto-form-log'
@@ -1192,6 +1192,21 @@ export const makeWorker = (deps: Deps): Worker => {
       const opened = listId ? await openWorkspace(listId) : false
       const focused = await focusPane(key)
       return { message: opened || focused ? `Moved toward ${label}; its tab may not be in front` : `Orca did not move to ${label}` }
+    })
+    // The settings view's file buttons. Orca opens files in a workspace's editor; a path it refuses
+    // (these live outside every workspace) comes back so the panel can show it with Copy.
+    orca.panels.handle('files.open', async ({ file }) => {
+      const path = file === 'config' ? configFiles.describe : file === 'jumps' ? jumpLog.describe : expandHome(config.autoForm.log.path)
+      try {
+        const context = await orca.host.call('workspace.readContext', {})
+        const workspaceId = context?.workspaceId
+        if (!workspaceId) return { ok: false, path, message: 'Open a workspace first, or copy the path' }
+        await orca.host.call('editor.open', { workspaceId, path })
+        return { ok: true, path, message: `Opened ${path}` }
+      } catch (error) {
+        orca.log(`files.open ${file}: ${errorText(error)}`)
+        return { ok: false, path, message: `Orca did not open it (${errorText(error)})` }
+      }
     })
     orca.panels.handle('stalled.get', () => {
       postStalled()

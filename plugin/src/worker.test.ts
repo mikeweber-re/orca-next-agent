@@ -235,6 +235,20 @@ test('HTML panel: panes.get lists working and idle panes, panes.changed posts th
   await worker.deactivate()
 })
 
+test('files.open opens config.json in the focused workspace, and answers the path when Orca cannot', async () => {
+  const reveal = fakeReveal({ ok: true })
+  const worker = await mountWorker(reveal.main, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  const answer = await worker.request('files.open', { file: 'config' })
+  assert.equal(answer.path, 'memory')
+  assert.equal(typeof answer.ok, 'boolean')
+  assert.ok(answer.message.length > 0)
+  const log = await worker.request('files.open', { file: 'autoFormLog' })
+  assert.ok(log.path.endsWith('.orca-next-agent/auto-form.jsonl'))
+  assert.ok(!log.path.startsWith('~'))
+  await worker.deactivate()
+})
+
 test('config.json: written with the defaults when missing, hides what it turns off, reloads on change', async () => {
   const file = memoryConfigFiles()
   const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })

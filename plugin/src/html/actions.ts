@@ -1,9 +1,9 @@
 // What a press in the HTML panel asks the worker, and what the panel shows after. Pure apart from
 // the bridge it is handed: `orca.plugin` and `orca.settings` in the frame, fakes in the tests.
 import type { PluginBridgeApi } from 'orca'
-import type { TypedAnswer } from '../config'
+import type { ConfigPatch, TypedAnswer } from '../config'
 import type { PanelAnswerKind } from '../feed'
-import type { HoldAction } from '../protocol'
+import type { HoldAction, PanelFile } from '../protocol'
 import { isGroupBy } from './model'
 import type { Msg } from './state'
 
@@ -19,6 +19,11 @@ export type Action =
   | { readonly kind: 'dismiss-stalled'; readonly key: string }
   | { readonly kind: 'group-by'; readonly value: string }
   | { readonly kind: 'auto'; readonly on: boolean }
+  /** One of the plugin's Orca settings (all on/off). */
+  | { readonly kind: 'setting'; readonly key: string; readonly value: boolean }
+  /** Part of config.json, written by the worker. */
+  | { readonly kind: 'config'; readonly patch: ConfigPatch }
+  | { readonly kind: 'open-file'; readonly file: PanelFile }
 
 export type Bridge = {
   readonly request: PluginBridgeApi['request']
@@ -71,6 +76,17 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
     case 'auto':
       await setSetting('autoNext', action.on)
       return [{ type: 'auto', on: action.on }]
+    case 'setting':
+      await setSetting(action.key, action.value)
+      return [{ type: 'setting', key: action.key, value: action.value }]
+    case 'config': {
+      const answer = await request('config.set', { patch: action.patch })
+      return answer.ok ? [{ type: 'config', config: answer.config }, { type: 'note', note: null }] : [{ type: 'note', note: answer.message }]
+    }
+    case 'open-file': {
+      const answer = await request('files.open', { file: action.file })
+      return answer.ok ? [{ type: 'file', file: null }, { type: 'note', note: null }] : [{ type: 'file', file: { path: answer.path, message: answer.message } }]
+    }
   }
 }
 

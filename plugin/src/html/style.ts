@@ -214,4 +214,27 @@ p { margin: 0; }
 .na-skeleton span { height: 26px; border-radius: 4px; background: var(--na-surface); animation: na-pulse 1.4s ease-in-out infinite; }
 .na-off { padding: 16px 8px; text-align: center; display: flex; flex-direction: column; gap: 4px; }
 .na-off-title { font-weight: 600; }
+
+/* Settings view: one line per field, label shrinks, control keeps its size. */
+.na-gear { flex: none; }
+.na-off .na-gear { align-self: center; margin-top: 6px; }
+.na-field {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px;
+  min-height: 26px; padding: 1px 4px 1px 6px; border-radius: 4px; background: var(--na-surface); white-space: nowrap;
+}
+.na-field--list, .na-field--select { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+.na-field--hint { background: none; grid-template-columns: minmax(0, 1fr); }
+.na-field-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.na-switch--bare { padding: 2px; }
+.na-input {
+  min-width: 0; width: 100%; padding: 2px 5px; border-radius: var(--na-radius); border: 1px solid var(--na-line);
+  background: var(--na-bg);
+}
+.na-input:focus { border-color: var(--na-orange); outline: none; }
+.na-input--num { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.na-kbd { font: 11px var(--na-mono); color: var(--na-orange); padding: 0 5px; border: 1px solid var(--na-line); border-radius: 4px; }
+.na-files { display: flex; flex-direction: column; gap: 6px; }
+.na-path { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--na-line); border-radius: var(--na-radius); }
+.na-path-row { display: flex; gap: 4px; min-width: 0; }
+.na-path-row .na-input { flex: 1; font-family: var(--na-mono); font-size: 11px; }
 `

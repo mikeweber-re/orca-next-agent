@@ -37,6 +37,14 @@ export type PanelState = {
   readonly drafts: Readonly<Record<string, string>>
   /** Open sections. */
   readonly sections: readonly Section[]
+  /** The queue, or the settings view behind the gear. */
+  readonly view: 'queue' | 'settings'
+  /** The plugin's Orca settings (`orca.settings.get()`); empty until read. */
+  readonly orcaSettings: Readonly<Record<string, unknown>>
+  /** Open groups in the settings view; all closed each time the view opens. */
+  readonly groups: readonly string[]
+  /** A file Orca would not open: its path, shown with Copy. */
+  readonly file: { readonly path: string; readonly message: string } | null
   /** The row whose hover card opens upward (it sits near the frame's bottom). */
   readonly flipUp: string | null
   readonly now: number
@@ -56,6 +64,10 @@ export const initialState = (now: number): PanelState => ({
   full: [],
   drafts: {},
   sections: [],
+  view: 'queue',
+  orcaSettings: {},
+  groups: [],
+  file: null,
   flipUp: null,
   now
 })
@@ -75,6 +87,11 @@ export type Msg =
   | { readonly type: 'draft'; readonly key: string; readonly text: string }
   | { readonly type: 'toggle-section'; readonly section: Section }
   | { readonly type: 'flip'; readonly key: string | null }
+  | { readonly type: 'view'; readonly view: 'queue' | 'settings' }
+  | { readonly type: 'settings'; readonly values: Readonly<Record<string, unknown>> }
+  | { readonly type: 'setting'; readonly key: string; readonly value: unknown }
+  | { readonly type: 'toggle-group'; readonly id: string }
+  | { readonly type: 'file'; readonly file: { readonly path: string; readonly message: string } | null }
   | { readonly type: 'tick'; readonly now: number }
 
 const toggle = <T>(list: readonly T[], item: T): readonly T[] => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
@@ -94,7 +111,7 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
     case 'keys':
       return { ...state, keys: msg.keys }
     case 'auto':
-      return { ...state, auto: msg.on }
+      return { ...state, auto: msg.on, orcaSettings: { ...state.orcaSettings, autoNext: msg.on } }
     case 'today':
       return { ...state, today: msg.today }
     case 'note':
@@ -109,6 +126,16 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, sections: toggle(state.sections, msg.section) }
     case 'flip':
       return state.flipUp === msg.key ? state : { ...state, flipUp: msg.key }
+    case 'view':
+      return { ...state, view: msg.view, groups: [], file: null }
+    case 'settings':
+      return { ...state, orcaSettings: msg.values, auto: msg.values.autoNext === true }
+    case 'setting':
+      return { ...state, orcaSettings: { ...state.orcaSettings, [msg.key]: msg.value }, ...(msg.key === 'autoNext' ? { auto: msg.value === true } : {}) }
+    case 'toggle-group':
+      return { ...state, groups: toggle(state.groups, msg.id) }
+    case 'file':
+      return { ...state, file: msg.file }
     case 'tick':
       return { ...state, now: msg.now }
   }

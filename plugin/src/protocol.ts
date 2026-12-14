@@ -61,6 +61,9 @@ export type PanelLine = { rows: PanelRow[]; snoozed: SnoozedRow[]; autoApproved?
 /** The key names panels show in their hints (Orca's keybindings over the defaults); null while the shortcuts are off. */
 export type KeyHintsPayload = { readonly keys: KeyHints | null }
 
+/** The files the settings view can open. */
+export type PanelFile = 'config' | 'jumps' | 'autoFormLog'
+
 export type HoldAction = 'snooze' | 'unsnooze' | 'pin' | 'unpin'
 
 /** An agent whose terminal closed while it waited (see src/stalled.ts). */
@@ -113,6 +116,11 @@ declare module 'orca' {
     'config.set': { input: { patch: ConfigPatch }; output: { ok: true; config: Config } | { ok: false; message: string } }
     /** This machine's working and idle panes (not in line), for the HTML panel. */
     'panes.get': { output: PaneLists }
+    /**
+     * Opens config.json, the jump log or the auto-form log in Orca's editor (focused workspace).
+     * `ok` false: Orca refused (no workspace, or a path outside it); `path` is for the panel to show.
+     */
+    'files.open': { input: { file: PanelFile }; output: { ok: boolean; path: string; message: string } }
     /** Brings a working or idle pane forward by its key; answers what happened. */
     'panes.jump': { input: { key: string }; output: { message: string } }
   }

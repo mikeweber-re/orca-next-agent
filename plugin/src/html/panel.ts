@@ -27,7 +27,7 @@ const loadToday = async (): Promise<Msg> => {
   return { type: 'today', today: aggregate(parseWaits(await orca.storage.get(storageKey(now))), dayOf(now)) }
 }
 
-const loadAuto = async (): Promise<Msg> => ({ type: 'auto', on: (await orca.settings.get('autoNext')) === true })
+const loadSettings = async (): Promise<Msg> => ({ type: 'settings', values: await orca.settings.get() })
 
 const failed = (error: unknown): Msg => ({ type: 'note', note: `Could not reach the worker (${error instanceof Error ? error.message : String(error)})` })
 
@@ -43,7 +43,7 @@ const loadAll = (send: (msg: Msg) => void): void => {
     orca.plugin.request('config.get').then((config): Msg => ({ type: 'config', config })),
     orca.plugin.request('feed.get').then((feed): Msg => ({ type: 'feed', feed })),
     orca.plugin.request('keys.get').then(({ keys }): Msg => ({ type: 'keys', keys })),
-    loadAuto(),
+    loadSettings(),
     loadToday()
   ]
   loads.forEach((load) => void load.then(send, (error: unknown) => send(failed(error))))
@@ -59,7 +59,7 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('config.changed', (config) => send({ type: 'config', config })),
   orca.plugin.on('feed.changed', (feed) => send({ type: 'feed', feed })),
   orca.plugin.on('keys.changed', ({ keys }) => send({ type: 'keys', keys })),
-  orca.settings.onDidChange(({ key }: DataChange) => void (key === 'autoNext' && loadAuto().then(send))),
+  orca.settings.onDidChange((_change: DataChange) => void loadSettings().then(send)),
   orca.storage.onDidChange(({ key }: DataChange) => void (key === storageKey(Date.now()) && loadToday().then(send)))
 ]
 
@@ -81,6 +81,11 @@ const onKey = (event: KeyboardEvent, state: PanelState, act: (action: Action) =>
     act({ kind: 'auto', on: !state.auto })
     return
   }
+  if (state.keys && chordMatches(state.keys.toggleAutoForm, event)) {
+    event.preventDefault()
+    act({ kind: 'setting', key: 'autoForm', value: state.orcaSettings.autoForm !== true })
+    return
+  }
   const row = event.target instanceof HTMLElement && event.target.matches('[data-nav]') ? event.target : null
   if (!row) return
   const rows = navRows()
@@ -96,6 +101,23 @@ const onKey = (event: KeyboardEvent, state: PanelState, act: (action: Action) =>
   event.preventDefault()
   if (intent === 'jump') act(row.dataset.nav === 'pane' ? { kind: 'jump-pane', key } : { kind: 'jump-line', key })
   else if (row.dataset.nav === 'line') send({ type: 'toggle-card', key })
+}
+
+/** Copies through the clipboard API, else a selected text box; answers the note to show. */
+const copyText = async (text: string): Promise<string | null> => {
+  try {
+    await navigator.clipboard.writeText(text)
+    return 'Copied'
+  } catch {
+    const box = document.createElement('textarea')
+    box.value = text
+    document.body.append(box)
+    box.select()
+    // NOTE: execCommand is deprecated but is the only copy left when the frame has no clipboard access.
+    const done = document.execCommand('copy')
+    box.remove()
+    return done ? 'Copied' : 'Could not copy: select the path and copy it'
+  }
 }
 
 const App = () => {
@@ -126,7 +148,9 @@ const App = () => {
     }
   }, [])
 
-  const on: On = { msg: send, act, hover }
+  const copy = (text: string): void => void copyText(text).then((note) => send({ type: 'note', note }))
+
+  const on: On = { msg: send, act, hover, copy }
   return Panel({ state, on })
 }
 
