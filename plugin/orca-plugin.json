@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.7.2",
-  "description": "One shortcut jumps to the agent pane that has waited longest for you: agents asking first, oldest first. A sidebar panel lists everyone waiting. Auto jump (off by default) moves on by itself after you answer.",
+  "version": "0.8.0",
+  "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.301"
@@ -44,27 +44,27 @@
     "commands": [
       {
         "id": "next",
-        "title": "Next Agent: jump to the next agent that needs you",
+        "title": "Next Agent: jump to next",
         "when": "global"
       },
       {
         "id": "toggle-auto",
-        "title": "Next Agent: turn auto jump on or off",
+        "title": "Next Agent: toggle auto jump",
         "when": "global"
       },
       {
         "id": "next-key",
-        "title": "Next Agent: jump to the next agent (shortcut; off when the Keyboard shortcuts setting is off)",
+        "title": "Next Agent: jump to next (shortcut)",
         "when": "global"
       },
       {
         "id": "toggle-auto-key",
-        "title": "Next Agent: turn auto jump on or off (shortcut; off when the Keyboard shortcuts setting is off)",
+        "title": "Next Agent: toggle auto jump (shortcut)",
         "when": "global"
       },
       {
         "id": "toggle-auto-form",
-        "title": "Next Agent: turn auto-form on or off (answers forms whose questions each have one Recommended option)",
+        "title": "Next Agent: toggle auto-form",
         "when": "global"
       }
     ],
@@ -119,32 +119,38 @@
     ],
     "statusBarItems": [
       {
-        "id": "auto-next",
-        "text": "Auto",
-        "icon": "stop",
-        "tone": "neutral",
-        "command": "toggle-auto"
-      },
-      {
         "id": "needs-you",
         "icon": "bell",
         "tone": "warning",
+        "tooltip": "Needs you",
         "command": "next"
       },
       {
         "id": "working",
         "icon": "activity",
-        "tone": "accent"
+        "tone": "accent",
+        "tooltip": "Working"
       },
       {
         "id": "idle",
         "icon": "check",
-        "tone": "neutral"
+        "tone": "neutral",
+        "tooltip": "Idle"
+      },
+      {
+        "id": "auto-next",
+        "text": "Auto",
+        "icon": "pause",
+        "tone": "neutral",
+        "tooltip": "Auto jump",
+        "command": "toggle-auto"
       },
       {
         "id": "auto-form",
-        "icon": "zap",
+        "text": "Form",
+        "icon": "file-text",
         "tone": "neutral",
+        "tooltip": "Auto-form",
         "command": "toggle-auto-form"
       }
     ],
@@ -152,35 +158,35 @@
       {
         "key": "includeDone",
         "title": "Count finished turns",
-        "description": "Also jump to agents whose turn ended (done), not only blocked or waiting ones. Off by default: idle agents report done after every turn.",
+        "description": "Also jump to agents that finished a turn.",
         "type": "boolean",
         "default": false
       },
       {
         "key": "autoNext",
         "title": "Auto jump",
-        "description": "After you answer the agent the plugin put in front of you and it keeps working for 1.5 s, jump to the next agent that needs you. Only when you are still in the same workspace, and at most once every 3 s. Toggle with Ctrl+Shift+Alt+U (also Cmd+Shift+Alt+U on macOS) or the status bar item.",
+        "description": "After you answer, jump to the next agent. Toggle: Ctrl+Shift+Alt+U or the Auto item.",
         "type": "boolean",
         "default": false
       },
       {
         "key": "autoJumpWhenIdle",
         "title": "When idle",
-        "description": "Auto jump also picks up an agent that starts waiting while nothing is armed, if you look idle: no workspace switch for 20 s, nothing in the workspace in front of you working or asking, and no jump in the last 60 s. The agent must still be waiting 2 s after it asked. Orca can't see typing or reading in a plain shell or editor tab, so it can jump while you do that. Only works while Auto jump is on.",
+        "description": "Auto jump also picks up a new waiter when you look idle (20 s). Needs Auto jump on.",
         "type": "boolean",
         "default": false
       },
       {
         "key": "shortcuts",
         "title": "Keyboard shortcuts",
-        "description": "Ctrl+Shift+U (also Cmd+Shift+U on macOS) jumps to the next agent; Ctrl+Shift+Alt+U (also Cmd+Shift+Alt+U on macOS) turns auto jump on or off. Turn this off to make those keys do nothing. Orca still takes the keys while the plugin is on, so they do not reach the terminal or other apps; to free them, clear them in Orca's keyboard shortcut settings. The palette commands and status bar items keep working either way.",
+        "description": "Ctrl+Shift+U (Cmd+Shift+U): next agent. Ctrl+Shift+Alt+U (Cmd+Shift+Alt+U): auto jump. To free the keys, clear them in Orca.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "autoForm",
         "title": "Auto-form",
-        "description": "Answer an agent's question form for you when every question is single-select with exactly one (Recommended) option and no deny word appears in it. Only in the workspaces autoForm.workspaces in ~/.orca-next-agent/config.json matches (globs; REN-* by default; never the office cards). By default the form shows as usual and is answered only if it still waits after autoForm.delayMinutes (5): the plugin presses Esc (no answer is recorded) and types one [auto-form] message with the picks, never into a pane whose input box holds text. With delayMinutes 0 the form is refused at once with the picks as the reason. Every decision goes to the decision log (~/.orca-next-agent/auto-form.jsonl; autoForm.log in config.json) and every answer shows in the panel. Toggle with the palette command or the Form status bar item.",
+        "description": "Answer forms where each question has one Recommended pick, after autoForm.delayMinutes. Workspaces and log: config.json.",
         "type": "boolean",
         "default": false
       }
