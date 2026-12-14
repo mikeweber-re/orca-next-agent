@@ -18,6 +18,8 @@ export type Resolution =
   | 'rule-approved'
   /** A deny rule refused the call before it waited (src/rules.ts). */
   | 'rule-denied'
+  /** Auto-form answered a question form with its recommended options (src/autoform.ts). */
+  | 'auto-form'
 
 /** What a panel button did; the worker turns it into a `Resolution` when the request leaves. */
 export type PanelAnswerKind = 'approved' | 'denied' | 'replied'
@@ -123,7 +125,8 @@ export const RESOLUTION_LABEL: Record<Resolution, string> = {
   closed: 'terminal closed',
   self: 'agent went on by itself',
   'rule-approved': 'auto-approved by a rule',
-  'rule-denied': 'denied by a rule'
+  'rule-denied': 'denied by a rule',
+  'auto-form': 'auto-answered (Recommended)'
 }
 
 /** A panel answer counts for the request that leaves within this long after it. */

@@ -44,7 +44,7 @@ test('the palette commands carry no key, so the shortcuts setting never blocks t
   assert.deepEqual(keysFor('next'), [])
   assert.deepEqual(keysFor('toggle-auto'), [])
   const ids = manifest.contributes.commands.map((c) => c.id)
-  assert.deepEqual(ids, ['next', 'toggle-auto', 'next-key', 'toggle-auto-key'])
+  assert.deepEqual(ids, ['next', 'toggle-auto', 'next-key', 'toggle-auto-key', 'toggle-auto-form'])
 })
 
 test('the shortcuts setting is on by default and names every key', () => {
@@ -61,4 +61,11 @@ test('no two keybindings land on the same chord on any platform', () => {
     const chords = bindings.map((b) => chordOn(b.key, platform))
     assert.equal(new Set(chords).size, chords.length, `${platform}: ${chords.join(', ')}`)
   })
+})
+
+test('auto-form is off by default and has no key', () => {
+  const setting = manifest.contributes.settings.find((s) => s.key === 'autoForm')
+  assert.ok(setting)
+  assert.equal(setting.default, false)
+  assert.deepEqual(keysFor('toggle-auto-form'), [])
 })

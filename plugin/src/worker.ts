@@ -39,6 +39,11 @@ import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } fr
 import { countRest, statusItems } from './statusbar'
 import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress } from './jumplog'
 
+import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type RateState } from './autoform'
+
+const AUTO_FORM_ID = 'auto-form'
+/** Plugin storage key of the auto-form audit log (src/autoform.ts `appendAudit`). */
+export const AUTO_FORM_LOG_KEY = 'auto-form-log'
 /** How often paired hosts are polled for their agents; they send no events. */
 const POLL_MS = 5_000
 /** How often the list of paired hosts is read again. */
@@ -110,6 +115,9 @@ const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
   (await orca.settings.get()).includeDone === true
 
 const readAutoNext = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoNext === true
+
+/** Off unless turned on (src/autoform.ts). */
+const readAutoForm = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoForm === true
 
 /** On unless turned off: the shortcuts work out of the box. */
 export const shortcutsOn = (settings: Readonly<Record<string, unknown>>): boolean => settings.shortcuts !== false
@@ -186,6 +194,13 @@ export const makeWorker = (deps: Deps): Worker => {
     let approved: readonly AutoApprovedRow[] = []
     /** Stats writes run one after another, so two finished waits never overwrite each other's day. */
     let saving: Promise<void> = Promise.resolve()
+    /** Auto-form (src/autoform.ts): the setting as last read (the hook must not wait on a host call), its rate limit, audit writes in order. */
+    let autoFormOn = false
+    let formRate: RateState = NO_RATE
+    let hourlyNoticeAt = Number.NEGATIVE_INFINITY
+    let auditing: Promise<void> = Promise.resolve()
+    /** The `workspace.list` id of each terminal and status-event workspace id, from status events: the hook names neither. */
+    let listIds: ReadonlyMap<string, string> = new Map()
 
     const saveWaits = async (waits: readonly Wait[]): Promise<void> => {
       for (const [key, day] of byDay(waits)) {
@@ -277,7 +292,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Reads `workspace.list` (and `project.list` when a row lacks its project name), then reposts the rows. */
     const refreshNames = (): Promise<void> =>
       (namesLoading ??= (async () => {
-        if (!config.panel.enabled) return
+        if (!config.panel.enabled && !autoFormOn) return
         try {
           const { workspaces } = await orca.host.call('workspace.list', {})
           const projects = needsProjectList(workspaces)
@@ -758,6 +773,11 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.events.on('agent.status.changed', async (event) => {
+      if (event.workspaceListId) {
+        const listId = event.workspaceListId
+        const learned = [event.terminalId, event.workspaceId].filter((k): k is string => Boolean(k) && listIds.get(k as string) !== listId)
+        if (learned.length > 0) listIds = new Map([...listIds, ...learned.map((k): [string, string] => [k, listId])])
+      }
       // A pane that leaves the line for working got its answer: its pending call is no longer waiting.
       // Only that switch counts; a working event while it was not in line may come right after `agent.tool.before`.
       const wasInLine = event.terminalId !== undefined && queue.has(event.terminalId)
@@ -987,7 +1007,85 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     })
 
-    // Passes the call on unchanged, at once, unless a deny rule refuses it. Only Claude Code waits on this hook.
+    type ToolCall = { agent: string; workspaceId: string | null; terminalId?: string; tool: string; input: unknown; callId?: string }
+
+    /**
+     * Auto-form: the deny reason that answers this AskUserQuestion form with its recommended
+     * options, or null to leave it for Mike. Uses only what the worker already holds: the hook must
+     * answer fast (Orca waits 6 s at most), so the feed item, audit line and any notice are written
+     * after it returns.
+     */
+    const autoForm = (event: ToolCall): string | null => {
+      if (!autoFormOn || event.tool !== 'AskUserQuestion') return null
+      const skip = (why: string): null => (orca.log(`auto-form: left for you (${why})`), null)
+      const listId = (event.terminalId ? listIds.get(event.terminalId) : undefined) ?? (event.workspaceId ? listIds.get(event.workspaceId) : undefined)
+      const workspaceName = (listId ? names.get(listId)?.name : undefined) ?? (event.workspaceId ? names.get(event.workspaceId)?.name : undefined) ?? null
+      const workspaceIds = [listId, event.workspaceId].filter((id): id is string => Boolean(id))
+      const scope = outOfScope({ agent: event.agent, workspaceName, workspaceIds }, config.autoForm)
+      if (scope) {
+        // A workspace the name cache lacks: read it now, so the next form there is judged by name.
+        if (workspaceName === null) void refreshNames()
+        return skip(scope)
+      }
+      const verdict = recommendedAnswers(event.input, config.autoForm.denyWords)
+      if (!verdict.ok) return skip(verdict.why)
+      const form = parseForm(event.input)
+      const hash = form.ok ? formHash(form.questions) : 'none'
+      const now = deps.now()
+      const rate = rateCheck(formRate, `${event.terminalId ?? event.workspaceId ?? event.agent}|${hash}`, now, config.autoForm.perHour)
+      formRate = rate.next
+      if (!rate.ok) {
+        if (rate.why === 'hourly' && now - hourlyNoticeAt >= 3_600_000) {
+          hourlyNoticeAt = now
+          void orca.host
+            .call('notifications.show', {
+              title: 'Auto-form paused',
+              body: `${config.autoForm.perHour} forms answered in the last hour; the next ones wait for you.`
+            })
+            .catch((error: unknown) => orca.log(`auto-form: notice failed (${errorText(error)})`))
+        }
+        return skip(rate.why === 'repeat' ? 'same form asked again in this pane' : `hourly limit of ${config.autoForm.perHour} reached`)
+      }
+      const pane = event.terminalId ? queue.get(event.terminalId) : undefined
+      const title = pane?.title ?? workspaceName ?? event.agent
+      const picks = verdict.answers.map((a) => `${a.header || a.question}: ${a.label}`).join('; ')
+      orca.log(`auto-form: answered ${title} in ${workspaceName ?? workspaceIds[0]} call=${event.callId ?? '-'} (${picks})`)
+      approved = [{ title, summary: `Form ${verdict.answers.map((a) => a.header || a.question).join(', ')}`, answer: verdict.answers.map((a) => a.label).join(', '), at: now }, ...approved].slice(0, 20)
+      schedule(() => postRows(), AUTO_APPROVED_SHOW_MS + 1)
+      if (config.feed.enabled) {
+        feed = addResolved(
+          feed,
+          {
+            key: event.terminalId ?? event.callId ?? `${event.agent}:${now}`,
+            title,
+            ...(workspaceName ? { place: workspaceName } : {}),
+            since: now,
+            kind: 'question',
+            wants: picks,
+            local: false,
+            how: 'auto-form',
+            at: now
+          },
+          config.feed.historySize
+        )
+      }
+      postRows()
+      const entry = {
+        at: now,
+        terminalId: event.terminalId ?? null,
+        callId: event.callId ?? null,
+        title,
+        workspace: workspaceName,
+        hash,
+        answers: verdict.answers.map((a) => ({ header: a.header, label: a.label }))
+      }
+      auditing = auditing
+        .then(async () => orca.storage.set(AUTO_FORM_LOG_KEY, appendAudit(await orca.storage.get(AUTO_FORM_LOG_KEY), entry)))
+        .catch((error: unknown) => orca.log(`auto-form: audit write failed (${errorText(error)})`))
+      return denyText(verdict.answers)
+    }
+
+    // Passes the call on unchanged, at once, unless a deny rule refuses it or auto-form answers it. Only Claude Code waits on this hook.
     orca.hooks.on('agent.tool.before', (event, next) => {
       const rule = config.rules.enabled ? decide(config.rules.list, { agent: event.agent, tool: event.tool, summary: ruleSummary(event.tool, event.input) }) : null
       if (rule?.action === 'deny') {
@@ -1013,6 +1111,8 @@ export const makeWorker = (deps: Deps): Worker => {
         }
         return { deny: denyReason(rule) }
       }
+      const answered = autoForm(event)
+      if (answered !== null) return { deny: answered }
       if (rule?.action === 'approve' && event.terminalId) {
         candidates = new Map([
           ...candidates,
@@ -1035,7 +1135,36 @@ export const makeWorker = (deps: Deps): Worker => {
       return next(event)
     })
 
+    const refreshAutoFormItem = async (): Promise<void> => {
+      await orca.host.call('statusBar.update', {
+        id: AUTO_FORM_ID,
+        text: `Form: ${autoFormOn ? 'on' : 'off'}`,
+        icon: 'zap',
+        tone: autoFormOn ? 'success' : 'neutral',
+        tooltip: `Auto-form is ${autoFormOn ? 'on' : 'off'}: answers question forms whose every question has one (Recommended) option, in the workspaces autoForm.workspaces lists. Click to turn it ${autoFormOn ? 'off' : 'on'}.`,
+        visible: true
+      })
+    }
+
+    const setAutoForm = async (on: boolean): Promise<void> => {
+      autoFormOn = on
+      if (on) void refreshNames()
+      await refreshAutoFormItem()
+    }
+
+    const runToggleAutoForm = async (): Promise<string> => {
+      const on = !(await readAutoForm(orca))
+      await orca.settings.set('autoForm', on)
+      await setAutoForm(on)
+      orca.log(`auto-form: turned ${on ? 'on' : 'off'}`)
+      if (!on) return 'Auto-form off'
+      return config.autoForm.workspaces.length === 0
+        ? 'Auto-form on, but autoForm.workspaces in config.json lists no workspace, so it answers nothing yet'
+        : `Auto-form on in ${config.autoForm.workspaces.join(', ')}`
+    }
+
     orca.commands.register('next', () => runNext('palette'))
+    orca.commands.register('toggle-auto-form', runToggleAutoForm)
     orca.commands.register('toggle-auto', runToggleAuto)
     orca.commands.register('next-key', keyOnly('next-key', () => runNext('key')))
     orca.commands.register('toggle-auto-key', keyOnly('toggle-auto-key', runToggleAuto))
@@ -1043,6 +1172,7 @@ export const makeWorker = (deps: Deps): Worker => {
     // Also hears the switch in Orca Settings.
     orca.settings.onDidChange(({ key }) => {
       if (key === 'autoNext') void readAutoNext(orca).then(setAutoNext)
+      if (key === 'autoForm') void readAutoForm(orca).then(setAutoForm)
       // Tooltips name the keys only while they work.
       if (key === 'shortcuts') {
         void readAutoNext(orca)
@@ -1063,6 +1193,9 @@ export const makeWorker = (deps: Deps): Worker => {
     void readAutoNext(orca)
       .then((on) => refreshAutoItem(on))
       .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
+    void readAutoForm(orca)
+      .then(setAutoForm)
+      .catch((error: unknown) => orca.log(`auto-form item failed (${errorText(error)})`))
     void refreshStatusBar()
       .then(seedFromHost)
       .then(() => refreshRemote())

@@ -76,7 +76,7 @@ test('working panes count as working; done panes count as idle unless they are i
   assert.deepEqual(countRest(states, new Set(['c', 'd', 'e'])), { working: 1, idle: 1 })
 })
 
-test('the manifest declares the four items in status bar order; only Auto and needs you run a command', () => {
+test('the manifest declares the five items in status bar order; Auto, needs you and Form run a command', () => {
   const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as {
     contributes: { statusBarItems: { id: string; command?: string }[] }
   }
@@ -86,7 +86,8 @@ test('the manifest declares the four items in status bar order; only Auto and ne
       ['auto-next', 'toggle-auto'],
       ['needs-you', 'next'],
       ['working', null],
-      ['idle', null]
+      ['idle', null],
+      ['auto-form', 'toggle-auto-form']
     ]
   )
   assert.deepEqual(statusItems(input()).map((s) => s.id), manifest.contributes.statusBarItems.map((s) => s.id))
