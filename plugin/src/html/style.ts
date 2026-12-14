@@ -1,4 +1,4 @@
-// The panel's styles: RentEngine Threshold colors (brand #ff4f00 used sparingly on neutral greys) for this panel only. Orca's app theme stays as it is; fonts,
+// The panel's styles: Orca's own theme greys (--orca-background/card/border/foreground) with brand #ff4f00 used sparingly. Orca's app theme stays as it is; fonts,
 // radius and the light/dark switch come from the frame's `--orca-*` variables and `<html>` class.
 // Rows never wrap: each closed row is one grid line where only the title shrinks (ellipsis).
 export const PANEL_CSS = `
@@ -6,12 +6,12 @@ export const PANEL_CSS = `
   --na-orange: #ff4f00;
   --na-orange-soft: #e64700;
   --na-on-orange: #ffffff;
-  --na-bg: #0a0a0a;
-  --na-surface: #171717;
-  --na-raise: #1f1f1f;
-  --na-line: #262626;
-  --na-line-strong: #404040;
-  --na-text: #fafafa;
+  --na-bg: var(--orca-background, #0a0a0a);
+  --na-surface: var(--orca-card, #171717);
+  --na-raise: color-mix(in srgb, var(--na-surface) 88%, var(--na-text));
+  --na-line: var(--orca-border, #262626);
+  --na-line-strong: color-mix(in srgb, var(--na-line) 70%, var(--na-text));
+  --na-text: var(--orca-foreground, #fafafa);
   --na-muted: #a1a1a1;
   --na-red: oklch(0.704 0.191 22.216);
   --na-amber: oklch(0.82 0.15 80);
@@ -21,12 +21,12 @@ export const PANEL_CSS = `
   color-scheme: dark;
 }
 html.light {
-  --na-bg: #ffffff;
-  --na-surface: #f5f5f5;
+  --na-bg: var(--orca-background, #ffffff);
+  --na-surface: var(--orca-card, #f5f5f5);
   --na-raise: #ffede5;
-  --na-line: #e5e5e5;
-  --na-line-strong: #d4d4d4;
-  --na-text: #0a0a0a;
+  --na-line: var(--orca-border, #e5e5e5);
+  --na-line-strong: color-mix(in srgb, var(--na-line) 80%, var(--na-text));
+  --na-text: var(--orca-foreground, #0a0a0a);
   --na-muted: #6a7282;
   --na-orange: #ff4f00;
   --na-orange-soft: #bd2802;

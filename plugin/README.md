@@ -40,7 +40,7 @@ node tests. `src/protocol.ts` types the worker requests and posts.
 
 ### Panel layout (since 0.9.0)
 
-RentEngine Threshold colors inside the panel only: neutral greys, with the brand orange (#ff4f00) kept to the
+Orca's own theme greys inside the panel, with the brand orange (#ff4f00) kept to the
 Jump buttons, the Needs you header and waiting dots (a white variant when Orca is light); Orca's own theme
 is untouched. One list, top to bottom:
 

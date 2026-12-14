@@ -300,7 +300,7 @@ test('worker strings are text, never markup', () => {
 
 test('the Threshold palette is scoped to the frame, keeps brand orange sparse, and has a light variant', () => {
   assert.ok(PANEL_CSS.includes('--na-orange: #ff4f00'))
-  assert.ok(PANEL_CSS.includes('--na-bg: #0a0a0a'))
+  assert.ok(PANEL_CSS.includes('--na-bg: var(--orca-background, #0a0a0a)'))
   assert.ok(PANEL_CSS.includes('.na-brand { font-weight: 700; letter-spacing: 0.12em; font-size: 10px; color: var(--na-text)'))
   assert.ok(PANEL_CSS.includes('html.light'))
   assert.ok(PANEL_CSS.includes('var(--orca-font-sans'))
