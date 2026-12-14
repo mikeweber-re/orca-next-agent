@@ -1,100 +1,301 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
-import type { PanelLine } from '../protocol'
-import { actionOf, ago, esc, renderPanel, runAction, type Bridge } from './view'
+import { DEFAULT_CONFIG, type Config } from '../config'
 import { keyHints } from '../keys'
+import type { PanelLine, PanelRow } from '../protocol'
+import type { Action } from './actions'
+import { initialState, reduce, type Msg, type PanelState } from './state'
 import { PANEL_CSS } from './style'
+import { byLabel, expand, findAll, fire, hasClass, one, press, textOf, type El } from './testing'
+import { Panel, type On } from './view'
 
-const line: PanelLine = {
-  rows: [
-    { key: 't_a', title: 'REN-1 <susan>', state: 'blocked', since: 0, workspace: 'REN-1', pending: 'Bash `git push`' },
-    { key: 't_b', title: 'beth', state: 'waiting', since: 30_000, pinned: true }
-  ],
-  snoozed: []
-}
+const MIN = 60_000
+const form = 'AskUserQuestion {"questions":[{"question":"PR #4940 (REN-3970) is ready for rev…'
+const rows: PanelRow[] = [
+  { key: 't_a', title: 'oneoff-generic-link-coupons-with-a-very-long-title', state: 'blocked', since: 0, workspace: 'REN-1', project: 'threshold', pending: 'Bash `git push`', preview: 'Push it?' },
+  { key: 't_b', title: 'boss', state: 'waiting', since: 9 * MIN, pinned: true, workspace: 'Execs', pending: form },
+  { key: 't_c', title: 'don', state: 'done', since: 11 * MIN, host: 'box' }
+]
+const line: PanelLine = { rows, snoozed: [] }
 const panes = {
-  working: [{ key: 't_w', title: 'cody', state: 'working' as const, since: 0, agent: 'codex' }],
-  idle: [{ key: 't_i', title: 'don', state: 'idle' as const }]
+  working: [{ key: 't_w', title: 'cody', state: 'working' as const, since: 0, agent: 'codex', workspace: 'REN-2' }],
+  idle: [{ key: 't_i', title: 'sugar', state: 'idle' as const }]
 }
 
-test('esc turns every HTML-special character into an entity', () => {
-  assert.equal(esc(`<a href="x">'&'</a>`), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;')
+/** Draws the panel for a state built from messages, recording what each press asks. */
+const draw = (msgs: readonly Msg[], now: number = 12 * MIN) => {
+  const state: PanelState = msgs.reduce(reduce, { ...initialState(now), line, panes })
+  const sent: Msg[] = []
+  const acts: Action[] = []
+  const hovered: string[] = []
+  const on: On = { msg: (m) => void sent.push(m), act: (a) => void acts.push(a), hover: (key) => void hovered.push(key) }
+  const tree = expand(Panel({ state, on }))
+  return { tree, sent, acts, hovered, state }
+}
+
+const withConfig = (patch: (c: Config) => Config): Msg => ({ type: 'config', config: patch(DEFAULT_CONFIG) })
+const rowEl = (tree: ReturnType<typeof draw>['tree'], key: string): El => one(tree, (el) => el.props['data-key'] === key && el.props['data-nav'] !== undefined, `row ${key}`)
+const item = (tree: ReturnType<typeof draw>['tree'], key: string): El =>
+  one(tree, (el) => el.tag === 'li' && findAll(el.children, (c) => c.props['data-key'] === key).length > 0 && hasClass('na-item')(el), `item ${key}`)
+
+test('loading: skeleton under Needs you until the line arrives, no count badge', () => {
+  const { tree } = draw([{ type: 'line', line: null as unknown as PanelLine }])
+  assert.equal(findAll(tree, byLabel('Loading who is waiting')).length, 1)
+  assert.equal(findAll(tree, hasClass('na-badge')).length, 0)
 })
 
-test('ago reads seconds, minutes, hours and days', () => {
-  assert.deepEqual([ago(-5), ago(59_000), ago(4 * 60_000), ago(3 * 3_600_000), ago(72 * 3_600_000)], ['0s', '59s', '4m', '3h', '3d'])
+test('top bar: Jump to next with the shortcut hint, "N need you" badge, Auto switch writes the setting', () => {
+  const { tree, acts } = draw([{ type: 'keys', keys: keyHints('mac') }])
+  const next = one(tree, hasClass('na-next'))
+  assert.equal(next.props.title, 'Jump to next (Cmd+Shift+U)')
+  assert.equal(next.props.disabled, false)
+  press(next)
+  assert.equal(textOf(one(tree, hasClass('na-badge'))), '3 need you')
+  const auto = one(tree, byLabel('Auto jump'))
+  assert.equal(auto.props.role, 'switch')
+  assert.equal(auto.props['aria-checked'], 'false')
+  assert.equal(auto.props.title, 'Auto jump (Cmd+Shift+Alt+U)')
+  press(auto)
+  assert.deepEqual(acts, [{ kind: 'next' }, { kind: 'auto', on: true }])
+  const other = draw([{ type: 'keys', keys: keyHints('other') }, { type: 'auto', on: true }]).tree
+  assert.equal(one(other, hasClass('na-next')).props.title, 'Jump to next (Ctrl+Shift+U)')
+  assert.equal(one(other, byLabel('Auto jump')).props['aria-checked'], 'true')
+  assert.equal(one(draw([]).tree, hasClass('na-next')).props.title, 'Jump to next')
 })
 
-test('loading shows until the worker answers', () => {
-  assert.ok(renderPanel({ line: null, panes, note: null, keys: null, now: 0 }).includes('Loading'))
+test('empty line: "No agent needs you" and a disabled Jump to next', () => {
+  const { tree } = draw([{ type: 'line', line: { rows: [], snoozed: [] } }])
+  assert.ok(textOf(tree).includes('No agent needs you'))
+  assert.equal(one(tree, hasClass('na-next')).props.disabled, true)
 })
 
-test('three sections with counts; one Jump per row; only the top row is the filled next button', () => {
-  const html = renderPanel({ line, panes, note: null, keys: null, now: 240_000 })
-  for (const [section, count] of [['needs', 2], ['working', 1], ['idle', 1]] as const) {
-    assert.match(html, new RegExp(`data-section="${section}">\\s*<h2 class="na-head"><span>[^<]+</span><span class="na-count">${count}</span>`))
-  }
-  assert.equal(html.match(/data-act="jump-line"/g)?.length, 2)
-  assert.equal(html.match(/data-act="jump-pane"/g)?.length, 2)
-  assert.equal(html.match(/na-jump--next/g)?.length, 1)
-  assert.ok(html.includes('class="na-jump na-jump--next" data-act="jump-line" data-key="t_a"'))
-  assert.ok(html.includes('<span class="na-age">4m</span>'))
-  assert.ok(html.includes('na-row--working'))
-  assert.ok(html.includes('codex'))
+test('every card starts closed; a row press or its chevron opens it, one at a time', () => {
+  const closed = draw([])
+  assert.equal(findAll(closed.tree, hasClass('na-body')).length, 0)
+  rows.forEach((r) => assert.equal(rowEl(closed.tree, r.key).props['aria-expanded'], 'false'))
+  press(rowEl(closed.tree, 't_b'))
+  const chev = one(closed.tree, byLabel('Open boss'))
+  assert.equal(press(chev).stopped, true)
+  assert.deepEqual(closed.sent, [{ type: 'toggle-card', key: 't_b' }, { type: 'toggle-card', key: 't_b' }])
+  const open = draw([{ type: 'toggle-card', key: 't_b' }])
+  assert.equal(findAll(open.tree, hasClass('na-body')).length, 1)
+  assert.equal(rowEl(open.tree, 't_b').props['aria-expanded'], 'true')
+  assert.equal(findAll(open.tree, byLabel('Close boss')).length, 1)
 })
 
-test('worker text is escaped, the hover card carries the pending call, pins show', () => {
-  const html = renderPanel({ line, panes, note: 'Orca <did not> move', keys: null, now: 0 })
-  assert.ok(!html.includes('<susan>'))
-  assert.ok(html.includes('REN-1 &lt;susan&gt;'))
-  assert.ok(html.includes('<div class="na-card" role="tooltip">'))
-  assert.ok(html.includes('<code>Bash `git push`</code>'))
-  assert.ok(html.includes('na-pin'))
-  assert.ok(html.includes('Orca &lt;did not&gt; move'))
+test('a closed row is one line: dot, title with full text in tooltip and label, state, age, Jump, chevron', () => {
+  const { tree } = draw([])
+  const row = rowEl(tree, 't_a')
+  const classes = row.children.filter((c): c is El => typeof c !== 'string').map((c) => String(c.props.class).split(' ')[0])
+  assert.deepEqual(classes, ['na-dot', 'na-title', 'na-state', 'na-age', 'na-jump', 'na-chev'])
+  assert.equal(one(row.children, hasClass('na-title')).props.title, rows[0]?.title)
+  assert.ok(String(row.props['aria-label']).startsWith(`${rows[0]?.title}, blocked`))
+  assert.ok(/\.na-row \{[^}]*grid-template-columns: 7px minmax\(0, 1fr\) auto auto auto auto[^}]*white-space: nowrap/.test(PANEL_CSS))
+  assert.ok(/\.na-title \{[^}]*text-overflow: ellipsis[^}]*white-space: nowrap/.test(PANEL_CSS))
 })
 
-test('nobody waiting: empty lines and a disabled next button', () => {
-  const html = renderPanel({ line: { rows: [], snoozed: [] }, panes: { working: [], idle: [] }, note: null, keys: null, now: 0 })
-  assert.ok(html.includes('No agent needs you'))
-  assert.match(html, /data-act="next"[^>]* disabled>/)
+test('a closed form card shows the first question on its line, never the raw JSON', () => {
+  const { tree } = draw([])
+  const sub = one(item(tree, 't_b').children, hasClass('na-sub'))
+  assert.equal(textOf(sub), 'PR #4940 (REN-3970) is ready for rev…')
+  assert.ok(!textOf(sub).includes('AskUserQuestion'))
+  assert.equal(textOf(one(item(tree, 't_a').children, hasClass('na-sub'))), 'Bash `git push`')
 })
 
-test('the next button names this machine\'s key on hover, and none while the keys are off', () => {
-  const view = { line: { rows: [], snoozed: [] }, panes: { working: [], idle: [] }, note: null, now: 0 }
-  assert.ok(renderPanel({ ...view, keys: keyHints('mac') }).includes('title="Jump to next (Cmd+Shift+U)"'))
-  assert.ok(renderPanel({ ...view, keys: keyHints('other') }).includes('title="Jump to next (Ctrl+Shift+U)"'))
-  assert.ok(renderPanel({ ...view, keys: null }).includes('title="Jump to next"'))
+test('grouped by workspace: one-line headers with the count; the row leaves out the place; flat shows the place', () => {
+  const grouped = draw([])
+  const heads = findAll(grouped.tree, hasClass('na-group'))
+  assert.deepEqual(heads.map((h) => textOf(h)), ['REN-1 1', 'Execs 1', 'box 1'])
+  assert.equal(heads[0]?.props.title, 'REN-1 (1)')
+  assert.ok(/\.na-group-label \{[^}]*text-overflow: ellipsis/.test(PANEL_CSS))
+  const flat = draw([withConfig((c) => ({ ...c, panel: { ...c.panel, groupBy: 'none' } }))])
+  assert.equal(findAll(flat.tree, hasClass('na-group')).length, 0)
+  assert.ok(textOf(one(item(flat.tree, 't_c').children, hasClass('na-sub'))).includes('on box'))
 })
 
-test('actionOf reads the data attributes a press lands on', () => {
-  assert.deepEqual(actionOf({ act: 'jump-line', key: 't_a' }), { kind: 'jump-line', key: 't_a' })
-  assert.deepEqual(actionOf({ act: 'jump-pane', key: 't_w' }), { kind: 'jump-pane', key: 't_w' })
-  assert.deepEqual(actionOf({ act: 'next' }), { kind: 'next' })
-  assert.equal(actionOf({ act: 'jump-line' }), null)
-  assert.equal(actionOf({ act: 'rm -rf' }), null)
+test('Jump on every row; only the top one is filled and names the key; a Jump press does not open the row', () => {
+  const { tree, acts } = draw([{ type: 'keys', keys: keyHints('mac') }, { type: 'toggle-section', section: 'working' }, { type: 'toggle-section', section: 'idle' }])
+  const jumps = findAll(tree, (el) => hasClass('na-jump')(el) && String(el.props['aria-label']).startsWith('Jump to'))
+  assert.equal(jumps.length, 5)
+  const filled = findAll(tree, hasClass('na-jump--next'))
+  assert.equal(filled.length, 1)
+  assert.equal(filled[0]?.props.title, `Jump to ${rows[0]?.title} (Cmd+Shift+U)`)
+  assert.equal(press(filled[0] as El).stopped, true)
+  press(one(tree, byLabel('Jump to cody')))
+  assert.deepEqual(acts, [{ kind: 'jump-line', key: 't_a' }, { kind: 'jump-pane', key: 't_w' }])
 })
 
-test('runAction sends Jump through the bridge, and shows the answer only when it did not work', async () => {
-  const calls: unknown[] = []
-  const bridge: Bridge = {
-    request: async (name: string, input?: { key: string }) => {
-      calls.push([name, input])
-      return { message: input?.key === 't_gone' ? 'That agent no longer needs you' : 'Jumped to x' }
-    }
-  }
-  assert.equal(await runAction({ kind: 'jump-line', key: 't_a' }, bridge), null)
-  assert.equal(await runAction({ kind: 'jump-pane', key: 't_w' }, bridge), null)
-  assert.equal(await runAction({ kind: 'next' }, bridge), null)
-  assert.equal(await runAction({ kind: 'jump-line', key: 't_gone' }, bridge), 'That agent no longer needs you')
-  assert.equal(await runAction({ kind: 'dismiss' }, bridge), null)
-  assert.deepEqual(calls, [
-    ['queue.jump', { key: 't_a' }],
-    ['panes.jump', { key: 't_w' }],
-    ['queue.next', undefined],
-    ['queue.jump', { key: 't_gone' }]
+test('state badge, pin star, and the wait turns amber past notify.afterMinutes', () => {
+  const { tree } = draw([])
+  assert.equal(textOf(one(rowEl(tree, 't_a').children, hasClass('na-state'))), 'blocked')
+  assert.equal(findAll(rowEl(tree, 't_b').children, hasClass('na-pin')).length, 1)
+  assert.ok(String(rowEl(tree, 't_b').props['aria-label']).includes('pinned'))
+  assert.equal(hasClass('is-late')(one(rowEl(tree, 't_a').children, hasClass('na-age'))), true)
+  assert.equal(hasClass('is-late')(one(rowEl(tree, 't_b').children, hasClass('na-age'))), false)
+  const quiet = draw([withConfig((c) => ({ ...c, notify: { ...c.notify, enabled: false } }))]).tree
+  assert.equal(findAll(quiet, hasClass('is-late')).length, 0)
+})
+
+test('hover card on closed rows (workspace, project, host, call, last message); it flips up when told; none once open', () => {
+  const { tree, hovered } = draw([{ type: 'flip', key: 't_a' }])
+  const card = one(item(tree, 't_a').children, hasClass('na-card'))
+  assert.ok(['workspace REN-1', 'project threshold', 'wants to run', 'Bash `git push`', 'last message', 'Push it?'].every((t) => textOf(card).includes(t)))
+  assert.equal(hasClass('is-flip')(item(tree, 't_a')), true)
+  fire(rowEl(tree, 't_a'), 'onMouseEnter', { currentTarget: {} })
+  assert.deepEqual(hovered, ['t_a'])
+  assert.ok(PANEL_CSS.includes('.na-item.is-flip .na-card { top: auto; bottom: 100%'))
+  const open = draw([{ type: 'toggle-card', key: 't_a' }]).tree
+  assert.equal(findAll(item(open, 't_a').children, hasClass('na-card')).length, 0)
+})
+
+test('open permission card: call captioned above the prompt, Approve, Deny, extra answers, icons, reply box', () => {
+  const { tree, acts, sent } = draw([{ type: 'toggle-card', key: 't_a' }])
+  const body = one(tree, hasClass('na-body'))
+  assert.ok(textOf(body).startsWith('Wants to run Bash `git push` Push it?'))
+  const buttons = findAll(body, hasClass('na-btn')).map((b) => textOf(b))
+  assert.deepEqual(buttons, ['Approve', 'Deny', 'Yes, always'])
+  press(one(body, (el) => textOf(el) === 'Approve' && el.tag === 'button'))
+  press(one(body, (el) => textOf(el) === 'Yes, always' && el.tag === 'button'))
+  press(one(body, byLabel(`Pin ${rows[0]?.title}`)))
+  press(one(body, byLabel(`Snooze ${rows[0]?.title} for 10 min`)))
+  press(one(body, byLabel(`Read ${rows[0]?.title} again`)))
+  const reply = one(body, byLabel(`Reply to ${rows[0]?.title}`))
+  fire(reply, 'onInput', { currentTarget: { value: 'go' } })
+  fire(reply, 'onKeyDown', { key: 'Enter', currentTarget: { value: 'go' } })
+  fire(reply, 'onKeyDown', { key: 'a', currentTarget: { value: 'goa' } })
+  assert.deepEqual(acts, [
+    { kind: 'answer', key: 't_a', answer: { text: '1', enter: false }, as: 'approved' },
+    { kind: 'answer', key: 't_a', answer: { text: '2', enter: false } },
+    { kind: 'hold', key: 't_a', action: 'pin' },
+    { kind: 'hold', key: 't_a', action: 'snooze' },
+    { kind: 'refresh', key: 't_a' },
+    { kind: 'reply', key: 't_a', text: 'go', as: 'replied' }
   ])
-  const broken: Bridge = { request: async () => Promise.reject(new Error('timeout')) }
-  assert.equal(await runAction({ kind: 'next' }, broken), 'The worker did not answer (timeout)')
+  assert.deepEqual(sent.filter((m) => m.type === 'draft'), [{ type: 'draft', key: 't_a', text: 'go' }])
+})
+
+test('open question card: plain answer buttons, Unpin on a pinned one, no caption without a prompt', () => {
+  const question: Msg = { type: 'line', line: { rows: [{ ...rows[1], pending: undefined } as PanelRow], snoozed: [] } }
+  const { tree, acts } = draw([question, { type: 'toggle-card', key: 't_b' }])
+  const body = one(tree, hasClass('na-body'))
+  assert.deepEqual(findAll(body, hasClass('na-btn')).map((b) => textOf(b)), ['Yes', 'Yes, always', 'No'])
+  assert.ok(!textOf(body).includes('Wants to run'))
+  press(one(body, byLabel('Unpin boss')))
+  assert.deepEqual(acts, [{ kind: 'hold', key: 't_b', action: 'unpin' }])
+})
+
+test('paired-host card: no answers and no reply box', () => {
+  const { tree } = draw([{ type: 'toggle-card', key: 't_c' }])
+  const body = one(tree, hasClass('na-body'))
+  assert.equal(findAll(body, hasClass('na-btn')).length, 0)
+  assert.equal(findAll(body, (el) => el.tag === 'input').length, 0)
+})
+
+test('feed off: no Approve or Deny, replies untagged, no Resolved section', () => {
+  const history = [{ key: 'x', title: 'old', since: 0, kind: 'permission' as const, wants: 'Bash `ls`', local: true, how: 'approved' as const, at: 0 }]
+  const { tree, acts } = draw([{ type: 'feed', feed: { items: [], history } }, withConfig((c) => ({ ...c, feed: { ...c.feed, enabled: false } })), { type: 'toggle-card', key: 't_a' }])
+  const body = one(tree, hasClass('na-body'))
+  assert.deepEqual(findAll(body, hasClass('na-btn')).map((b) => textOf(b)), ['Yes', 'Yes, always', 'No'])
+  fire(one(body, (el) => el.tag === 'input'), 'onKeyDown', { key: 'Enter', currentTarget: { value: 'hi' } })
+  assert.deepEqual(acts, [{ kind: 'reply', key: 't_a', text: 'hi' }])
+  assert.equal(findAll(tree, (el) => el.props['data-section'] === 'resolved').length, 0)
+})
+
+test('prompt: Show all on a long one toggles full; unreadable and empty terminals say so; a finished turn is marked', () => {
+  const long = Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n')
+  const withPrompt = (over: Partial<PanelRow>): Msg => ({ type: 'line', line: { rows: [{ ...rows[1], ...over } as PanelRow], snoozed: [] } })
+  const a = draw([withPrompt({ preview: long }), { type: 'toggle-card', key: 't_b' }])
+  const more = one(a.tree, (el) => el.tag === 'button' && textOf(el) === 'Show all')
+  press(more)
+  assert.deepEqual(a.sent.at(-1), { type: 'toggle-full', key: 't_b' })
+  const b = draw([withPrompt({ preview: long }), { type: 'toggle-card', key: 't_b' }, { type: 'toggle-full', key: 't_b' }])
+  assert.equal(findAll(b.tree, (el) => el.tag === 'button' && textOf(el) === 'Show less').length, 1)
+  assert.equal(findAll(b.tree, hasClass('is-full')).length, 1)
+  assert.ok(textOf(draw([withPrompt({ preview: null }), { type: 'toggle-card', key: 't_b' }]).tree).includes("Can't read this terminal"))
+  assert.ok(textOf(draw([withPrompt({ preview: '' }), { type: 'toggle-card', key: 't_b' }]).tree).includes('Nothing here yet'))
+  assert.ok(textOf(draw([withPrompt({ state: 'done', preview: 'bye' }), { type: 'toggle-card', key: 't_b' }]).tree).includes('finished, last message'))
+  const off = draw([withPrompt({ preview: 'x' }), withConfig((c) => ({ ...c, preview: { ...c.preview, enabled: false } })), { type: 'toggle-card', key: 't_b' }])
+  assert.equal(findAll(off.tree, hasClass('na-prompt')).length, 0)
+  assert.equal(findAll(off.tree, (el) => String(el.props['aria-label']).startsWith('Read ')).length, 0)
+})
+
+test('a problem shows at the top with Dismiss', () => {
+  const { tree, sent } = draw([{ type: 'note', note: 'susan is gone' }])
+  assert.ok(textOf(one(tree, hasClass('na-note'))).includes('susan is gone'))
+  press(one(tree, byLabel('Dismiss message')))
+  assert.deepEqual(sent, [{ type: 'note', note: null }])
+})
+
+test('stalled agents: Resume when known, Dismiss always', () => {
+  const stalled = [
+    { key: 's1', title: 'juan', lostAt: 0, resumable: true },
+    { key: 's2', title: 'ghost', lostAt: 0, resumable: false }
+  ]
+  const { tree, acts } = draw([{ type: 'stalled', stalled }])
+  const box = one(tree, hasClass('na-stalled'))
+  assert.ok(textOf(box).includes("Terminal closed, can't resume"))
+  assert.equal(findAll(box, byLabel('Resume ghost')).length, 0)
+  press(one(box, byLabel('Resume juan')))
+  press(one(box, byLabel('Dismiss ghost')))
+  assert.deepEqual(acts, [{ kind: 'resume', key: 's1' }, { kind: 'dismiss-stalled', key: 's2' }])
+  assert.equal(findAll(draw([]).tree, hasClass('na-stalled')).length, 0)
+})
+
+test('Working, Idle, Snoozed, Resolved and More all start folded with their counts, and open on a press', () => {
+  const snoozed = [{ ...rows[2], key: 'z', title: 'zed', until: 12 * MIN + 5 * MIN } as PanelRow & { until: number }]
+  const history = [{ key: 'x', title: 'old', since: 0, kind: 'permission' as const, wants: 'Bash `ls`', local: true, how: 'approved' as const, at: 0 }]
+  const msgs: Msg[] = [{ type: 'line', line: { rows, snoozed, autoApproved: [{ title: 'auto', summary: 'Bash `npm test`', answer: 'Yes', at: 1 }] } }, { type: 'feed', feed: { items: [], history } }]
+  const { tree, sent } = draw(msgs)
+  const heads = findAll(tree, hasClass('na-fold-head'))
+  assert.deepEqual(heads.map((h) => [textOf(h), h.props['aria-expanded']]), [['Working 1', 'false'], ['Idle 1', 'false'], ['Snoozed 1', 'false'], ['Resolved 2', 'false'], ['More', 'false']])
+  assert.equal(findAll(tree, hasClass('na-fold-body')).length, 0)
+  heads.forEach((h) => press(h))
+  assert.deepEqual(sent.map((m) => (m.type === 'toggle-section' ? m.section : m.type)), ['working', 'idle', 'snoozed', 'resolved', 'more'])
+  const open = draw([...msgs, ...(['working', 'idle', 'snoozed', 'resolved', 'more'] as const).map((section): Msg => ({ type: 'toggle-section', section }))])
+  const text = textOf(open.tree)
+  assert.ok(text.includes('cody codex · REN-2'))
+  assert.ok(text.includes('zed done, on box 5m left'))
+  assert.ok(text.includes('auto auto-approved: Bash `npm test`, pressed Yes'))
+  press(one(open.tree, byLabel('Unsnooze zed')))
+  assert.deepEqual(open.acts, [{ kind: 'hold', key: 'z', action: 'unsnooze' }])
+  const noSnooze = draw([...msgs, withConfig((c) => ({ ...c, snooze: { ...c.snooze, enabled: false } }))]).tree
+  assert.equal(findAll(noSnooze, (el) => el.props['data-section'] === 'snoozed').length, 0)
+})
+
+test('More: today\'s waits (loading, none, summed), Group by asks the worker; stats off hides Today', () => {
+  const more: Msg = { type: 'toggle-section', section: 'more' }
+  assert.equal(findAll(draw([more]).tree, byLabel("Loading today's waits")).length, 1)
+  assert.ok(textOf(draw([more, { type: 'today', today: { count: 0, averageMs: 0, longestMs: 0, top: [] } }]).tree).includes('No finished waits today'))
+  const summed = draw([more, { type: 'today', today: { count: 2, averageMs: 90_000, longestMs: 120_000, top: [{ title: 'susan', totalMs: 120_000 }] } }])
+  const kv = textOf(one(summed.tree, hasClass('na-kv')))
+  assert.ok(kv.startsWith('Waits 2 Average wait') && kv.includes('susan'))
+  const select = one(summed.tree, (el) => el.tag === 'select')
+  assert.equal(select.props.value, 'workspace')
+  assert.deepEqual(findAll(select, (el) => el.tag === 'option').map((o) => textOf(o)), ['No groups', 'Workspace', 'Project'])
+  fire(select, 'onChange', { currentTarget: { value: 'project' } })
+  assert.deepEqual(summed.acts, [{ kind: 'group-by', value: 'project' }])
+  const off = draw([more, withConfig((c) => ({ ...c, stats: { ...c.stats, enabled: false } }))]).tree
+  assert.equal(findAll(off, hasClass('na-today')).length, 0)
+})
+
+test('panel.enabled false shows only that it is off', () => {
+  const { tree } = draw([withConfig((c) => ({ ...c, panel: { ...c.panel, enabled: false } }))])
+  assert.equal(textOf(tree), 'Next Agent panel is turned off Turn on panel.enabled in config.json')
+})
+
+test('keyboard: rows are focusable with their kind and key, for arrows, Enter and Space', () => {
+  const { tree } = draw([])
+  const nav = findAll(tree, (el) => el.props['data-nav'] !== undefined)
+  assert.deepEqual(nav.map((el) => [el.props['data-nav'], el.props.tabindex]), [['line', '0'], ['line', '0'], ['line', '0']])
+  const all = draw([{ type: 'toggle-section', section: 'working' }]).tree
+  assert.equal(findAll(all, (el) => el.props['data-nav'] === 'pane').length, 1)
+})
+
+test('worker strings are text, never markup', () => {
+  const evil: Msg = { type: 'line', line: { rows: [{ key: 'e', title: '<img src=x onerror=alert(1)>', state: 'waiting', since: 0 }], snoozed: [] } }
+  const { tree } = draw([evil])
+  assert.equal(findAll(tree, (el) => el.tag === 'img').length, 0)
+  assert.ok(textOf(tree).includes('<img src=x onerror=alert(1)>'))
 })
 
 test('the orange and black palette is scoped to the frame and has a light variant', () => {
@@ -104,15 +305,9 @@ test('the orange and black palette is scoped to the frame and has a light varian
   assert.ok(PANEL_CSS.includes('var(--orca-font-sans'))
 })
 
-test('the manifest lists the HTML panel beside the kit panel', () => {
+test('the manifest lists the HTML panel beside the kit panel (until the kit panel goes)', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')) as {
     contributes: { panels: { id: string; ui: string; entry: string }[] }
   }
-  assert.deepEqual(
-    manifest.contributes.panels.map((p) => [p.id, p.ui, p.entry]),
-    [
-      ['queue', 'components', 'src/panel.tsx'],
-      ['queue-html', 'html', 'src/html/panel.ts']
-    ]
-  )
+  assert.deepEqual(manifest.contributes.panels.map((p) => [p.id, p.ui, p.entry]), [['queue', 'components', 'src/panel.tsx'], ['queue-html', 'html', 'src/html/panel.ts']])
 })

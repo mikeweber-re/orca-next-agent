@@ -1,0 +1,420 @@
+// The HTML panel's components. Each is a plain function of its props (no hooks, no DOM), so node
+// tests expand them (src/html/testing.ts). src/html/panel.ts renders `Panel` and wires the handlers.
+import { GROUP_BY, type Config } from '../config'
+import type { FeedItem } from '../feed'
+import { groupRows } from '../grouping'
+import { withKey, type KeyHints } from '../keys'
+import type { PaneRow } from '../panes'
+import type { PanelRow, SnoozedRow, StalledRow } from '../protocol'
+import { formatDuration, type DayStats } from '../stats'
+import type { Action } from './actions'
+import {
+  ago,
+  answerChoices,
+  GROUP_LABEL,
+  holdIcons,
+  isLate,
+  needYou,
+  offersReply,
+  placeOf,
+  promptView,
+  resolvedEntries,
+  rowPlace,
+  summaryOf,
+  type HoldIcon,
+  type ResolvedEntry
+} from './model'
+import { openKey, type Msg, type PanelState, type Section } from './state'
+import { html, icon, type VNode } from './ui'
+
+/** What the components call; src/html/panel.ts supplies them. */
+export type On = {
+  readonly msg: (msg: Msg) => void
+  readonly act: (action: Action) => void
+  /** A pointer entered a closed row: the frame measures whether its hover card opens upward. */
+  readonly hover: (key: string, row: Element) => void
+}
+
+type Pressed = { readonly stopPropagation?: () => void }
+
+/** A press on a button inside a row must not also open or close the row. */
+const only =
+  (run: () => void) =>
+  (event?: Pressed): void => {
+    event?.stopPropagation?.()
+    run()
+  }
+
+type InputEvent = { readonly currentTarget: { readonly value: string } }
+type KeyEvent = InputEvent & { readonly key: string; readonly isComposing?: boolean; readonly stopPropagation?: () => void }
+
+// --- Top bar, note, stalled ---
+
+const TopBar = ({ count, auto, keys, on }: { count: number | null; auto: boolean; keys: KeyHints | null; on: On }): VNode => html`
+  <header class="na-bar">
+    <span class="na-brand">Next Agent</span>
+    ${count !== null && html`<span class=${`na-badge${count > 0 ? ' na-badge--hot' : ''}`} title=${needYou(count)}>${needYou(count)}</span>`}
+    <button
+      class=${`na-switch${auto ? ' is-on' : ''}`}
+      role="switch"
+      aria-checked=${auto ? 'true' : 'false'}
+      aria-label="Auto jump"
+      title=${withKey('Auto jump', keys?.toggleAuto)}
+      onClick=${() => on.act({ kind: 'auto', on: !auto })}
+    ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
+    <button class="na-next" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
+  </header>
+`
+
+const Note = ({ note, on }: { note: string | null; on: On }): VNode | null =>
+  note === null
+    ? null
+    : html`<div class="na-note" role="status">
+        <span class="na-note-text">${note}</span>
+        <button class="na-icon-btn" aria-label="Dismiss message" title="Dismiss" onClick=${() => on.msg({ type: 'note', note: null })}>${icon('close')}</button>
+      </div>`
+
+/** Agents whose terminal closed while they waited: they need you, so they sit at the top. */
+const Stalled = ({ lost, now, on }: { lost: readonly StalledRow[]; now: number; on: On }): VNode | null =>
+  lost.length === 0
+    ? null
+    : html`<section class="na-stalled" aria-label="Stalled agents">
+        <h2 class="na-head na-stalled-head">${icon('warning')}<span class="na-head-label">Stalled</span><span class="na-count">${lost.length}</span></h2>
+        <ul class="na-list">
+          ${lost.map(
+            (one) => html`<li key=${one.key} class="na-line">
+              <span class="na-title" title=${one.title}>${one.title}</span>
+              <span class="na-meta">${one.resumable ? 'Terminal closed' : "Terminal closed, can't resume"}</span>
+              <span class="na-age">${ago(now - one.lostAt)}</span>
+              ${one.resumable && html`<button class="na-btn" aria-label=${`Resume ${one.title}`} onClick=${() => on.act({ kind: 'resume', key: one.key })}>Resume</button>`}
+              <button class="na-btn na-btn--ghost" aria-label=${`Dismiss ${one.title}`} onClick=${() => on.act({ kind: 'dismiss-stalled', key: one.key })}>Dismiss</button>
+            </li>`
+          )}
+        </ul>
+      </section>`
+
+// --- The line: rows, hover cards, open cards ---
+
+/** What a row needs beyond itself. */
+type RowContext = {
+  readonly config: Config
+  readonly item: FeedItem | undefined
+  readonly isOpen: boolean
+  /** First in line: "Jump to next" picks it. Its Jump is the filled one. */
+  readonly isTop: boolean
+  readonly full: boolean
+  readonly draft: string
+  readonly flipUp: boolean
+  readonly keys: KeyHints | null
+  readonly now: number
+  readonly on: On
+}
+
+/** The hover card: everything the one-line row leaves out. Shows on hover or keyboard focus while the row is closed. */
+const HoverCard = ({ row }: { row: PanelRow }): VNode | null => {
+  const facts = ([['workspace', row.workspace], ['project', row.project], ['host', row.host]] as const).filter(
+    (fact): fact is readonly [string, string] => Boolean(fact[1])
+  )
+  const said = row.prompt ?? row.preview
+  if (facts.length === 0 && !row.pending && !said) return null
+  return html`<div class="na-card" role="tooltip">
+    ${facts.map(([label, value]) => html`<div class="na-fact" key=${label}><span class="na-fact-label">${label}</span><span class="na-fact-value">${value}</span></div>`)}
+    ${row.pending && html`<div class="na-card-label">wants to run</div>`}
+    ${row.pending && html`<pre class="na-code">${row.pendingFull ?? row.pending}</pre>`}
+    ${said && html`<div class="na-card-label">last message</div>`}
+    ${said && html`<pre class="na-code">${said}</pre>`}
+  </div>`
+}
+
+const Prompt = ({ row, context }: { row: PanelRow; context: RowContext }): VNode | null => {
+  const view = promptView(row, context.config)
+  switch (view.kind) {
+    case 'none':
+      return null
+    case 'unreadable':
+      return html`<p class="na-muted">Can't read this terminal</p>`
+    case 'empty':
+      return html`<p class="na-muted">Nothing here yet</p>`
+    case 'text':
+      return html`<div class="na-prompt-wrap">
+        ${view.finished && html`<p class="na-muted">finished, last message</p>`}
+        <pre class=${`na-code na-prompt${context.full ? ' is-full' : ''}`} aria-label=${view.label} tabindex="0">${view.text}</pre>
+        ${view.long &&
+        html`<button class="na-btn na-btn--ghost" onClick=${only(() => context.on.msg({ type: 'toggle-full', key: row.key }))}>${context.full ? 'Show less' : 'Show all'}</button>`}
+      </div>`
+  }
+}
+
+const holdLabel = (name: HoldIcon, row: PanelRow, config: Config): { readonly label: string; readonly tip: string } =>
+  name === 'refresh'
+    ? { label: `Read ${row.title} again`, tip: 'Refresh' }
+    : name === 'pin'
+      ? row.pinned
+        ? { label: `Unpin ${row.title}`, tip: 'Unpin' }
+        : { label: `Pin ${row.title}`, tip: 'Pin' }
+      : { label: `Snooze ${row.title} for ${config.snooze.minutes} min`, tip: `Snooze ${config.snooze.minutes}m` }
+
+const holdAction = (name: HoldIcon, row: PanelRow): Action =>
+  name === 'refresh' ? { kind: 'refresh', key: row.key } : { kind: 'hold', key: row.key, action: name === 'pin' ? (row.pinned ? 'unpin' : 'pin') : 'snooze' }
+
+const HOLD_ICON = { refresh: 'refresh', pin: 'star', snooze: 'pause' } as const
+
+/** The open card's body: the pending call, what it asks, the answer buttons, the icons and the reply box. */
+const CardBody = ({ row, context }: { row: PanelRow; context: RowContext }): VNode => {
+  const { config, item, on } = context
+  const prompt = Prompt({ row, context })
+  const send = (text: string): void => on.act({ kind: 'reply', key: row.key, text, ...(config.feed.enabled ? { as: 'replied' as const } : {}) })
+  return html`<div class="na-body">
+    ${row.pending &&
+    html`<div class="na-pending">
+      ${prompt !== null && html`<div class="na-card-label">Wants to run</div>`}
+      <pre class="na-code">${row.pendingFull ?? row.pending}</pre>
+    </div>`}
+    ${prompt}
+    <div class="na-actions">
+      <div class="na-answers">
+        ${answerChoices(row, config, item).map(
+          (choice) => html`<button
+            key=${choice.id}
+            class=${`na-btn na-btn--${choice.tone}`}
+            title=${choice.tooltip}
+            onClick=${only(() => on.act({ kind: 'answer', key: row.key, answer: choice.answer, ...(choice.as ? { as: choice.as } : {}) }))}
+          >${choice.label}</button>`
+        )}
+      </div>
+      <div class="na-holds">
+        ${holdIcons(config).map((name) => {
+          const { label, tip } = holdLabel(name, row, config)
+          return html`<button
+            key=${name}
+            class=${`na-icon-btn${name === 'pin' && row.pinned ? ' is-on' : ''}`}
+            aria-label=${label}
+            title=${tip}
+            onClick=${only(() => on.act(holdAction(name, row)))}
+          >${icon(HOLD_ICON[name])}</button>`
+        })}
+      </div>
+    </div>
+    ${offersReply(row, config, item) &&
+    html`<input
+      class="na-reply"
+      type="text"
+      aria-label=${`Reply to ${row.title}`}
+      placeholder="Reply, then Enter"
+      value=${context.draft}
+      onClick=${only(() => undefined)}
+      onInput=${(event: InputEvent) => on.msg({ type: 'draft', key: row.key, text: event.currentTarget.value })}
+      onKeyDown=${(event: KeyEvent) => {
+        event.stopPropagation?.()
+        if (event.key === 'Enter' && !event.isComposing) send(event.currentTarget.value)
+      }}
+    />`}
+  </div>`
+}
+
+/**
+ * One agent in line. Closed: one line (state dot, title, badge, wait, Jump, chevron) that never
+ * wraps, a muted line with the place and the form's question or pending call, and a hover card.
+ * Open (one card at a time, all closed when the panel opens): the body under the line.
+ */
+const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNode => {
+  const { config, isOpen, isTop, now, on } = context
+  const place = rowPlace(row, config.panel.groupBy)
+  const summary = isOpen ? null : summaryOf(row)
+  const late = isLate(row, config, now)
+  const age = ago(now - row.since)
+  const toggle = (): void => on.msg({ type: 'toggle-card', key: row.key })
+  const classes = ['na-item', `na-item--${row.state}`, isOpen ? 'is-open' : '', context.flipUp ? 'is-flip' : ''].filter(Boolean).join(' ')
+  const jumpTip = isTop ? withKey(`Jump to ${row.title}`, context.keys?.next) : `Jump to ${row.title}`
+  return html`<li key=${row.key} class=${classes}>
+    <div
+      class="na-row"
+      tabindex="0"
+      data-nav="line"
+      data-key=${row.key}
+      aria-expanded=${isOpen ? 'true' : 'false'}
+      aria-label=${`${row.title}, ${row.state}${row.pinned ? ', pinned' : ''}, ${age}`}
+      onClick=${toggle}
+      onMouseEnter=${(event: { currentTarget: Element }) => (isOpen ? undefined : on.hover(row.key, event.currentTarget))}
+    >
+      <span class="na-dot" aria-hidden="true"></span>
+      <span class="na-title" title=${row.title}>${row.pinned && html`<span class="na-pin" aria-hidden="true">★</span>`}${row.title}</span>
+      <span class="na-state">${row.state}</span>
+      <span class=${`na-age${late ? ' is-late' : ''}`} title=${late ? `Waiting ${age}, past ${config.notify.afterMinutes} min` : `Waiting ${age}`}>${age}</span>
+      <button class=${`na-jump${isTop ? ' na-jump--next' : ''}`} aria-label=${`Jump to ${row.title}`} title=${jumpTip} onClick=${only(() => on.act({ kind: 'jump-line', key: row.key }))}>Jump</button>
+      <button
+        class="na-chev"
+        aria-label=${isOpen ? `Close ${row.title}` : `Open ${row.title}`}
+        aria-expanded=${isOpen ? 'true' : 'false'}
+        title=${isOpen ? 'Close' : 'Open'}
+        onClick=${only(toggle)}
+      >${icon('chevron')}</button>
+    </div>
+    ${(place || summary) &&
+    html`<div class="na-sub" title=${[place, summary].filter(Boolean).join(' · ')}>
+      ${place && html`<span class="na-sub-place">${place}</span>`}
+      ${summary && html`<span class="na-sub-call">${summary}</span>`}
+    </div>`}
+    ${!isOpen && HoverCard({ row })}
+    ${isOpen && CardBody({ row, context })}
+  </li>`
+}
+
+/** A group header: one line, the label cut with an ellipsis, the count always shown. */
+const GroupHead = ({ label, count }: { label: string; count: number }): VNode =>
+  html`<h3 class="na-group" title=${`${label} (${count})`}><span class="na-group-label">${label}</span><span class="na-count">${count}</span></h3>`
+
+const Line = ({ state, on }: { state: PanelState; on: On }): VNode => {
+  const { line, config, feed, keys, now, full, drafts, flipUp } = state
+  const rows = line?.rows ?? []
+  const items = new Map((config.feed.enabled ? (feed?.items ?? []) : []).map((item) => [item.key, item]))
+  const open = openKey(state)
+  const top = rows[0]?.key
+  const rowOf = (row: PanelRow): VNode =>
+    LineRow({
+      row,
+      context: {
+        config,
+        item: items.get(row.key),
+        isOpen: row.key === open,
+        isTop: row.key === top,
+        full: full.includes(row.key),
+        draft: drafts[row.key] ?? '',
+        flipUp: flipUp === row.key,
+        keys,
+        now,
+        on
+      }
+    })
+  const body =
+    line === null
+      ? html`<div class="na-skeleton" aria-label="Loading who is waiting"><span></span><span></span></div>`
+      : rows.length === 0
+        ? html`<p class="na-empty">${icon('check')}No agent needs you</p>`
+        : groupRows(rows, config.panel.groupBy).map(
+            (group) => html`<div key=${group.key} class="na-groupbox">
+              ${config.panel.groupBy !== 'none' && GroupHead({ label: group.label, count: group.rows.length })}
+              <ul class="na-list">${group.rows.map(rowOf)}</ul>
+            </div>`
+          )
+  return html`<section class="na-section na-section--needs" aria-label="Needs you">
+    <h2 class="na-head"><span class="na-head-label">Needs you</span><span class="na-count">${rows.length}</span></h2>
+    ${body}
+  </section>`
+}
+
+// --- Folding sections: Working, Idle, Snoozed, Resolved, More ---
+
+type FoldProps = { readonly id: Section; readonly label: string; readonly count?: number; readonly open: boolean; readonly on: On; readonly body: () => VNode }
+
+/** A section that folds; its body is only built while open. */
+const Fold = ({ id, label, count, open, on, body }: FoldProps): VNode => html`
+  <section class=${`na-section na-fold${open ? ' is-open' : ''}`} data-section=${id}>
+    <button class="na-head na-fold-head" aria-expanded=${open ? 'true' : 'false'} onClick=${() => on.msg({ type: 'toggle-section', section: id })}>
+      ${icon('chevron', 'na-icon na-fold-chev')}<span class="na-head-label">${label}</span>${count !== undefined && html`<span class="na-count">${count}</span>`}
+    </button>
+    ${open && html`<div class="na-fold-body">${body()}</div>`}
+  </section>
+`
+
+const PaneLine = ({ row, now, on }: { row: PaneRow; now: number; on: On }): VNode => {
+  const meta = [row.agent, row.workspace].filter(Boolean).join(' · ')
+  return html`<li key=${row.key} class=${`na-item na-item--${row.state}`}>
+    <div class="na-row na-row--pane" tabindex="0" data-nav="pane" data-key=${row.key} aria-label=${`${row.title}, ${row.state}${meta ? `, ${meta}` : ''}`}>
+      <span class="na-dot" aria-hidden="true"></span>
+      <span class="na-title" title=${row.title}>${row.title}</span>
+      <span class="na-meta" title=${meta}>${meta}</span>
+      <span class="na-age">${row.since !== undefined ? ago(now - row.since) : ''}</span>
+      <button class="na-jump" aria-label=${`Jump to ${row.title}`} title=${`Jump to ${row.title}`} onClick=${only(() => on.act({ kind: 'jump-pane', key: row.key }))}>Jump</button>
+    </div>
+  </li>`
+}
+
+const PaneList = ({ rows, now, on, empty }: { rows: readonly PaneRow[]; now: number; on: On; empty: string }): VNode =>
+  rows.length === 0 ? html`<p class="na-empty">${empty}</p>` : html`<ul class="na-list">${rows.map((row) => PaneLine({ row, now, on }))}</ul>`
+
+const SnoozedList = ({ rows, now, on }: { rows: readonly SnoozedRow[]; now: number; on: On }): VNode => html`
+  <ul class="na-list" aria-label="Snoozed agents">
+    ${rows.map((row) => {
+      const meta = [row.state, placeOf(row)].filter(Boolean).join(', ')
+      return html`<li key=${row.key} class="na-line">
+        ${icon('pause')}
+        <span class="na-title" title=${row.title}>${row.title}</span>
+        <span class="na-meta" title=${meta}>${meta}</span>
+        <span class="na-age" title="Snooze left">${ago(row.until - now)} left</span>
+        <button class="na-btn" aria-label=${`Unsnooze ${row.title}`} onClick=${() => on.act({ kind: 'hold', key: row.key, action: 'unsnooze' })}>Unsnooze</button>
+      </li>`
+    })}
+  </ul>
+`
+
+const ResolvedList = ({ entries, now }: { entries: readonly ResolvedEntry[]; now: number }): VNode => html`
+  <ul class="na-list" aria-label="Resolved requests">
+    ${entries.map(
+      (entry) => html`<li key=${entry.key} class=${`na-line na-line--${entry.icon}`}>
+        ${icon(entry.icon)}
+        <span class="na-title" title=${entry.title}>${entry.title}</span>
+        <span class="na-meta" title=${entry.description}>${entry.description}</span>
+        <span class="na-age">${ago(now - entry.at)}</span>
+      </li>`
+    )}
+  </ul>
+`
+
+const Today = ({ stats }: { stats: DayStats | null }): VNode => {
+  const body =
+    stats === null
+      ? html`<div class="na-skeleton" aria-label="Loading today's waits"><span></span></div>`
+      : stats.count === 0
+        ? html`<p class="na-muted">No finished waits today</p>`
+        : html`<dl class="na-kv">
+            <dt>Waits</dt><dd>${stats.count}</dd>
+            <dt>Average wait</dt><dd>${formatDuration(stats.averageMs)}</dd>
+            <dt>Longest wait</dt><dd>${formatDuration(stats.longestMs)}</dd>
+            ${stats.top.map((agent) => [
+              html`<dt key=${`t:${agent.title}`} class="na-kv-agent" title=${agent.title}>${agent.title}</dt>`,
+              html`<dd key=${`d:${agent.title}`}>${formatDuration(agent.totalMs)}</dd>`
+            ])}
+          </dl>`
+  return html`<div class="na-today"><h3 class="na-sub-head">Today</h3>${body}</div>`
+}
+
+const More = ({ state, on }: { state: PanelState; on: On }): VNode => html`
+  <div class="na-more">
+    ${state.config.stats.enabled && Today({ stats: state.today })}
+    <label class="na-select">
+      <span>Group by</span>
+      <select value=${state.config.panel.groupBy} onChange=${(event: InputEvent) => on.act({ kind: 'group-by', value: event.currentTarget.value })}>
+        ${GROUP_BY.map((value) => html`<option key=${value} value=${value} selected=${value === state.config.panel.groupBy}>${GROUP_LABEL[value]}</option>`)}
+      </select>
+    </label>
+  </div>
+`
+
+/** The whole panel. */
+export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
+  const { config, line, panes, now, sections } = state
+  // Orca cannot remove a manifest panel at runtime, so a turned-off panel says so instead.
+  if (!config.panel.enabled) {
+    return html`<div class="na-root"><div class="na-off">
+      <p class="na-off-title">Next Agent panel is turned off</p>
+      <p class="na-muted">Turn on panel.enabled in config.json</p>
+    </div></div>`
+  }
+  const isOpen = (section: Section): boolean => sections.includes(section)
+  const snoozed = config.snooze.enabled ? (line?.snoozed ?? []) : []
+  const resolved = resolvedEntries(config.feed.enabled ? (state.feed?.history ?? []) : [], line?.autoApproved ?? [])
+  const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
+    Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), on, body })
+  return html`<div class="na-root">
+    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, keys: state.keys, on })}
+    ${Note({ note: state.note, on })}
+    ${Stalled({ lost: state.stalled, now, on })}
+    ${Line({ state, on })}
+    ${fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, now, on, empty: 'Nobody working' }))}
+    ${fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, now, on, empty: 'Nobody idle' }))}
+    ${snoozed.length > 0 && fold('snoozed', 'Snoozed', snoozed.length, () => SnoozedList({ rows: snoozed, now, on }))}
+    ${resolved.length > 0 && fold('resolved', 'Resolved', resolved.length, () => ResolvedList({ entries: resolved, now }))}
+    ${fold('more', 'More', undefined, () => More({ state, on }))}
+  </div>`
+}
