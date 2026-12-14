@@ -173,7 +173,7 @@
       {
         "key": "autoForm",
         "title": "Auto-form",
-        "description": "Answer an agent's question form for you when every question is single-select with exactly one (Recommended) option and no deny word appears in it. Only in the workspaces autoForm.workspaces in ~/.orca-next-agent/config.json matches (globs; REN-* by default; never the office cards). The agent gets the chosen options as the reason its form was refused, so nothing is typed and no approval is recorded. Every answer shows in the panel and the audit log. Toggle with the palette command or the Form status bar item.",
+        "description": "Answer an agent's question form for you when every question is single-select with exactly one (Recommended) option and no deny word appears in it. Only in the workspaces autoForm.workspaces in ~/.orca-next-agent/config.json matches (globs; REN-* by default; never the office cards). By default the form shows as usual and is answered only if it still waits after autoForm.delayMinutes (5): the plugin presses Esc (no answer is recorded) and types one [auto-form] message with the picks, never into a pane whose input box holds text. With delayMinutes 0 the form is refused at once with the picks as the reason. Every decision goes to the decision log (~/.orca-next-agent/auto-form.jsonl; autoForm.log in config.json) and every answer shows in the panel. Toggle with the palette command or the Form status bar item.",
         "type": "boolean",
         "default": false
       }

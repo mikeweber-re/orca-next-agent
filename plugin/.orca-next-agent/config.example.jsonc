@@ -255,6 +255,26 @@
     // whole number, 0 to 100. Default: 10.
     // At most this many forms answered per hour across all panes; past that, forms go to you and
     // you get one notification. The same form asked again in the same pane always goes to you.
-    "perHour": 10
+    "perHour": 10,
+
+    // number of minutes, 0 or more. Default: 5.
+    // 0: the form is refused at once with the picks as the reason, so it never shows. Above 0: the
+    // form shows as usual; if the pane still waits on that same form after this many minutes, the
+    // plugin presses Esc to cancel it (no answer is recorded), checks the form closed, and types one
+    // message starting "[auto-form]" with the picks. It never moves focus: a pane in the focused
+    // workspace is typed into through Orca's plugin API, any other pane through Orca's CLI
+    // (`orca terminal send`). It types only when the input box is empty and the form is on screen;
+    // otherwise the form stays for you. A form you answer, or a pane that moves on, is dropped.
+    "delayMinutes": 5,
+
+    // The decision log: one JSON line per form auto-form sees (answered, left for you, or dropped
+    // from the wait), with the questions, the picks, why, and how long it waited. Rolls over to
+    // <path>.1 at about 5 MB. The first time auto-form is turned on, a notification says so once.
+    "log": {
+      // true or false. Default: true.
+      "enabled": true,
+      // a file path; ~ is your home folder. Default: "~/.orca-next-agent/auto-form.jsonl".
+      "path": "~/.orca-next-agent/auto-form.jsonl"
+    }
   }
 }

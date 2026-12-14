@@ -189,7 +189,9 @@ const SPEC: Spec = {
     blockWorkspaces: { kind: 'strings' },
     agents: { kind: 'strings' },
     denyWords: { kind: 'strings' },
-    perHour: { kind: 'int', min: 0, max: 100 }
+    perHour: { kind: 'int', min: 0, max: 100 },
+    delayMinutes: { kind: 'number', min: 0 },
+    log: { enabled: bool, path: { kind: 'string' } }
   }
 }
 
