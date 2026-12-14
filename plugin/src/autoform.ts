@@ -10,9 +10,9 @@
 
 /** The `autoForm` block of `config.json`. The on/off switch is the Orca setting `autoForm`. */
 export type AutoFormConfig = {
-  /** Workspace names or ids where forms may be answered. Empty: none, so turning it on answers nothing. */
+  /** Workspace names or ids where forms may be answered, as globs (`*` is any run of characters, any case). Empty: none. */
   readonly workspaces: readonly string[]
-  /** Workspace names or ids never answered in, even when listed above. Default: the office tabs. */
+  /** Workspace names or ids never answered in, even when allowed above (globs too). Default: the office cards. */
   readonly blockWorkspaces: readonly string[]
   /** Agents whose forms may be answered. */
   readonly agents: readonly string[]
@@ -30,8 +30,9 @@ export const DEFAULT_DENY_WORDS: readonly string[] = [
 ]
 
 export const DEFAULT_AUTO_FORM: AutoFormConfig = {
-  workspaces: [],
-  blockWorkspaces: ['office'],
+  workspaces: ['REN-*'],
+  // The office role tabs: OfficeHQ and office-* cards, the office cards renamed in Orca, and alien's home.
+  blockWorkspaces: ['office*', 'Execs', 'Leads', 'Product', 'Secretaries', 'Talent', 'alien/*'],
   agents: ['claude'],
   denyWords: DEFAULT_DENY_WORDS,
   perHour: 10
@@ -129,13 +130,17 @@ export type Place = { readonly agent: string; readonly workspaceName: string | n
 
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 
+/** A simple glob: `*` matches any run of characters, everything else is literal; whole string, any case. */
+export const globMatch = (glob: string, text: string): boolean =>
+  new RegExp(`^${glob.trim().split('*').map(escape).join('.*')}$`, 'i').test(text.trim())
+
 /** Null when forms may be answered there, else why not. An unknown workspace is out. */
 export const outOfScope = (place: Place, config: AutoFormConfig): string | null => {
   if (!config.agents.some((a) => same(a, place.agent))) return `agent ${place.agent} not in autoForm.agents`
   const keys = [...(place.workspaceName ? [place.workspaceName] : []), ...place.workspaceIds]
   if (keys.length === 0) return 'workspace unknown'
-  if (config.blockWorkspaces.some((b) => keys.some((k) => same(b, k)))) return `workspace ${place.workspaceName ?? keys[0]} is blocked`
-  if (!config.workspaces.some((w) => keys.some((k) => same(w, k)))) return `workspace ${place.workspaceName ?? keys[0]} not in autoForm.workspaces`
+  if (config.blockWorkspaces.some((b) => keys.some((k) => globMatch(b, k)))) return `workspace ${place.workspaceName ?? keys[0]} is blocked`
+  if (!config.workspaces.some((w) => keys.some((k) => globMatch(w, k)))) return `workspace ${place.workspaceName ?? keys[0]} not in autoForm.workspaces`
   return null
 }
 

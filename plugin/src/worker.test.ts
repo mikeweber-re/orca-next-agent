@@ -889,13 +889,19 @@ const ask = (terminalId: string, questions: JsonValue[], callId = 'call-1') => (
 const modelQ = { question: 'Which model?', header: 'Model', multiSelect: false, options: [{ label: 'Opus (Recommended)', description: 'deeper' }, { label: 'Sonnet', description: 'faster' }] }
 const ticketOnly = { autoForm: { workspaces: ['REN-1234', 'office'] } }
 
-test('auto-form: off by default; on but with no workspace listed it still answers nothing', async () => {
+test('auto-form: off by default; on with the default globs it answers in a REN card; with an empty list nothing', async () => {
   const off = await formWorker({}, ticketOnly)
   const call = ask('term_ticket', [modelQ])
   assert.deepEqual(await off.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
   await off.worker.deactivate()
 
-  const unlisted = await formWorker({ autoForm: true }, null)
+  const defaults = await formWorker({ autoForm: true }, null)
+  assert.equal(((await defaults.worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'deny')
+  const office = ask('term_office', [modelQ])
+  assert.deepEqual(await defaults.worker.hooks.fire('agent.tool.before', office), { kind: 'continue', event: office })
+  await defaults.worker.deactivate()
+
+  const unlisted = await formWorker({ autoForm: true }, { autoForm: { workspaces: [] } })
   assert.deepEqual(await unlisted.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
   assert.ok(unlisted.worker.logs.includes('auto-form: left for you (workspace REN-1234 not in autoForm.workspaces)'))
   await unlisted.worker.deactivate()

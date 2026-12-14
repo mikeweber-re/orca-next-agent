@@ -214,15 +214,17 @@
   // approval ledger records nothing. Every answer shows in the panel's Resolved list as
   // "auto-answered (Recommended)" and lands in the audit log (plugin storage key auto-form-log).
   // Off by default: turn it on with the autoForm setting, the "turn auto-form on or off" command
-  // or the Form status bar item. It still answers nothing until you list workspaces below.
+  // or the Form status bar item. Workspace lists take simple globs: * matches any run of
+  // characters, the whole name must match, any case ("REN-*" matches "REN-3888 ren-3888-...").
   "autoForm": {
-    // array of strings. Default: [] (none).
-    // Workspace names or ids where forms may be answered. Ticket workspaces only.
-    "workspaces": [],
+    // array of globs. Default: ["REN-*"] (ticket workspaces).
+    // Workspace names or ids where forms may be answered.
+    "workspaces": ["REN-*"],
 
-    // array of strings. Default: ["office"].
-    // Workspace names or ids never answered in, even when listed above: the office role tabs.
-    "blockWorkspaces": ["office"],
+    // array of globs. Default: the office cards below.
+    // Workspace names or ids never answered in, even when allowed above: the office role tabs
+    // (OfficeHQ and office-* cards, the office cards renamed in Orca, and alien's home).
+    "blockWorkspaces": ["office*", "Execs", "Leads", "Product", "Secretaries", "Talent", "alien/*"],
 
     // array of strings. Default: ["claude"].
     // Agents whose forms may be answered. Only Claude Code waits on the hook this uses.

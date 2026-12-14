@@ -162,7 +162,7 @@
       {
         "key": "autoForm",
         "title": "Auto-form",
-        "description": "Answer an agent's question form for you when every question is single-select with exactly one (Recommended) option and no deny word appears in it. Only in the workspaces autoForm.workspaces in ~/.orca-next-agent/config.json lists (none by default; never the office tabs). The agent gets the chosen options as the reason its form was refused, so nothing is typed and no approval is recorded. Every answer shows in the panel and the audit log. Toggle with the palette command or the Form status bar item.",
+        "description": "Answer an agent's question form for you when every question is single-select with exactly one (Recommended) option and no deny word appears in it. Only in the workspaces autoForm.workspaces in ~/.orca-next-agent/config.json matches (globs; REN-* by default; never the office cards). The agent gets the chosen options as the reason its form was refused, so nothing is typed and no approval is recorded. Every answer shows in the panel and the audit log. Toggle with the palette command or the Form status bar item.",
         "type": "boolean",
         "default": false
       }

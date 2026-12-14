@@ -6,6 +6,7 @@ import {
   DEFAULT_DENY_WORDS,
   denyText,
   formHash,
+  globMatch,
   HOUR_MS,
   isRecommended,
   NO_RATE,
@@ -92,7 +93,7 @@ test('scope: off for unknown, unlisted and blocked workspaces and other agents; 
   const config = { ...DEFAULT_AUTO_FORM, workspaces: ['REN-1234', 'id-ok'] }
   assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-1234', workspaceIds: ['w1'] }, config), null)
   assert.equal(outOfScope({ agent: 'claude', workspaceName: null, workspaceIds: ['id-ok'] }, config), null)
-  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-1234', workspaceIds: [] }, DEFAULT_AUTO_FORM), 'workspace REN-1234 not in autoForm.workspaces')
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-1234', workspaceIds: [] }, { ...DEFAULT_AUTO_FORM, workspaces: [] }), 'workspace REN-1234 not in autoForm.workspaces')
   assert.equal(outOfScope({ agent: 'claude', workspaceName: null, workspaceIds: [] }, config), 'workspace unknown')
   assert.equal(outOfScope({ agent: 'codex', workspaceName: 'REN-1234', workspaceIds: [] }, config), 'agent codex not in autoForm.agents')
   // The office tabs stay out even when someone lists them.
@@ -133,4 +134,29 @@ test('form hash is stable and tells forms apart; the audit log keeps the newest 
   const entry = (at: number): AuditEntry => ({ at, terminalId: 't', callId: null, title: 'x', workspace: 'w', hash: 'h', answers: [] })
   assert.deepEqual(appendAudit('junk', entry(1)), [entry(1)])
   assert.deepEqual(appendAudit([entry(1), entry(2)], entry(3), 2), [entry(2), entry(3)])
+})
+
+test('globs: * is any run of characters, whole name, any case', () => {
+  assert.ok(globMatch('REN-*', 'REN-3419-1 erase-applicant-esa-paths'))
+  assert.ok(globMatch('ren-*', 'REN-3888'))
+  assert.ok(globMatch('office*', 'OfficeHQ (main)'))
+  assert.ok(globMatch('*-ui', 'office-ui'))
+  assert.ok(globMatch('Execs', 'execs'))
+  assert.ok(!globMatch('REN-*', 'INC-31-2 ai-cancel-guard-followups'))
+  assert.ok(!globMatch('REN-*', 'cody/ren3883-kickoff-map'))
+  assert.ok(!globMatch('Execs', 'Execs2'))
+  // Regex characters are literal.
+  assert.ok(!globMatch('REN.1', 'RENX1'))
+  assert.ok(globMatch('OfficeHQ (main)', 'officehq (main)'))
+})
+
+test('scope defaults: REN cards allowed, every office card blocked, blocked wins over allowed', () => {
+  const at = (workspaceName: string) => outOfScope({ agent: 'claude', workspaceName, workspaceIds: [] }, DEFAULT_AUTO_FORM)
+  assert.equal(at('REN-3888 ren-3888-score-each-animal'), null)
+  assert.equal(at('INC-31-2 ai-cancel-guard-followups'), 'workspace INC-31-2 ai-cancel-guard-followups not in autoForm.workspaces')
+  for (const office of ['OfficeHQ (main)', 'office-board-of-directors', 'office-ui', 'Execs', 'Leads', 'Product', 'Secretaries', 'Talent', 'alien/home'])
+    assert.ok(at(office)?.endsWith('is blocked'), office)
+  const both = { ...DEFAULT_AUTO_FORM, workspaces: ['*'], blockWorkspaces: ['REN-3888*'] }
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-3888 x', workspaceIds: [] }, both), 'workspace REN-3888 x is blocked')
+  assert.equal(outOfScope({ agent: 'claude', workspaceName: 'REN-3889 x', workspaceIds: [] }, both), null)
 })
