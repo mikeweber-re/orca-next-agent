@@ -1,0 +1,84 @@
+// What a press in the HTML panel asks the worker, and what the panel shows after. Pure apart from
+// the bridge it is handed: `orca.plugin` and `orca.settings` in the frame, fakes in the tests.
+import type { PluginBridgeApi } from 'orca'
+import type { TypedAnswer } from '../config'
+import type { PanelAnswerKind } from '../feed'
+import type { HoldAction } from '../protocol'
+import { isGroupBy } from './model'
+import type { Msg } from './state'
+
+export type Action =
+  | { readonly kind: 'next' }
+  | { readonly kind: 'jump-line'; readonly key: string }
+  | { readonly kind: 'jump-pane'; readonly key: string }
+  | { readonly kind: 'answer'; readonly key: string; readonly answer: TypedAnswer; readonly as?: PanelAnswerKind }
+  | { readonly kind: 'reply'; readonly key: string; readonly text: string; readonly as?: 'replied' }
+  | { readonly kind: 'hold'; readonly key: string; readonly action: HoldAction }
+  | { readonly kind: 'refresh'; readonly key: string }
+  | { readonly kind: 'resume'; readonly key: string }
+  | { readonly kind: 'dismiss-stalled'; readonly key: string }
+  | { readonly kind: 'group-by'; readonly value: string }
+  | { readonly kind: 'auto'; readonly on: boolean }
+
+export type Bridge = {
+  readonly request: PluginBridgeApi['request']
+  /** Writes one of the plugin's own Orca settings. */
+  readonly setSetting: (key: string, value: boolean) => Promise<void>
+}
+
+/** What the panel changes before the worker answers: a sent reply empties its box. */
+export const before = (action: Action): readonly Msg[] =>
+  action.kind === 'reply' && action.text.trim() !== '' ? [{ type: 'draft', key: action.key, text: '' }] : []
+
+/** Jumps and resumes that worked say so; anything else is a problem worth showing. */
+const WORKED = /^(Jumped to|Resumed) /
+
+const noteOf = (message: string): Msg => ({ type: 'note', note: WORKED.test(message) ? null : message })
+
+const okNote = ({ ok, message }: { ok: boolean; message: string }): Msg => ({ type: 'note', note: ok ? null : message })
+
+const ask = async (action: Action, { request, setSetting }: Bridge): Promise<readonly Msg[]> => {
+  switch (action.kind) {
+    case 'next':
+      return [noteOf((await request('queue.next')).message)]
+    case 'jump-line':
+      return [noteOf((await request('queue.jump', { key: action.key })).message)]
+    case 'jump-pane':
+      return [noteOf((await request('panes.jump', { key: action.key })).message)]
+    case 'answer': {
+      const { key, answer, as } = action
+      return [okNote(await request('queue.answer', { key, text: answer.text, enter: answer.enter, ...(as ? { as } : {}) }))]
+    }
+    case 'reply': {
+      const { key, text, as } = action
+      if (text.trim() === '') return []
+      return [okNote(await request('queue.answer', { key, text, enter: true, ...(as ? { as } : {}) }))]
+    }
+    case 'hold':
+      return [okNote(await request('queue.hold', { key: action.key, action: action.action }))]
+    case 'refresh':
+      await request('preview.refresh', { key: action.key })
+      return []
+    case 'resume':
+      return [noteOf((await request('stalled.resume', { key: action.key })).message)]
+    case 'dismiss-stalled':
+      return [{ type: 'stalled', stalled: (await request('stalled.dismiss', { key: action.key })).stalled }]
+    case 'group-by': {
+      if (!isGroupBy(action.value)) return []
+      const answer = await request('config.set', { patch: { panel: { groupBy: action.value } } })
+      return answer.ok ? [{ type: 'config', config: answer.config }, { type: 'note', note: null }] : [{ type: 'note', note: answer.message }]
+    }
+    case 'auto':
+      await setSetting('autoNext', action.on)
+      return [{ type: 'auto', on: action.on }]
+  }
+}
+
+/** Runs an action through the bridge and answers what to change after; a failed call shows as a note. */
+export const runAction = async (action: Action, bridge: Bridge): Promise<readonly Msg[]> => {
+  try {
+    return await ask(action, bridge)
+  } catch (error) {
+    return [{ type: 'note', note: `The worker did not answer (${error instanceof Error ? error.message : String(error)})` }]
+  }
+}

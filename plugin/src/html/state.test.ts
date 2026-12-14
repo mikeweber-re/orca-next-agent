@@ -1,0 +1,49 @@
+import { assert, test } from 'orca/testing'
+import { initialState, openKey, reduce, SECTIONS } from './state'
+
+const line = { rows: [{ key: 'a', title: 'susan', state: 'waiting' as const, since: 0 }], snoozed: [] }
+
+test('the panel opens with every card and section closed and no note', () => {
+  const state = initialState(5)
+  assert.equal(state.open, null)
+  assert.deepEqual(state.sections, [])
+  assert.deepEqual(state.full, [])
+  assert.equal(state.note, null)
+  assert.equal(state.now, 5)
+  assert.deepEqual([...SECTIONS], ['working', 'idle', 'snoozed', 'resolved', 'more'])
+})
+
+test('one card open at a time: toggling opens it, toggling again or another closes or moves it', () => {
+  const s0 = reduce(initialState(0), { type: 'line', line })
+  const s1 = reduce(s0, { type: 'toggle-card', key: 'a' })
+  assert.equal(openKey(s1), 'a')
+  assert.equal(reduce(s1, { type: 'toggle-card', key: 'a' }).open, null)
+  assert.equal(reduce(s1, { type: 'toggle-card', key: 'b' }).open, 'b')
+})
+
+test('a card that left the line counts as closed', () => {
+  const s1 = reduce(reduce(initialState(0), { type: 'line', line }), { type: 'toggle-card', key: 'a' })
+  assert.equal(openKey(reduce(s1, { type: 'line', line: { rows: [], snoozed: [] } })), null)
+})
+
+test('sections, full prompts, drafts, flips, notes and ticks', () => {
+  const s = [
+    { type: 'toggle-section', section: 'more' },
+    { type: 'toggle-section', section: 'idle' },
+    { type: 'toggle-section', section: 'more' },
+    { type: 'toggle-full', key: 'a' },
+    { type: 'draft', key: 'a', text: 'hi' },
+    { type: 'flip', key: 'a' },
+    { type: 'note', note: 'oops' },
+    { type: 'auto', on: true },
+    { type: 'tick', now: 99 }
+  ].reduce((acc, msg) => reduce(acc, msg as Parameters<typeof reduce>[1]), initialState(0))
+  assert.deepEqual(s.sections, ['idle'])
+  assert.deepEqual(s.full, ['a'])
+  assert.deepEqual(s.drafts, { a: 'hi' })
+  assert.equal(s.flipUp, 'a')
+  assert.equal(s.note, 'oops')
+  assert.equal(s.auto, true)
+  assert.equal(s.now, 99)
+  assert.deepEqual(reduce(s, { type: 'toggle-full', key: 'a' }).full, [])
+})

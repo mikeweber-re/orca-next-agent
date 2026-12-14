@@ -1,0 +1,239 @@
+// What the HTML panel shows, worked out from the worker's data. Pure: no DOM, no Orca calls, so node
+// tests cover every rule here. src/html/view.ts draws it.
+import type { AnswerButton, Config, GroupBy, TypedAnswer } from '../config'
+import { GROUP_BY } from '../config'
+import { kindOf, RESOLUTION_LABEL, type FeedItem, type PanelAnswerKind, type ResolvedItem } from '../feed'
+import type { AutoApprovedRow, PanelRow } from '../protocol'
+
+/** "40s", "4m", "2h", "3d". */
+export const ago = (ms: number): string => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`
+}
+
+export const needYou = (count: number): string => `${count} need${count === 1 ? 's' : ''} you`
+
+/** Where the agent runs: its paired host, else its workspace. */
+export const placeOf = (row: Pick<PanelRow, 'host' | 'workspace'>): string | undefined => (row.host ? `on ${row.host}` : row.workspace)
+
+/** Grouped by workspace, the group header already names the place, so the row does not. */
+export const rowPlace = (row: PanelRow, groupBy: GroupBy): string | undefined => (groupBy === 'workspace' ? undefined : placeOf(row))
+
+/** The wait time turns amber once it passes `notify.afterMinutes` (with notifications on). */
+export const isLate = (row: Pick<PanelRow, 'since'>, config: Config, now: number): boolean =>
+  config.notify.enabled && now - row.since >= config.notify.afterMinutes * 60_000
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+const FORM_TOOL = 'AskUserQuestion'
+const QUESTION = /"question"\s*:\s*"((?:[^"\\]|\\.)*)/
+
+/** A JSON string body, unescaped; a cut-off escape at the end is dropped. */
+const unescape = (body: string): string => {
+  try {
+    return JSON.parse(`"${body}"`) as string
+  } catch {
+    return body.replace(/\\$/, '').replace(/\\(["\\/])/g, '$1').replace(/\\n/g, ' ')
+  }
+}
+
+/**
+ * The first question of a pending question form (`AskUserQuestion`), one line; null for any other
+ * call. Reads the whole call when the worker sent it, else the cut summary.
+ */
+export const formQuestion = (row: Pick<PanelRow, 'pending' | 'pendingFull'>): string | null => {
+  const call = row.pendingFull ?? row.pending
+  if (!call?.startsWith(FORM_TOOL)) return null
+  const json = call.slice(FORM_TOOL.length).trim()
+  try {
+    const parsed = JSON.parse(json) as { questions?: readonly { question?: unknown }[] }
+    const first = parsed.questions?.[0]?.question
+    if (typeof first === 'string' && first.trim() !== '') return oneLine(first)
+  } catch {
+    // A cut summary is not valid JSON; the pattern below still finds the first question.
+  }
+  const match = QUESTION.exec(json)
+  const text = match ? oneLine(unescape(match[1] ?? '')) : ''
+  return text === '' ? null : text
+}
+
+/** The one line under a closed row: the form's first question, else the pending call. */
+export const summaryOf = (row: Pick<PanelRow, 'pending' | 'pendingFull'>): string | null => formQuestion(row) ?? row.pending ?? null
+
+/** Prompts longer than this many lines get Show all; shorter ones fit the small box. */
+export const SHORT_PROMPT_LINES = 8
+
+export type PromptView =
+  /** Previews are off, or the terminal was not read yet. */
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'text'; readonly text: string; readonly label: string; readonly finished: boolean; readonly long: boolean }
+
+/** What the open card shows of what the agent asks: its last message when read, else the terminal's last lines. */
+export const promptView = (row: PanelRow, config: Config): PromptView => {
+  if (!config.preview.enabled || row.preview === undefined) return { kind: 'none' }
+  if (row.preview === null) return { kind: 'unreadable' }
+  const text = row.prompt ?? row.preview
+  if (text === '') return { kind: 'empty' }
+  const finished = row.state === 'done' && config.preview.cleanup
+  const label = finished ? `Last message of ${row.title}, finished` : row.prompt !== undefined ? `Last message of ${row.title}` : `Last lines of ${row.title}`
+  return { kind: 'text', text, label, finished, long: text.split('\n').length > SHORT_PROMPT_LINES }
+}
+
+/** One answer button on an open card. */
+export type AnswerChoice = {
+  readonly id: string
+  readonly label: string
+  readonly answer: TypedAnswer
+  /** Approve, Deny: the Resolved list says how it ended. */
+  readonly as?: PanelAnswerKind
+  readonly tone: 'approve' | 'deny' | 'plain'
+  readonly tooltip: string
+}
+
+/** Approve and Deny show for a local permission request with the feed on. */
+export const offersApproval = (row: PanelRow, config: Config, item: FeedItem | undefined): boolean =>
+  config.feed.enabled && kindOf(row) === 'permission' && !row.host && (item?.local ?? true)
+
+/** Answer buttons that do not type the same thing as Approve or Deny. */
+const extraButtons = (buttons: readonly AnswerButton[], approve: TypedAnswer, deny: TypedAnswer): readonly AnswerButton[] =>
+  buttons.filter((button) => ![approve, deny].some((same) => same.text === button.text && same.enter === button.enter))
+
+/** Approve, Deny and the answer buttons; none for a paired-host pane (host calls reach this machine only). */
+export const answerChoices = (row: PanelRow, config: Config, item: FeedItem | undefined): readonly AnswerChoice[] => {
+  if (row.host) return []
+  const { answers, feed } = config
+  const approval = offersApproval(row, config, item)
+  const buttons = !answers.enabled ? [] : approval ? extraButtons(answers.buttons, feed.approveAnswer, feed.denyAnswer) : answers.buttons
+  const typed: readonly AnswerChoice[] = buttons.map((button, index) => ({
+    id: `answer:${index}`,
+    label: button.label,
+    answer: { text: button.text, enter: button.enter },
+    tone: 'plain',
+    tooltip: `Send ${JSON.stringify(button.text)}`
+  }))
+  return approval
+    ? [
+        { id: 'approve', label: 'Approve', answer: feed.approveAnswer, as: 'approved', tone: 'approve', tooltip: `Approve: type into ${row.title}` },
+        { id: 'deny', label: 'Deny', answer: feed.denyAnswer, as: 'denied', tone: 'deny', tooltip: `Deny: type into ${row.title}` },
+        ...typed
+      ]
+    : typed
+}
+
+/** The reply box shows for this machine's panes with answers and replies on. */
+export const offersReply = (row: PanelRow, config: Config, item: FeedItem | undefined): boolean =>
+  config.answers.enabled && config.answers.reply && !row.host && (item?.local ?? true)
+
+/** The small icons on an open card, in order. */
+export type HoldIcon = 'refresh' | 'pin' | 'snooze'
+
+export const holdIcons = (config: Config): readonly HoldIcon[] => [
+  ...(config.preview.enabled ? (['refresh'] as const) : []),
+  ...(config.pin.enabled ? (['pin'] as const) : []),
+  ...(config.snooze.enabled ? (['snooze'] as const) : [])
+]
+
+/** One line in Resolved, from the feed's history or an auto-approved call. */
+export type ResolvedEntry = {
+  readonly key: string
+  readonly title: string
+  readonly description: string
+  readonly icon: 'check' | 'close'
+  readonly at: number
+}
+
+const fromHistory = (item: ResolvedItem): ResolvedEntry => ({
+  key: `resolved:${item.key}:${item.at}`,
+  title: item.title,
+  description: [RESOLUTION_LABEL[item.how], item.wants.split('\n')[0]].filter(Boolean).join(', '),
+  icon: item.how === 'denied' || item.how === 'rule-denied' ? 'close' : 'check',
+  at: item.at
+})
+
+const fromAutoApproved = (done: AutoApprovedRow): ResolvedEntry => ({
+  key: `approved:${done.at}:${done.title}`,
+  title: done.title,
+  description: `auto-approved: ${done.summary}, pressed ${done.answer}`,
+  icon: 'check',
+  at: done.at
+})
+
+/**
+ * Resolved, newest first: the feed's history, and calls approve rules answered that the history
+ * does not hold yet (it gets them once the agent moves on).
+ */
+export const resolvedEntries = (history: readonly ResolvedItem[], autoApproved: readonly AutoApprovedRow[]): readonly ResolvedEntry[] => {
+  const known = new Set(history.filter((item) => item.how === 'rule-approved').map((item) => `${item.title}\n${item.wants}`))
+  return [...history.map(fromHistory), ...autoApproved.filter((done) => !known.has(`${done.title}\n${done.summary}`)).map(fromAutoApproved)].sort((a, b) => b.at - a.at)
+}
+
+export const GROUP_LABEL: Record<GroupBy, string> = { none: 'No groups', workspace: 'Workspace', project: 'Project' }
+export const isGroupBy = (value: string): value is GroupBy => (GROUP_BY as readonly string[]).includes(value)
+
+// --- Keyboard and layout helpers (the frame entry feeds them DOM numbers) ---
+
+/** Where focus goes among `count` rows for a key press, or null when the key does not move it. */
+export const moveFocus = (index: number, count: number, key: string): number | null => {
+  if (count === 0) return null
+  switch (key) {
+    case 'ArrowDown':
+      return Math.min(count - 1, index + 1)
+    case 'ArrowUp':
+      return Math.max(0, index - 1)
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+    default:
+      return null
+  }
+}
+
+/** What a key does on a focused row: Enter jumps; Space and the side arrows open or close a card. */
+export const rowKeyIntent = (key: string): 'jump' | 'toggle' | null =>
+  key === 'Enter' ? 'jump' : key === ' ' || key === 'ArrowRight' || key === 'ArrowLeft' ? 'toggle' : null
+
+/** The part of a key event `chordMatches` reads. */
+export type KeyPress = {
+  readonly metaKey: boolean
+  readonly ctrlKey: boolean
+  readonly altKey: boolean
+  readonly shiftKey: boolean
+  /** Physical key, e.g. "KeyU" (Alt changes `key` on macOS, not `code`). */
+  readonly code: string
+}
+
+/**
+ * True when the press is exactly this shortcut, written as the hints write it ("Cmd+Shift+U",
+ * "Ctrl+Shift+Alt+U"). Lets the frame forward Orca's shortcuts, which do not fire while focus is in it.
+ */
+export const chordMatches = (chord: string, press: KeyPress): boolean => {
+  const parts = chord.split('+').map((part) => part.trim().toLowerCase())
+  const last = parts[parts.length - 1] ?? ''
+  if (last === '') return false
+  const has = (...names: readonly string[]): boolean => names.some((name) => parts.includes(name))
+  const code = /^[a-z]$/.test(last) ? `Key${last.toUpperCase()}` : /^[0-9]$/.test(last) ? `Digit${last}` : last
+  return (
+    press.metaKey === has('cmd', 'meta', 'command') &&
+    press.ctrlKey === has('ctrl', 'control') &&
+    press.altKey === has('alt', 'option') &&
+    press.shiftKey === has('shift') &&
+    press.code.toLowerCase() === code.toLowerCase()
+  )
+}
+
+/** Hover cards are this tall at most (CSS max-height plus padding). */
+export const CARD_MAX_PX = 240
+
+/**
+ * True when a hover card would run past the frame's bottom and has more room above the row: it then
+ * opens upward. The frame clips anything outside it.
+ */
+export const flipsUp = (rowTop: number, rowBottom: number, viewHeight: number, cardHeight: number = CARD_MAX_PX): boolean =>
+  viewHeight - rowBottom < cardHeight && rowTop > viewHeight - rowBottom
