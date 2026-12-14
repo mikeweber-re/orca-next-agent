@@ -11,6 +11,7 @@ export const GROUP_BY = ['none', 'workspace', 'project'] as const
 export type GroupBy = (typeof GROUP_BY)[number]
 
 import { ruleProblem, type Rule } from './rules'
+import { DEFAULT_AUTO_FORM, type AutoFormConfig } from './autoform'
 
 /** A quick-answer button: `text` is typed into the agent's terminal, then Enter when `enter`. */
 export type AnswerButton = { readonly label: string; readonly text: string; readonly enter: boolean }
@@ -105,6 +106,8 @@ export type Config = {
     /** What Deny types. The default is Esc, which cancels every Claude Code permission menu. */
     readonly denyAnswer: TypedAnswer
   }
+  /** Where and how auto-form may answer forms (src/autoform.ts). The Orca setting `autoForm` turns it on. */
+  readonly autoForm: AutoFormConfig
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -137,7 +140,8 @@ export const DEFAULT_CONFIG: Config = {
     historySize: 30,
     approveAnswer: { text: '1', enter: false },
     denyAnswer: { text: '\u001b', enter: false }
-  }
+  },
+  autoForm: DEFAULT_AUTO_FORM
 }
 
 /** What one leaf accepts. `oneOf` covers unions of literals; `int` rounds and clamps a number into its range. */
@@ -149,6 +153,7 @@ type Leaf =
   | { readonly kind: 'buttons' }
   | { readonly kind: 'rules' }
   | { readonly kind: 'string' }
+  | { readonly kind: 'strings' }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -174,6 +179,13 @@ const SPEC: Spec = {
     historySize: { kind: 'int', min: 0, max: 200 },
     approveAnswer: typed,
     denyAnswer: typed
+  },
+  autoForm: {
+    workspaces: { kind: 'strings' },
+    blockWorkspaces: { kind: 'strings' },
+    agents: { kind: 'strings' },
+    denyWords: { kind: 'strings' },
+    perHour: { kind: 'int', min: 0, max: 100 }
   }
 }
 
@@ -206,6 +218,11 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
     if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
     const bad = value.findIndex((item) => !isButton(item))
     return bad === -1 ? { value } : { problem: `${path}[${bad}]: expected { label: non-empty string, text: string, enter: boolean }` }
+  }
+  if (leaf.kind === 'strings') {
+    return Array.isArray(value) && value.every((item) => typeof item === 'string')
+      ? { value }
+      : { problem: `${path}: expected an array of strings, got ${typeName(value)}` }
   }
   if (leaf.kind === 'string') return typeof value === 'string' ? { value } : { problem: `${path}: expected a string, got ${typeName(value)}` }
   if (leaf.kind === 'boolean') return typeof value === 'boolean' ? { value } : { problem: `${path}: expected a boolean, got ${typeName(value)}` }

@@ -1,6 +1,7 @@
+import type { JsonValue } from 'orca'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 
-import { makeWorker } from './worker'
+import { AUTO_FORM_LOG_KEY, makeWorker } from './worker'
 import { DEFAULT_CONFIG } from './config'
 import { memoryConfigFiles } from './config-files'
 import type { PanelRow } from './protocol'
@@ -842,6 +843,123 @@ test('feed: a call a deny rule refused goes straight to Resolved; one an approve
       ['term_live', 'rule-denied', 'Bash `git push`']
     ]
   )
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+/** A host with a ticket workspace and the office workspace, both named in `workspace.list`. */
+const formHost = (settings: Record<string, boolean> = {}) =>
+  mockHost({
+    settings,
+    results: {
+      'workspace.list': {
+        workspaces: [
+          { id: 'w-ticket', kind: 'worktree', name: 'REN-1234', path: '/t', branch: 'b', hostId: 'local' },
+          { id: 'w-office', kind: 'folder', name: 'office', path: '/office', branch: null, hostId: 'local' }
+        ],
+        truncated: false
+      },
+      'agents.list': { agents: [] },
+      'terminal.list': { terminals: [], truncated: false },
+      'notifications.show': { delivered: true }
+    }
+  })
+
+const formWorker = async (settings: Record<string, boolean>, configText: Record<string, unknown> | null) => {
+  const file = memoryConfigFiles()
+  if (configText) file.change(JSON.stringify(configText))
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: formHost(settings) })
+  await new Promise((r) => setTimeout(r, 20))
+  // Status events tie each terminal to its workspace's list id (the hook names neither).
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'REN-1234 agent', state: 'working', receivedAt: 1 })
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-office', workspaceListId: 'w-office', paneKey: 'p2', terminalId: 'term_office', title: 'beth', state: 'working', receivedAt: 1 })
+  await new Promise((r) => setTimeout(r, 20))
+  return { worker, file }
+}
+
+const ask = (terminalId: string, questions: JsonValue[], callId = 'call-1') => ({
+  agent: 'claude',
+  workspaceId: terminalId === 'term_office' ? 'ev-office' : 'ev-ticket',
+  terminalId,
+  tool: 'AskUserQuestion',
+  input: { questions },
+  callId
+})
+const modelQ = { question: 'Which model?', header: 'Model', multiSelect: false, options: [{ label: 'Opus (Recommended)', description: 'deeper' }, { label: 'Sonnet', description: 'faster' }] }
+const ticketOnly = { autoForm: { workspaces: ['REN-1234', 'office'] } }
+
+test('auto-form: off by default; on but with no workspace listed it still answers nothing', async () => {
+  const off = await formWorker({}, ticketOnly)
+  const call = ask('term_ticket', [modelQ])
+  assert.deepEqual(await off.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  await off.worker.deactivate()
+
+  const unlisted = await formWorker({ autoForm: true }, null)
+  assert.deepEqual(await unlisted.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  assert.ok(unlisted.worker.logs.includes('auto-form: left for you (workspace REN-1234 not in autoForm.workspaces)'))
+  await unlisted.worker.deactivate()
+})
+
+test('auto-form: answers a listed ticket workspace form with its recommended option, logs it, and never answers the same form twice', async () => {
+  const { worker } = await formWorker({ autoForm: true }, ticketOnly)
+  const call = ask('term_ticket', [modelQ])
+  const result = (await worker.hooks.fire('agent.tool.before', call)) as { kind: string; reason?: string }
+  assert.equal(result.kind, 'deny')
+  assert.ok(result.reason?.includes('Q1 Model: "Which model?" -> Opus (Recommended)'), result.reason)
+  assert.ok(worker.logs.includes('auto-form: answered REN-1234 in REN-1234 call=call-1 (Model: Opus (Recommended))'), worker.logs.filter((l) => l.startsWith('auto-form')).join('\n'))
+  await new Promise((r) => setTimeout(r, 20))
+  // Feed item and audit line.
+  const { history } = await worker.request('feed.get')
+  assert.deepEqual(history.map((h) => [h.key, h.how, h.wants]), [['term_ticket', 'auto-form', 'Model: Opus (Recommended)']])
+  const audit = worker.host.data().storage[AUTO_FORM_LOG_KEY] as { callId: string; workspace: string; answers: unknown[] }[]
+  assert.deepEqual(audit.map((a) => [a.callId, a.workspace, a.answers]), [['call-1', 'REN-1234', [{ header: 'Model', label: 'Opus (Recommended)' }]]])
+  // The agent asks the same form again: that one goes to Mike.
+  const again = ask('term_ticket', [modelQ], 'call-2')
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', again), { kind: 'continue', event: again })
+  assert.ok(worker.logs.includes('auto-form: left for you (same form asked again in this pane)'))
+  // Other tools pass by untouched.
+  const bash = { ...call, tool: 'Bash', input: { command: 'ls' } }
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', bash), { kind: 'continue', event: bash })
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('auto-form skips: office tab, deny word, multi-select, zero or two recommended', async () => {
+  const { worker } = await formWorker({ autoForm: true }, ticketOnly)
+  const cases: [ReturnType<typeof ask>, string][] = [
+    [ask('term_office', [modelQ]), 'workspace office is blocked'],
+    [ask('term_ticket', [{ ...modelQ, question: 'Push the branch now?' }]), 'Q1: deny word "push"'],
+    [ask('term_ticket', [{ ...modelQ, multiSelect: true }]), 'Q1: multi-select'],
+    [ask('term_ticket', [{ ...modelQ, options: [{ label: 'Opus' }, { label: 'Sonnet' }] }]), 'Q1: 0 recommended options'],
+    [ask('term_ticket', [modelQ, { ...modelQ, header: 'Two', options: [{ label: 'A (Recommended)' }, { label: 'B (Rec.)' }] }]), 'Q2: 2 recommended options']
+  ]
+  for (const [call, why] of cases) {
+    assert.deepEqual(await worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call }, why)
+    assert.ok(worker.logs.includes(`auto-form: left for you (${why})`), why)
+  }
+  assert.equal(worker.host.data().storage[AUTO_FORM_LOG_KEY], undefined)
+  await worker.deactivate()
+})
+
+test('auto-form: past perHour it leaves forms for Mike and notifies once; the toggle and status item follow the setting', async () => {
+  const { worker } = await formWorker({ autoForm: true }, { autoForm: { workspaces: ['REN-1234'], perHour: 1 } })
+  const first = ask('term_ticket', [modelQ])
+  assert.equal(((await worker.hooks.fire('agent.tool.before', first)) as { kind: string }).kind, 'deny')
+  const other = ask('term_ticket', [{ ...modelQ, header: 'Other' }], 'call-2')
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', other), { kind: 'continue', event: other })
+  await worker.hooks.fire('agent.tool.before', ask('term_ticket', [{ ...modelQ, header: 'Third' }], 'call-3'))
+  assert.equal(worker.host.callsOf('notifications.show').length, 1)
+  assert.ok(worker.logs.includes('auto-form: left for you (hourly limit of 1 reached)'))
+
+  const items = () => (worker.host.callsOf('statusBar.update') as { id: string; text?: string }[]).filter((u) => u.id === 'auto-form')
+  assert.equal(items().at(-1)?.text, 'Form: on')
+  assert.equal(await worker.command('toggle-auto-form'), 'Auto-form off')
+  assert.equal(worker.host.data().settings.autoForm, false)
+  assert.equal(items().at(-1)?.text, 'Form: off')
+  const fourth = ask('term_ticket', [{ ...modelQ, header: 'Fourth' }], 'call-4')
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', fourth), { kind: 'continue', event: fourth })
+  assert.equal(await worker.command('toggle-auto-form'), 'Auto-form on in REN-1234')
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
