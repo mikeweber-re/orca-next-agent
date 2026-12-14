@@ -276,9 +276,9 @@ test('the open card shows its terminal preview, a refresh re-reads it, and previ
   assert.deepEqual(refreshed, ['a'])
 
   await view.press({ label: 'Open b' })
-  assert.ok(view.find({ text: 'No preview: Orca could not read this terminal.' }))
+  assert.ok(view.find({ text: "Can't read this terminal" }))
   await view.press({ label: 'Open c' })
-  assert.ok(view.find({ text: 'The terminal shows nothing yet.' }))
+  assert.ok(view.find({ text: 'Nothing here yet' }))
   await view.press({ label: 'Open d' })
   assert.equal(view.findAll({ type: 'CodeView' }).length, 0)
 
@@ -311,7 +311,7 @@ test('Today sits in the collapsed More section, sums the waits that ended today,
     { label: 'Average wait', value: '2m 0s' },
     { label: 'Longest wait', value: '3m 0s' }
   ])
-  assert.deepEqual(view.find({ label: 'Waited longest in total' })?.props.items, [
+  assert.deepEqual(view.find({ label: 'Longest waits' })?.props.items, [
     { label: 'a', value: '3m 0s' },
     { label: 'b', value: '3m 0s' }
   ])
@@ -341,7 +341,7 @@ test('stalled agents show in a callout at the top with Resume (when the agent is
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.find({ type: 'Callout' })?.props.title, 'Stalled')
-  assert.equal(view.find({ testId: 's2' })?.props.description, 'terminal closed, and Orca did not say which agent, so no Resume')
+  assert.equal(view.find({ testId: 's2' })?.props.description, "Terminal closed, can't resume")
   // Only the known agent gets a Resume button; both get Dismiss.
   assert.equal(view.findAll({ text: 'Resume' }).length, 1)
   assert.equal(view.findAll({ text: 'Dismiss' }).length, 2)

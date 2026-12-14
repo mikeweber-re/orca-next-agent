@@ -4,18 +4,22 @@ One shortcut (`Ctrl+Shift+U`, or `Cmd+Shift+U` on macOS) jumps to the agent pane
 waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished turns (`done`) come
 after them only when the `includeDone` setting is on (off by default). Press again to cycle.
 
-The status bar shows four items side by side, each with its own icon and colour:
+The status bar shows up to five items: three counts, then two toggles (since 0.8.0). Each is an
+icon with a short text; the hover has the detail.
 
-| Item | Shows | Colour | Click |
-|---|---|---|---|
-| Auto | play when auto jump is on, stop when off | green on, grey off | turns auto jump on or off |
-| bell | how many agents need you (hidden at 0) | amber, red when one is blocked | jumps to the next one |
-| activity | how many agents are working (hidden at 0) | blue | nothing |
-| check | how many agents finished and sit idle (hidden at 0) | grey | nothing |
+| Item | Shows | Colour | Hover | Click |
+|---|---|---|---|---|
+| bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked): REN-3423 4m, susan. Click to jump (Ctrl+Shift+U)` | jumps to the next one |
+| activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1): beth, cody, REN-1` | nothing |
+| check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1: don` | nothing |
+| Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Ctrl+Shift+Alt+U)` | turns auto jump on or off |
+| Form | form icon | green on, grey off | `Auto-form on. Click to stop` | turns auto-form on or off |
 
-Tooltips carry the words ("2 agents need you (1 blocked). Next: REN-3423, waiting 4m."). Paired
-hosts count too once Orca lists any. Orca has no way for a plugin to open its own panel, so the
-idle item does nothing when clicked.
+Hovers list pane names in jump order and end in "+N more" past Orca's 256-character limit. The
+Working hover splits the count by provider: `agents.list` (at start, and once per new terminal) and
+the tool hooks name it; a pane with none counts as "other". Paired hosts count too once Orca lists
+any; their provider comes from the host's agent list. Orca has no way for a plugin to open its own
+panel, so the count items do nothing when clicked.
 
 The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
 jump order, with how long each has waited and the paired host for remote panes. Press a card's

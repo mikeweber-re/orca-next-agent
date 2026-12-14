@@ -142,9 +142,9 @@ const SHORT_PROMPT_LINES = 8
  */
 const promptBody = (row: PanelRow, cleanup: boolean, full: boolean) => {
   if (row.preview === undefined) return null
-  if (row.preview === null) return <Text size="xs" muted>No preview: Orca could not read this terminal.</Text>
+  if (row.preview === null) return <Text size="xs" muted>Can't read this terminal</Text>
   const code = row.prompt ?? row.preview
-  if (code === '') return <Text size="xs" muted>The terminal shows nothing yet.</Text>
+  if (code === '') return <Text size="xs" muted>Nothing here yet</Text>
   const finished = row.state === 'done' && cleanup
   const label = finished ? `Last message of ${row.title}, finished` : row.prompt !== undefined ? `Last message of ${row.title}` : `Last lines of ${row.title}`
   const long = code.split('\n').length > SHORT_PROMPT_LINES
@@ -213,7 +213,7 @@ const answerButtons = (row: PanelRow, context: CardContext) => {
         key={`answer:${row.key}:${index}`}
         size="sm"
         variant="outline"
-        tooltip={`Type ${JSON.stringify(button.text)}${button.enter ? ' and Enter' : ''} into ${row.title}`}
+        tooltip={`Send ${JSON.stringify(button.text)}`}
         onPress={() => answer(row.key, button)}
       >
         {button.label}
@@ -225,7 +225,7 @@ const answerButtons = (row: PanelRow, context: CardContext) => {
 /** Refresh, pin and snooze, as small icons. */
 const holdIcons = (row: PanelRow, { snooze, pin, preview }: Config) => [
   ...(preview.enabled
-    ? [<IconButton key={`refresh:${row.key}`} icon="refresh" size="sm" variant="ghost" label={`Read ${row.title} again`} onPress={() => plugin.request('preview.refresh', { key: row.key })} />]
+    ? [<IconButton key={`refresh:${row.key}`} icon="refresh" size="sm" variant="ghost" label={`Read ${row.title} again`} tooltip="Refresh" onPress={() => plugin.request('preview.refresh', { key: row.key })} />]
     : []),
   ...(pin.enabled
     ? [
@@ -236,12 +236,13 @@ const holdIcons = (row: PanelRow, { snooze, pin, preview }: Config) => [
           variant="ghost"
           tone={row.pinned ? 'accent' : 'neutral'}
           label={row.pinned ? `Unpin ${row.title}` : `Pin ${row.title}`}
+          tooltip={row.pinned ? 'Unpin' : 'Pin'}
           onPress={() => hold(row.key, row.pinned ? 'unpin' : 'pin')}
         />
       ]
     : []),
   ...(snooze.enabled
-    ? [<IconButton key={`snooze:${row.key}`} icon="pause" size="sm" variant="ghost" label={`Snooze ${row.title} for ${snooze.minutes} min`} onPress={() => hold(row.key, 'snooze')} />]
+    ? [<IconButton key={`snooze:${row.key}`} icon="pause" size="sm" variant="ghost" label={`Snooze ${row.title} for ${snooze.minutes} min`} tooltip={`Snooze ${snooze.minutes}m`} onPress={() => hold(row.key, 'snooze')} />]
     : [])
 ]
 
@@ -326,6 +327,7 @@ const agentCard = (row: PanelRow, context: CardContext) => {
             size="sm"
             variant="ghost"
             label={isOpen ? `Close ${row.title}` : `Open ${row.title}`}
+            tooltip={isOpen ? 'Close' : 'Open'}
             onPress={() => set(open, isOpen ? { kind: 'none' } : { kind: 'picked', key: row.key })}
           />
         </Row>
@@ -412,7 +414,7 @@ const Stalled = ({ lost }: { lost: readonly StalledRow[] }) =>
     <Callout tone="warning" title="Stalled" icon="warning">
       <List label="Agents whose terminal closed while they waited">
         {lost.map((one) => (
-          <ListItem key={one.key} icon="agent" title={one.title} description={one.resumable ? 'terminal closed' : 'terminal closed, and Orca did not say which agent, so no Resume'}>
+          <ListItem key={one.key} icon="agent" title={one.title} description={one.resumable ? 'Terminal closed' : "Terminal closed, can't resume"}>
             <Row gap="xs" align="center">
               <RelativeTime at={one.lostAt} format="short" muted />
               {one.resumable && (
@@ -459,7 +461,7 @@ const Today = ({ stats }: { stats: DayStats | null }) => (
             { label: 'Longest wait', value: formatDuration(stats.longestMs) }
           ]}
         />
-        <KeyValue label="Waited longest in total" items={stats.top.map((a) => ({ label: a.title, value: formatDuration(a.totalMs) }))} />
+        <KeyValue label="Longest waits" items={stats.top.map((a) => ({ label: a.title, value: formatDuration(a.totalMs) }))} />
       </Stack>
     )}
   </Stack>
@@ -491,7 +493,7 @@ export default function Panel() {
       <EmptyState
         icon="settings"
         title="Next Agent panel is turned off"
-        description="Set panel.enabled to true in ~/.orca-next-agent/config.json to show who is waiting."
+        description="Turn on panel.enabled in config.json"
       />
     )
   }
