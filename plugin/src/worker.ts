@@ -669,15 +669,9 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const fire = async (owner: Armed): Promise<void> => {
-      const context = await orca.host.call('workspace.readContext', {})
+      const on = await readAutoNext(orca)
       if (armed !== owner) return
-      const decision = decideFire({
-        on: await readAutoNext(orca),
-        armed: owner,
-        now: deps.now(),
-        lastJumpAt,
-        workspaceId: context?.workspaceId ?? null
-      })
+      const decision = decideFire({ on, armed: owner, now: deps.now(), lastJumpAt })
       if (decision.kind === 'skip') return disarm(decision.reason)
       if (decision.kind === 'wait') {
         orca.log(`auto: cooldown, jumping in ${decision.ms} ms`)

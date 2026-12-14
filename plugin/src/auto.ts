@@ -26,7 +26,7 @@ export type Armed = {
   /** Set for a paired host's pane, whose states come from polls, not events. */
   readonly hostId: string | undefined
   /**
-   * The workspace you were in when it was armed, as `workspace.readContext` names it. `undefined`
+   * The workspace you were in when it was armed, as `workspace.changed` names it. `undefined`
    * until known (a paired host's pane, or an event without `workspaceListId`): it is learned from
    * the first focus report after the jump.
    */
@@ -41,7 +41,7 @@ export const arm = (target: Waiting, key: string, now: number): Armed => ({
   paneKey: target.paneKey,
   terminalId: target.terminalId,
   hostId: target.remote?.hostId,
-  // Compared with `workspace.changed` / `workspace.readContext`, so it must be the list id: a status
+  // Compared with `workspace.changed`, so it must be the list id: a status
   // event's `workspaceId` never matches those, which let go of every pane right after the jump.
   workspaceId: target.remote ? undefined : target.workspaceListId,
   priorState: target.state,
@@ -79,16 +79,14 @@ export type FireInput = {
   readonly armed: Armed
   readonly now: number
   readonly lastJumpAt: number
-  /** The workspace Orca shows now (`workspace.readContext`). */
-  readonly workspaceId: string | null
 }
 
-export const decideFire = ({ on, armed, now, lastJumpAt, workspaceId }: FireInput): Fire => {
+// NOTE: no workspace check here. Orca reports only the main window's focus (`workspace.readContext`),
+// so a pane jumped to in a popped-out window always looks like "another workspace" and auto jump
+// never fired from one. A real move in the main window still lets go of the pane through `onFocus`.
+export const decideFire = ({ on, armed, now, lastJumpAt }: FireInput): Fire => {
   if (!on) return { kind: 'skip', reason: 'auto jump is off' }
   if (isStale(armed, now)) return { kind: 'skip', reason: 'armed pane is stale' }
-  if (armed.workspaceId !== undefined && armed.workspaceId !== workspaceId) {
-    return { kind: 'skip', reason: 'you moved to another workspace' }
-  }
   const since = now - lastJumpAt
   return since < COOLDOWN_MS ? { kind: 'wait', ms: COOLDOWN_MS - since } : { kind: 'go' }
 }

@@ -36,15 +36,14 @@ test('a local event matches the armed pane by terminal or pane key; a paired-hos
   assert.ok(!isArmedLocal(armedAt({ hostId: 'runtime:x' }), { paneKey: 'tab:leaf' }))
 })
 
-test('firing: off, stale and another workspace skip; cooldown waits; else go', () => {
-  const base = { on: true, armed: armedAt(), now: 10_000, lastJumpAt: 0, workspaceId: 'w' }
+test('firing: off and stale skip; cooldown waits; else go', () => {
+  const base = { on: true, armed: armedAt(), now: 10_000, lastJumpAt: 0 }
   assert.deepEqual(decideFire(base), { kind: 'go' })
   assert.equal(decideFire({ ...base, on: false }).kind, 'skip')
   assert.equal(decideFire({ ...base, now: STALE_MS + 1 }).kind, 'skip')
-  assert.equal(decideFire({ ...base, workspaceId: 'other' }).kind, 'skip')
   assert.deepEqual(decideFire({ ...base, lastJumpAt: 9_000 }), { kind: 'wait', ms: COOLDOWN_MS - 1_000 })
   // A paired host's pane whose workspace is not known yet does not block the jump.
-  assert.deepEqual(decideFire({ ...base, armed: armedAt({ workspaceId: undefined }), workspaceId: null }), { kind: 'go' })
+  assert.deepEqual(decideFire({ ...base, armed: armedAt({ workspaceId: undefined }) }), { kind: 'go' })
 })
 
 test('focus reports: learn an unknown workspace, let go on a move or a closed terminal', () => {
@@ -201,14 +200,17 @@ test('an empty line: answering the only waiting agent jumps nowhere', async () =
   await worker.deactivate()
 })
 
-test('another workspace in front when the timer fires: no jump', async () => {
+// Orca reports only the main window's focus, so a pane in a popped-out window reads as another
+// workspace. The jump still goes ahead: only a real focus change lets go of the pane.
+test('pop-out window: Orca reports another workspace when the timer fires, the jump still goes', async () => {
   const setup = localSetup({ focused: 'elsewhere' })
   const worker = await twoWaiting(setup)
   await status(worker, 'a', 'working', 30)
   setup.clock.now += 5_000
   await setup.timers.fire()
-  assert.deepEqual(setup.reveals, ['term_a'])
-  assert.ok(worker.logs.includes('auto: let go of term_a (you moved to another workspace)'))
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  assert.ok(worker.logs.includes('auto: jump from term_a to term_b'))
+  assert.ok(!worker.logs.some((l) => l.includes('you moved to another workspace')))
   await worker.deactivate()
 })
 

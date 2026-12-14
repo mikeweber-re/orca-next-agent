@@ -202,10 +202,14 @@ keystroke or focused-pane event.
 It does nothing when:
 
 - the pane flips back to resting within 1.5 s (a flicker; it stays armed for your real answer);
-- you moved to another workspace since the jump, or its terminal closed (it lets go of the pane);
+- you moved to another workspace in the main window since the jump, or its terminal closed (it lets go of the pane);
 - the pane was `done`, not asking (a message waking an idle agent is not an answer);
 - no one else is waiting (the item shows "no one else waiting" and lets go);
 - the pane got no answer for 10 min.
+
+Pop-out cards work too (since 0.6.1): Orca reports only the main window's focus, so the plugin no
+longer checks the workspace when the timer fires. Known limit: clicking to another workspace in the
+main window while you answer a pane in a pop-out still lets that pane go.
 
 Within 3 s of the previous jump it waits out the rest of the 3 s, then jumps. Paired-host panes
 work the same way; their state comes from the 5 s poll, so the jump can come up to about 5 s
