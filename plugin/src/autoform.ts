@@ -20,6 +20,10 @@ export type AutoFormConfig = {
   readonly denyWords: readonly string[]
   /** At most this many answers per hour across all panes. */
   readonly perHour: number
+  /** 0: refuse the form at once with the picks. Above 0: let the form show; if the pane still waits on it after this many minutes, cancel it with Esc and type the picks as one [auto-form] message. */
+  readonly delayMinutes: number
+  /** The decision log (src/formlog.ts): one JSON line per form auto-form sees. */
+  readonly log: { readonly enabled: boolean; readonly path: string }
 }
 
 export const DEFAULT_DENY_WORDS: readonly string[] = [
@@ -35,7 +39,9 @@ export const DEFAULT_AUTO_FORM: AutoFormConfig = {
   blockWorkspaces: ['office*', 'Execs', 'Leads', 'Product', 'Secretaries', 'Talent', 'alien/*'],
   agents: ['claude'],
   denyWords: DEFAULT_DENY_WORDS,
-  perHour: 10
+  perHour: 10,
+  delayMinutes: 5,
+  log: { enabled: true, path: '~/.orca-next-agent/auto-form.jsonl' }
 }
 
 export type Option = { readonly label: string; readonly description: string; readonly preview: string }

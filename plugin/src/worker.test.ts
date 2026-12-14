@@ -9,6 +9,9 @@ import type { RemoteHosts, RevealResult } from './reveal'
 import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type StatusEvent } from './queue'
 import type { PanelLine } from './protocol'
 import { memoryJumpLog } from './jumplog'
+import { cancelMessage } from './formdelay'
+import { FIRST_ENABLE_KEY, memoryFormLog } from './formlog'
+import { memoryOrcaCli, type CliResult } from './orcacli'
 
 /** The fields of a statusBar.update call these tests read. */
 type StatusUpdate = { id: string; text?: string; visible?: boolean }
@@ -957,7 +960,7 @@ const ask = (terminalId: string, questions: JsonValue[], callId = 'call-1') => (
   callId
 })
 const modelQ = { question: 'Which model?', header: 'Model', multiSelect: false, options: [{ label: 'Opus (Recommended)', description: 'deeper' }, { label: 'Sonnet', description: 'faster' }] }
-const ticketOnly = { autoForm: { workspaces: ['REN-1234', 'office'] } }
+const ticketOnly = { autoForm: { workspaces: ['REN-1234', 'office'], delayMinutes: 0 } }
 
 test('auto-form: off by default; on with the default globs it answers in a REN card; with an empty list nothing', async () => {
   const off = await formWorker({}, ticketOnly)
@@ -965,7 +968,7 @@ test('auto-form: off by default; on with the default globs it answers in a REN c
   assert.deepEqual(await off.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
   await off.worker.deactivate()
 
-  const defaults = await formWorker({ autoForm: true }, null)
+  const defaults = await formWorker({ autoForm: true }, { autoForm: { delayMinutes: 0 } })
   assert.equal(((await defaults.worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'deny')
   const office = ask('term_office', [modelQ])
   assert.deepEqual(await defaults.worker.hooks.fire('agent.tool.before', office), { kind: 'continue', event: office })
@@ -1019,13 +1022,13 @@ test('auto-form skips: office tab, deny word, multi-select, zero or two recommen
 })
 
 test('auto-form: past perHour it leaves forms for Mike and notifies once; the toggle and status item follow the setting', async () => {
-  const { worker } = await formWorker({ autoForm: true }, { autoForm: { workspaces: ['REN-1234'], perHour: 1 } })
+  const { worker } = await formWorker({ autoForm: true }, { autoForm: { workspaces: ['REN-1234'], perHour: 1, delayMinutes: 0 } })
   const first = ask('term_ticket', [modelQ])
   assert.equal(((await worker.hooks.fire('agent.tool.before', first)) as { kind: string }).kind, 'deny')
   const other = ask('term_ticket', [{ ...modelQ, header: 'Other' }], 'call-2')
   assert.deepEqual(await worker.hooks.fire('agent.tool.before', other), { kind: 'continue', event: other })
   await worker.hooks.fire('agent.tool.before', ask('term_ticket', [{ ...modelQ, header: 'Third' }], 'call-3'))
-  assert.equal(worker.host.callsOf('notifications.show').length, 1)
+  assert.equal((worker.host.callsOf('notifications.show') as { title: string }[]).filter((n) => n.title === 'Auto-form paused').length, 1)
   assert.ok(worker.logs.includes('auto-form: left for you (hourly limit of 1 reached)'))
 
   const items = () => (worker.host.callsOf('statusBar.update') as { id: string; text?: string }[]).filter((u) => u.id === 'auto-form')
@@ -1038,4 +1041,297 @@ test('auto-form: past perHour it leaves forms for Mike and notifies once; the to
   assert.equal(await worker.command('toggle-auto-form'), 'Auto-form on in REN-1234')
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
+})
+
+// Delayed auto-form (autoForm.delayMinutes > 0): the form shows; after the delay Esc, then one [auto-form] message.
+const RULE_LINE = '─'.repeat(40)
+const FORM_SCREEN = ['☐ Model', 'Which model?', '❯ 1. Opus (Recommended)', '  2. Sonnet', 'Enter to select · Esc to cancel']
+const EMPTY_BOX = ['⏺ Interrupted', RULE_LINE, '❯ ', RULE_LINE]
+const TYPED_BOX = [RULE_LINE, '❯ something Mike typed', RULE_LINE]
+
+type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; sendThrows?: boolean }
+
+const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, sendThrows = false }: DelayOptions = {}) => {
+  let now = 1_000_000
+  const timers: { fn: () => void; at: number }[] = []
+  const screen = { lines: FORM_SCREEN }
+  const live = { terminals: [{ id: 'term_ticket' }] }
+  const file = memoryConfigFiles()
+  file.change(JSON.stringify({ autoForm: { workspaces: ['REN-1234'], delayMinutes: 5, ...config } }))
+  const formLog = memoryFormLog()
+  const orcaCli = memoryOrcaCli(cli)
+  const main = makeWorker({
+    revealTab: async () => ({ ok: true }),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: () => now,
+    schedule: (fn, ms) => {
+      const timer = { fn, at: now + ms }
+      timers.push(timer)
+      return () => void (timers.includes(timer) && timers.splice(timers.indexOf(timer), 1))
+    },
+    configFiles: file.files,
+    formLog: formLog.log,
+    orcaCli: orcaCli.cli
+  })
+  const host = mockHost({
+    settings: { autoForm: true },
+    storage: { [FIRST_ENABLE_KEY]: true, ...storage },
+    results: {
+      'workspace.list': { workspaces: [{ id: 'w-ticket', kind: 'worktree', name: 'REN-1234', path: '/t', branch: 'b', hostId: 'local' }], truncated: false },
+      'agents.list': { agents: [] },
+      'terminal.list': () => ({ terminals: live.terminals, truncated: false }),
+      'notifications.show': { delivered: true },
+      'workspace.readContext': { workspaceId: 'w-ticket', branch: 'b', displayName: 'REN-1234', terminals: focused ? [{ id: 'term_ticket' }] : [{ id: 'term_other' }] },
+      'terminal.read': () => ({ lines: screen.lines, truncated: false }),
+      'terminal.sendText': sendThrows ? () => hostError('action_failed', 'terminal is outside the active worktree') : { accepted: true }
+    }
+  })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await new Promise((r) => setTimeout(r, 20))
+  const status = (state: StatusEvent['state']) =>
+    worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'REN-1234 agent', state, receivedAt: now })
+  await status('working')
+  await new Promise((r) => setTimeout(r, 20))
+  /** Moves the clock and runs every timer now due, in order. */
+  const advance = async (ms: number) => {
+    now += ms
+    for (;;) {
+      const due = timers.filter((t) => t.at <= now).sort((a, b) => a.at - b.at)[0]
+      if (!due) break
+      timers.splice(timers.indexOf(due), 1)
+      due.fn()
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  /** The form is asked: the hook passes it on, then the pane waits on it. */
+  const askForm = async (callId = 'call-1') => {
+    const call = ask('term_ticket', [modelQ], callId)
+    assert.deepEqual(await worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+    await status('waiting')
+    return call
+  }
+  const sent = () => worker.host.callsOf('terminal.sendText') as { terminalId: string; text: string; enter: boolean }[]
+  return { worker, screen, live, advance, askForm, status, sent, records: formLog.records, lines: formLog.lines, cli: orcaCli.sends, timers }
+}
+
+test('delayed auto-form: the form shows; after the delay Esc, then once it closed one [auto-form] message with Enter, logged as answered', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  assert.ok(d.worker.logs.some((l) => l.includes('qualifies; waiting 5 min')))
+  await d.advance(4 * 60_000)
+  assert.deepEqual(d.sent(), [])
+  await d.advance(60_000)
+  assert.deepEqual(d.sent(), [{ terminalId: 'term_ticket', text: '\u001b', enter: false }])
+  // Esc rejected the call: the pane goes done and the empty input box is back.
+  d.screen.lines = EMPTY_BOX
+  await d.status('done')
+  await d.advance(300)
+  const [esc, message] = d.sent()
+  assert.equal(esc.text, '\u001b')
+  assert.equal(message.enter, true)
+  assert.equal(message.text, cancelMessage([{ header: 'Model', question: 'Which model?', label: 'Opus (Recommended)' }]))
+  assert.equal(d.sent().length, 2)
+  assert.deepEqual(d.cli, [])
+  const [record] = d.records()
+  assert.deepEqual(
+    [record.decision, record.path, record.terminal, record.tool_use_id, record.workspace, record.agent, record.waitedMs],
+    ['answered', 'cancel-message', 'term_ticket', 'call-1', 'REN-1234', 'claude', 5 * 60_000 + 300]
+  )
+  assert.deepEqual(record.questions, [{ header: 'Model', text: 'Which model?', options: ['Opus (Recommended)', 'Sonnet'], pick: 'Opus (Recommended)' }])
+  assert.ok(record.why.includes('form closed (state)'), record.why)
+  assert.equal(d.lines[0].path, '~/.orca-next-agent/auto-form.jsonl')
+  const { history } = await d.worker.request('feed.get')
+  assert.ok(history.some((h) => h.key === 'term_ticket' && h.how === 'auto-form'), JSON.stringify(history))
+  assert.equal((d.worker.host.data().storage[AUTO_FORM_LOG_KEY] as unknown[]).length, 1)
+  assert.equal(d.timers.length > 0 ? d.timers.every((t) => t.at > 1_000_000 + 5 * 60_000 + 300) : true, true)
+  await d.worker.deactivate()
+})
+
+test('delayed auto-form: no state event, but the empty box is back after every check: the message still goes; a form that never closes is left for Mike', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  await d.advance(5 * 60_000)
+  d.screen.lines = EMPTY_BOX
+  await d.advance(1_500)
+  assert.equal(d.sent().length, 1, 'one check is not enough without an event')
+  await d.advance(1_500)
+  await d.advance(1_500)
+  assert.equal(d.sent().length, 2)
+  await d.worker.deactivate()
+
+  const stuck = await delayWorker()
+  await stuck.askForm()
+  await stuck.advance(5 * 60_000)
+  for (let i = 0; i < 3; i++) await stuck.advance(1_500)
+  assert.equal(stuck.sent().length, 1)
+  assert.deepEqual([stuck.records()[0].decision, stuck.records()[0].why], ['left-for-mike', 'the form did not close'])
+  assert.ok((stuck.worker.host.callsOf('notifications.show') as { title: string }[]).some((n) => n.title === 'Auto-form stopped halfway'))
+  await stuck.worker.deactivate()
+})
+
+test('delayed auto-form: agent.tool.after after the Esc also counts as closed', async () => {
+  const d = await delayWorker()
+  const call = await d.askForm()
+  await d.advance(5 * 60_000)
+  await d.worker.hooks.fire('agent.tool.after', call)
+  d.screen.lines = EMPTY_BOX
+  await d.advance(1_500)
+  assert.equal(d.sent().length, 2)
+  assert.ok(d.records()[0].why.includes('form closed (tool-after)'))
+  await d.worker.deactivate()
+})
+
+test('delayed auto-form: the wait ends without typing when Mike answers, the pane moves on, auto-form turns off, or the terminal closes', async () => {
+  const answered = await delayWorker()
+  const call = await answered.askForm()
+  await answered.worker.hooks.fire('agent.tool.after', { ...call, output: { answers: { 'Which model?': 'Sonnet' } } })
+  await answered.advance(10 * 60_000)
+  assert.deepEqual(answered.sent(), [])
+  assert.deepEqual([answered.records()[0].decision, answered.records()[0].why], ['cancelled-pending', 'the form was answered'])
+  await answered.worker.deactivate()
+
+  const moved = await delayWorker()
+  await moved.askForm()
+  await moved.status('working')
+  await moved.advance(10 * 60_000)
+  assert.deepEqual(moved.sent(), [])
+  assert.deepEqual([moved.records()[0].decision, moved.records()[0].why], ['cancelled-pending', 'the pane went working'])
+  await moved.worker.deactivate()
+
+  const off = await delayWorker()
+  await off.askForm()
+  assert.equal(await off.worker.command('toggle-auto-form'), 'Auto-form off')
+  await off.advance(10 * 60_000)
+  assert.deepEqual(off.sent(), [])
+  assert.deepEqual([off.records()[0].decision, off.records()[0].why], ['cancelled-pending', 'auto-form turned off'])
+  await off.worker.deactivate()
+
+  const closed = await delayWorker()
+  await closed.askForm()
+  await closed.worker.emit('workspace.removed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', kind: 'worktree', path: '/t' })
+  await closed.advance(10 * 60_000)
+  assert.deepEqual(closed.sent(), [])
+  assert.deepEqual([closed.records()[0].decision, closed.records()[0].why], ['cancelled-pending', 'its workspace was removed'])
+  await closed.worker.deactivate()
+
+  const gone = await delayWorker()
+  await gone.askForm()
+  gone.live.terminals = []
+  // A press prunes closed terminals (the poll does too).
+  await gone.worker.command('next')
+  await gone.advance(10 * 60_000)
+  assert.deepEqual(gone.sent(), [])
+  assert.deepEqual([gone.records()[0].decision, gone.records()[0].why], ['cancelled-pending', 'its terminal closed'])
+  await gone.worker.deactivate()
+})
+
+test('delayed auto-form: never types into a pane whose input box holds text, before or after the Esc', async () => {
+  const before = await delayWorker()
+  await before.askForm()
+  before.screen.lines = TYPED_BOX
+  await before.advance(5 * 60_000)
+  assert.deepEqual(before.sent(), [])
+  assert.deepEqual(before.cli, [])
+  assert.deepEqual([before.records()[0].decision, before.records()[0].why], ['left-for-mike', 'the input box holds text'])
+  assert.deepEqual(before.records()[0].questions.map((q) => q.pick), ['Opus (Recommended)'])
+  await before.worker.deactivate()
+
+  const after = await delayWorker()
+  await after.askForm()
+  await after.advance(5 * 60_000)
+  after.screen.lines = TYPED_BOX
+  await after.status('done')
+  await after.advance(300)
+  assert.equal(after.sent().length, 1, 'only the Esc')
+  assert.deepEqual([after.records()[0].decision, after.records()[0].why], ['left-for-mike', 'the input box holds text'])
+  await after.worker.deactivate()
+
+  // No form on screen (an empty box): something else is up, so nothing is typed.
+  const none = await delayWorker()
+  await none.askForm()
+  none.screen.lines = EMPTY_BOX
+  await none.advance(5 * 60_000)
+  assert.deepEqual(none.sent(), [])
+  assert.equal(none.records()[0].why, 'no form on screen')
+  await none.worker.deactivate()
+})
+
+test('delayed auto-form: a pane outside the focused workspace goes through the orca CLI, never moving focus', async () => {
+  const d = await delayWorker({ focused: false })
+  await d.askForm()
+  await d.advance(5 * 60_000)
+  d.screen.lines = EMPTY_BOX
+  await d.status('done')
+  await d.advance(300)
+  assert.deepEqual(d.sent(), [])
+  assert.deepEqual(d.cli.map((s) => [s.terminalId, s.text.slice(0, 11), s.enter]), [['term_ticket', '\u001b', false], ['term_ticket', '[auto-form]', true]])
+  assert.deepEqual(d.worker.host.callsOf('terminal.focus'), [])
+  assert.equal(d.records()[0].decision, 'answered')
+  await d.worker.deactivate()
+
+  // The host call throws for the focused pane: the CLI takes over.
+  const thrown = await delayWorker({ sendThrows: true })
+  await thrown.askForm()
+  await thrown.advance(5 * 60_000)
+  assert.deepEqual(thrown.cli.map((s) => s.text), ['\u001b'])
+  await thrown.worker.deactivate()
+})
+
+test('delayed auto-form: the orca CLI missing or failing leaves the form for Mike with the reason', async () => {
+  const d = await delayWorker({ focused: false, cli: { ok: false, error: 'orca CLI not found (orca)' } })
+  await d.askForm()
+  await d.advance(5 * 60_000)
+  assert.deepEqual(d.sent(), [])
+  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', 'Esc not sent: orca CLI not found (orca)'])
+  await d.worker.deactivate()
+})
+
+test('decision log: forms left for Mike at the hook get a line; autoForm.log.enabled false writes none; a custom path is used', async () => {
+  const d = await delayWorker({ config: { log: { enabled: true, path: '/tmp/x/af.jsonl' } } })
+  const pushQ = ask('term_ticket', [{ ...modelQ, question: 'Push the branch now?' }])
+  await d.worker.hooks.fire('agent.tool.before', pushQ)
+  assert.deepEqual([d.records()[0].decision, d.records()[0].why, d.records()[0].path, d.records()[0].waitedMs], ['left-for-mike', 'Q1: deny word "push"', null, 0])
+  assert.equal(d.lines[0].path, '/tmp/x/af.jsonl')
+  await d.worker.deactivate()
+
+  const quiet = await delayWorker({ config: { log: { enabled: false, path: '~/af.jsonl' } } })
+  await quiet.worker.hooks.fire('agent.tool.before', pushQ)
+  assert.deepEqual(quiet.records(), [])
+  await quiet.worker.deactivate()
+
+  // The instant path (delayMinutes 0) logs instant-deny.
+  const instant = await delayWorker({ config: { delayMinutes: 0 } })
+  assert.equal(((await instant.worker.hooks.fire('agent.tool.before', ask('term_ticket', [modelQ]))) as { kind: string }).kind, 'deny')
+  assert.deepEqual([instant.records()[0].decision, instant.records()[0].path], ['answered', 'instant-deny'])
+  await instant.worker.deactivate()
+})
+
+test('first enable: one notice that logs are on, with the path and how to change it, remembered in storage', async () => {
+  const d = await delayWorker({ storage: { [FIRST_ENABLE_KEY]: false } })
+  await new Promise((r) => setTimeout(r, 20))
+  const notices = () => (d.worker.host.callsOf('notifications.show') as { title: string; body: string }[]).filter((n) => n.title === 'Auto-form decision logs are on')
+  // Already on at start and never shown: shown now.
+  assert.equal(notices().length, 1)
+  assert.ok(notices()[0].body.includes('~/.orca-next-agent/auto-form.jsonl'))
+  assert.equal(d.worker.host.data().storage[FIRST_ENABLE_KEY], true)
+  assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form off')
+  assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form on in REN-1234')
+  assert.equal(notices().length, 1)
+  await d.worker.deactivate()
+
+  // Off at start: the toggle turns it on, and the note rides in its answer too.
+  const file = memoryConfigFiles()
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const fresh = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: formHost({}) })
+  await new Promise((r) => setTimeout(r, 20))
+  const answer = (await fresh.command('toggle-auto-form')) as string
+  assert.ok(answer.startsWith('Auto-form on in REN-*. Auto-form decision logs are on.'), answer)
+  assert.ok(answer.includes('autoForm.log.enabled'))
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal((fresh.host.callsOf('notifications.show') as { title: string }[]).filter((n) => n.title === 'Auto-form decision logs are on').length, 1)
+  assert.equal(fresh.host.data().storage[FIRST_ENABLE_KEY], true)
+  await fresh.deactivate()
 })

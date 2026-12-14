@@ -39,7 +39,10 @@ import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } fr
 import { countRest, statusItems } from './statusbar'
 import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
-import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type RateState } from './autoform'
+import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
+import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
+import { nodeOrcaCli, type OrcaCli } from './orcacli'
+import { FIRST_ENABLE_KEY, firstEnableText, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, type FormDecision, type FormLogRecord, type FormLogWriter, type FormPath } from './formlog'
 
 const AUTO_FORM_ID = 'auto-form'
 /** Plugin storage key of the auto-form audit log (src/autoform.ts `appendAudit`). */
@@ -161,8 +164,23 @@ export type Deps = {
   configFiles?: ConfigFiles
   /** `~/.orca-next-agent/jumps.jsonl`. Defaults to an in-memory log. */
   jumpLog?: JumpLog
+  /** The auto-form decision log writer (`autoForm.log`). Defaults to an in-memory log. */
+  formLog?: FormLogWriter
+  /** `orca terminal send`, for typing into a pane outside the focused workspace. Defaults to none (every such send fails). */
+  orcaCli?: OrcaCli
   /** A second "jump to next" press inside this many ms is ignored. Defaults to 400; tests that press back to back pass 0. */
   duplicatePressMs?: number
+}
+
+/** A form that passed every check: its picks and where it was asked. */
+type Judged = {
+  readonly answers: readonly Chosen[]
+  readonly questions: readonly Question[]
+  readonly hash: string
+  readonly workspaceName: string | null
+  readonly workspaceIds: readonly string[]
+  readonly title: string
+  readonly now: number
 }
 
 export type Worker = { activate: (orca: OrcaWorkerApi) => void; deactivate: () => void }
@@ -172,6 +190,8 @@ export const makeWorker = (deps: Deps): Worker => {
   const schedule = deps.schedule ?? realSchedule
   const configFiles = deps.configFiles ?? memoryConfigFiles().files
   const jumpLog = deps.jumpLog ?? memoryJumpLog().log
+  const formLog = deps.formLog ?? memoryFormLog().log
+  const orcaCli: OrcaCli = deps.orcaCli ?? (async () => ({ ok: false, error: 'no orca CLI in this worker' }))
   const activate = (orca: OrcaWorkerApi): void => {
     let queue: Queue = new Map()
     let lastKey: string | null = null
@@ -217,6 +237,12 @@ export const makeWorker = (deps: Deps): Worker => {
     let formRate: RateState = NO_RATE
     let hourlyNoticeAt = Number.NEGATIVE_INFINITY
     let auditing: Promise<void> = Promise.resolve()
+    /** Delayed auto-form (autoForm.delayMinutes > 0): forms waiting out their delay, what the checks found, and each one's timer. */
+    let pendingForms: PendingForms = new Map()
+    let judgedForms: ReadonlyMap<string, Judged> = new Map()
+    let formTimers: ReadonlyMap<string, () => void> = new Map()
+    /** The first-enable note was shown (or is being shown) in this session. */
+    let firstEnableNoted = false
     /** The `workspace.list` id of each terminal and status-event workspace id, from status events: the hook names neither. */
     let listIds: ReadonlyMap<string, string> = new Map()
 
@@ -574,6 +600,7 @@ export const makeWorker = (deps: Deps): Worker => {
       if (queue.size === before) return states.size !== statesBefore
       const dropped = [...was].filter(([key]) => !queue.has(key)).map(([, w]) => w)
       closed = new Set([...closed, ...dropped.map(entryKey)])
+      for (const pane of dropped) if (pane.terminalId) for (const [key] of ofTerminal(pendingForms, pane.terminalId)) dropForm(key, 'cancelled-pending', 'its terminal closed')
       if (config.resume.enabled) stalled = stallPruned(stalled, dropped, deps.now())
       orca.log(`pruned ${dropped.length} pane(s) whose terminal is gone; stalled=${stalled.size}`)
       return true
@@ -858,6 +885,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const joined = [...line()].filter(([key, w]) => !lineBefore.has(key) && isAsking(w.state)).map(([key]) => key)
       noteState(event.terminalId ?? event.paneKey, effectiveState(event).state, event.workspaceId ?? null)
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
+      if (event.terminalId) formStateChanged(event.terminalId, effectiveState(event).state)
       // Status events come from this machine's agents only; paired hosts are polled.
       const candidate = event.terminalId ? candidates.get(event.terminalId) : undefined
       if (config.rules.enabled && event.terminalId && approveDue(candidate, effectiveState(event).state, deps.now())) {
@@ -878,6 +906,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     orca.events.on('workspace.removed', async ({ workspaceId, workspaceListId }) => {
       closed = new Set([...closed, ...[...queue].filter(([, w]) => w.workspaceId === workspaceId).map(([key]) => key)])
+      for (const w of [...queue.values()].filter((w) => w.workspaceId === workspaceId && w.terminalId)) for (const [formKey] of ofTerminal(pendingForms, w.terminalId as string)) dropForm(formKey, 'cancelled-pending', 'its workspace was removed')
       setQueue(dropWorkspace(queue, workspaceId))
       states = new Map([...states].filter(([, s]) => s.workspaceId !== workspaceId))
       if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
@@ -1099,18 +1128,39 @@ export const makeWorker = (deps: Deps): Worker => {
 
     type ToolCall = { agent: string; workspaceId: string | null; terminalId?: string; tool: string; input: unknown; callId?: string }
 
+    /** One line in the decision log (`autoForm.log`), when it is on. Never throws. */
+    const writeFormLog = (record: FormLogRecord): void => {
+      if (!config.autoForm.log.enabled) return
+      const error = formLog.append(config.autoForm.log.path, record)
+      if (error) orca.log(`auto-form: decision log write failed (${error})`)
+    }
+
     /**
-     * Auto-form: the deny reason that answers this AskUserQuestion form with its recommended
-     * options, or null to leave it for Mike. Uses only what the worker already holds: the hook must
-     * answer fast (Orca waits 6 s at most), so the feed item, audit line and any notice are written
-     * after it returns.
+     * Every auto-form check on an AskUserQuestion call: scope, deny words, one recommended option per
+     * question, no multi-select, the rate limit. Null (logged, and a left-for-mike line) when the form
+     * goes to Mike. Uses only what the worker already holds: the hook must answer fast (Orca waits 6 s).
      */
-    const autoForm = (event: ToolCall): string | null => {
-      if (!autoFormOn || event.tool !== 'AskUserQuestion') return null
-      const skip = (why: string): null => (orca.log(`auto-form: left for you (${why})`), null)
+    const judgeForm = (event: ToolCall, path: FormPath): Judged | null => {
+      const now = deps.now()
       const listId = (event.terminalId ? listIds.get(event.terminalId) : undefined) ?? (event.workspaceId ? listIds.get(event.workspaceId) : undefined)
       const workspaceName = (listId ? names.get(listId)?.name : undefined) ?? (event.workspaceId ? names.get(event.workspaceId)?.name : undefined) ?? null
       const workspaceIds = [listId, event.workspaceId].filter((id): id is string => Boolean(id))
+      const skip = (why: string): null => {
+        orca.log(`auto-form: left for you (${why})`)
+        writeFormLog({
+          ts: now,
+          workspace: workspaceName ?? workspaceIds[0] ?? null,
+          agent: event.agent,
+          terminal: event.terminalId ?? null,
+          tool_use_id: event.callId ?? null,
+          questions: rawQuestions(event.input),
+          decision: 'left-for-mike',
+          why,
+          waitedMs: 0,
+          path: null
+        })
+        return null
+      }
       const scope = outOfScope({ agent: event.agent, workspaceName, workspaceIds }, config.autoForm)
       if (scope) {
         // A workspace the name cache lacks: read it now, so the next form there is judged by name.
@@ -1120,8 +1170,10 @@ export const makeWorker = (deps: Deps): Worker => {
       const verdict = recommendedAnswers(event.input, config.autoForm.denyWords)
       if (!verdict.ok) return skip(verdict.why)
       const form = parseForm(event.input)
-      const hash = form.ok ? formHash(form.questions) : 'none'
-      const now = deps.now()
+      const questions = form.ok ? form.questions : []
+      // The delayed path types into the pane later: it must know which pane and which call.
+      if (path === 'cancel-message' && (!event.terminalId || !event.callId)) return skip('no terminal or call id to wait on')
+      const hash = formHash(questions)
       const rate = rateCheck(formRate, `${event.terminalId ?? event.workspaceId ?? event.agent}|${hash}`, now, config.autoForm.perHour)
       formRate = rate.next
       if (!rate.ok) {
@@ -1138,9 +1190,28 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       const pane = event.terminalId ? queue.get(event.terminalId) : undefined
       const title = pane?.title ?? workspaceName ?? event.agent
-      const picks = verdict.answers.map((a) => `${a.header || a.question}: ${a.label}`).join('; ')
-      orca.log(`auto-form: answered ${title} in ${workspaceName ?? workspaceIds[0]} call=${event.callId ?? '-'} (${picks})`)
-      approved = [{ title, summary: `Form ${verdict.answers.map((a) => a.header || a.question).join(', ')}`, answer: verdict.answers.map((a) => a.label).join(', '), at: now }, ...approved].slice(0, 20)
+      return { answers: verdict.answers, questions, hash, workspaceName, workspaceIds, title, now }
+    }
+
+    /** An answered form: the log line, the panel row and feed item, and the audit entry in plugin storage. */
+    const recordAnswered = (event: { agent: string; terminalId: string | null; callId: string | null }, judged: Judged, path: FormPath, why: string): void => {
+      const now = deps.now()
+      const { answers, workspaceName, workspaceIds, title } = judged
+      const picks = answers.map((a) => `${a.header || a.question}: ${a.label}`).join('; ')
+      orca.log(`auto-form: answered ${title} in ${workspaceName ?? workspaceIds[0]} call=${event.callId ?? '-'} (${picks})${path === 'cancel-message' ? ' by cancel and message' : ''}`)
+      writeFormLog({
+        ts: now,
+        workspace: workspaceName ?? workspaceIds[0] ?? null,
+        agent: event.agent,
+        terminal: event.terminalId,
+        tool_use_id: event.callId,
+        questions: logQuestions(judged.questions, answers.map((a) => a.label)),
+        decision: 'answered',
+        why,
+        waitedMs: now - judged.now,
+        path
+      })
+      approved = [{ title, summary: `Form ${answers.map((a) => a.header || a.question).join(', ')}`, answer: answers.map((a) => a.label).join(', '), at: now }, ...approved].slice(0, 20)
       schedule(() => postRows(), AUTO_APPROVED_SHOW_MS + 1)
       if (config.feed.enabled) {
         feed = addResolved(
@@ -1149,7 +1220,7 @@ export const makeWorker = (deps: Deps): Worker => {
             key: event.terminalId ?? event.callId ?? `${event.agent}:${now}`,
             title,
             ...(workspaceName ? { place: workspaceName } : {}),
-            since: now,
+            since: judged.now,
             kind: 'question',
             wants: picks,
             local: false,
@@ -1162,17 +1233,171 @@ export const makeWorker = (deps: Deps): Worker => {
       postRows()
       const entry = {
         at: now,
-        terminalId: event.terminalId ?? null,
-        callId: event.callId ?? null,
+        terminalId: event.terminalId,
+        callId: event.callId,
         title,
         workspace: workspaceName,
-        hash,
-        answers: verdict.answers.map((a) => ({ header: a.header, label: a.label }))
+        hash: judged.hash,
+        answers: answers.map((a) => ({ header: a.header, label: a.label }))
       }
       auditing = auditing
         .then(async () => orca.storage.set(AUTO_FORM_LOG_KEY, appendAudit(await orca.storage.get(AUTO_FORM_LOG_KEY), entry)))
         .catch((error: unknown) => orca.log(`auto-form: audit write failed (${errorText(error)})`))
-      return denyText(verdict.answers)
+    }
+
+    /**
+     * Auto-form at the hook. delayMinutes 0: the deny reason that answers the form at once (or null to
+     * leave it for Mike). Above 0: a form that qualifies is remembered and its timer started, and the
+     * call goes on (null), so the form shows.
+     */
+    const autoForm = (event: ToolCall): string | null => {
+      if (!autoFormOn || event.tool !== 'AskUserQuestion') return null
+      const delayMs = Math.round(config.autoForm.delayMinutes * 60_000)
+      const path: FormPath = delayMs > 0 ? 'cancel-message' : 'instant-deny'
+      const judged = judgeForm(event, path)
+      if (!judged) return null
+      if (path === 'instant-deny') {
+        recordAnswered({ agent: event.agent, terminalId: event.terminalId ?? null, callId: event.callId ?? null }, judged, path, 'one recommended option per question')
+        return denyText(judged.answers)
+      }
+      const terminalId = event.terminalId as string
+      const callId = event.callId as string
+      const key = pendingKey(terminalId, callId)
+      pendingForms = new Map([
+        ...pendingForms,
+        [key, { terminalId, callId, agent: event.agent, workspace: judged.workspaceName ?? judged.workspaceIds[0] ?? null, title: judged.title, questions: judged.questions, answers: judged.answers, at: judged.now, phase: 'waiting' }]
+      ])
+      judgedForms = new Map([...judgedForms, [key, judged]])
+      formTimers = new Map([...formTimers, [key, schedule(() => void fireForm(key).catch((error: unknown) => orca.log(`auto-form: delayed answer failed (${errorText(error)})`)), delayMs)]])
+      orca.log(`auto-form: ${judged.title} call=${callId} qualifies; waiting ${config.autoForm.delayMinutes} min before answering`)
+      return null
+    }
+
+    /** Ends a pending form: its timer stops and, with a decision, a log line says why. */
+    const dropForm = (key: string, decision: FormDecision | null, why: string): void => {
+      const form = pendingForms.get(key)
+      if (!form) return
+      formTimers.get(key)?.()
+      formTimers = new Map([...formTimers].filter(([k]) => k !== key))
+      pendingForms = without(pendingForms, key)
+      judgedForms = new Map([...judgedForms].filter(([k]) => k !== key))
+      orca.log(`auto-form: ${form.title} call=${form.callId} ${decision === 'left-for-mike' ? 'left for you' : 'no longer waits'} (${why})`)
+      if (decision === null) return
+      writeFormLog({
+        ts: deps.now(),
+        workspace: form.workspace,
+        agent: form.agent,
+        terminal: form.terminalId,
+        tool_use_id: form.callId,
+        questions: logQuestions(form.questions, decision === 'left-for-mike' ? form.answers.map((a) => a.label) : []),
+        decision,
+        why,
+        waitedMs: deps.now() - form.at,
+        path: 'cancel-message'
+      })
+    }
+
+    const dropAllForms = (why: string): void => {
+      for (const key of [...pendingForms.keys()]) dropForm(key, 'cancelled-pending', why)
+    }
+
+    /** Whether the terminal is in the focused workspace: the host call `terminal.sendText` takes only those. */
+    const inFocusedWorkspace = async (terminalId: string): Promise<boolean> => {
+      try {
+        const context = await orca.host.call('workspace.readContext', {})
+        return context?.terminals.some((t) => t.id === terminalId) === true
+      } catch (error) {
+        orca.log(`auto-form: workspace.readContext failed (${errorText(error)})`)
+        return false
+      }
+    }
+
+    /**
+     * Types into a pane without moving focus: the host call for a pane in the focused workspace, Orca's
+     * CLI (`orca terminal send`) for any other pane or when the host call throws. Answers null, or why
+     * it could not.
+     */
+    const typeInto = async (terminalId: string, text: string, enter: boolean): Promise<string | null> => {
+      if (await inFocusedWorkspace(terminalId)) {
+        try {
+          const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter })
+          return accepted ? null : 'Orca did not take the input'
+        } catch (error) {
+          orca.log(`auto-form: terminal.sendText ${terminalId} failed (${errorText(error)}); trying the orca CLI`)
+        }
+      }
+      const sent = await orcaCli(terminalId, text, enter)
+      return sent.ok ? null : sent.error
+    }
+
+    const readScreen = async (terminalId: string): Promise<InputBox | null> => {
+      try {
+        return inputBox((await orca.host.call('terminal.read', { terminalId, maxLines: 40 })).lines)
+      } catch (error) {
+        orca.log(`auto-form: terminal.read ${terminalId} failed (${errorText(error)})`)
+        return null
+      }
+    }
+
+    /** The delay ran out: if the pane still waits on that form, cancel it with Esc. */
+    const fireForm = async (key: string): Promise<void> => {
+      formTimers = new Map([...formTimers].filter(([k]) => k !== key))
+      const form = pendingForms.get(key)
+      if (!form || form.phase !== 'waiting') return
+      if (!autoFormOn) return dropForm(key, 'cancelled-pending', 'auto-form turned off')
+      if (!formAsking(queue.get(form.terminalId)?.state)) return dropForm(key, 'cancelled-pending', 'the pane no longer waits on the form')
+      // The form replaces the input box; a box on screen means something else is up, and text in it may be Mike's.
+      const screen = await readScreen(form.terminalId)
+      if (screen !== 'none') return dropForm(key, 'left-for-mike', screen === null ? 'screen could not be read' : screen === 'typed' ? 'the input box holds text' : 'no form on screen')
+      // Checked again after the reads: Mike may have answered meanwhile.
+      if (!pendingForms.has(key) || !formAsking(queue.get(form.terminalId)?.state)) return dropForm(key, 'cancelled-pending', 'the pane no longer waits on the form')
+      pendingForms = new Map([...pendingForms, [key, { ...form, phase: 'cancelling' }]])
+      const escFailed = await typeInto(form.terminalId, ESC, false)
+      if (escFailed) return dropForm(key, 'left-for-mike', `Esc not sent: ${escFailed}`)
+      orca.log(`auto-form: sent Esc to ${form.title} call=${form.callId}; waiting for the form to close`)
+      formTimers = new Map([...formTimers, [key, schedule(() => void checkClosed(key, 1).catch((error: unknown) => orca.log(`auto-form: close check failed (${errorText(error)})`)), CLOSE_CHECK_MS)]])
+    }
+
+    /** The form is gone (a state change, `agent.tool.after`, or the screen says so): type the one message. */
+    const checkClosed = async (key: string, attempt: number): Promise<void> => {
+      formTimers = new Map([...formTimers].filter(([k]) => k !== key))
+      const form = pendingForms.get(key)
+      if (!form || form.phase !== 'cancelling') return
+      const failed = (why: string): void => {
+        dropForm(key, 'left-for-mike', why)
+        void orca.host
+          .call('notifications.show', { title: 'Auto-form stopped halfway', body: `${form.title}: the form was cancelled but the picks were not typed (${why}). The agent waits for you.` })
+          .catch((error: unknown) => orca.log(`auto-form: notice failed (${errorText(error)})`))
+      }
+      const screen = await readScreen(form.terminalId)
+      if (screen === 'typed') return failed('the input box holds text')
+      // Gone: an event said so and the empty input box is back, or no event came but the box is back after every check.
+      const gone = screen === 'empty' && (form.closedBy !== undefined || attempt >= CLOSE_CHECKS)
+      if (!gone) {
+        if (attempt >= CLOSE_CHECKS) return failed(screen === null ? 'screen could not be read' : 'the form did not close')
+        formTimers = new Map([...formTimers, [key, schedule(() => void checkClosed(key, attempt + 1).catch((error: unknown) => orca.log(`auto-form: close check failed (${errorText(error)})`)), CLOSE_CHECK_MS)]])
+        return
+      }
+      const judged = judgedForms.get(key)
+      const messageFailed = await typeInto(form.terminalId, cancelMessage(form.answers), true)
+      if (messageFailed) return failed(`message not sent: ${messageFailed}`)
+      formTimers = new Map([...formTimers].filter(([k]) => k !== key))
+      pendingForms = without(pendingForms, key)
+      judgedForms = new Map([...judgedForms].filter(([k]) => k !== key))
+      if (judged) recordAnswered({ agent: form.agent, terminalId: form.terminalId, callId: form.callId }, judged, 'cancel-message', `waited ${config.autoForm.delayMinutes} min; form closed (${form.closedBy ?? 'screen'})`)
+    }
+
+    /** A status change for a terminal with a pending form: a waiting one that moved on is dropped; a cancelling one learns the form closed. */
+    const formStateChanged = (terminalId: string, state: AgentState): void => {
+      for (const [key, form] of ofTerminal(pendingForms, terminalId)) {
+        if (formAsking(state)) continue
+        if (form.phase === 'waiting') dropForm(key, 'cancelled-pending', `the pane went ${state}`)
+        else if (!form.closedBy) {
+          pendingForms = new Map([...pendingForms, [key, { ...form, closedBy: 'state' }]])
+          formTimers.get(key)?.()
+          formTimers = new Map([...formTimers, [key, schedule(() => void checkClosed(key, 1).catch((error: unknown) => orca.log(`auto-form: close check failed (${errorText(error)})`)), 300)]])
+        }
+      }
     }
 
     // Passes the call on unchanged, at once, unless a deny rule refuses it or auto-form answers it. Only Claude Code waits on this hook.
@@ -1219,6 +1444,12 @@ export const makeWorker = (deps: Deps): Worker => {
       return next(event)
     })
     orca.hooks.on('agent.tool.after', (event, next) => {
+      if (event.terminalId && event.callId) {
+        const key = pendingKey(event.terminalId, event.callId)
+        const form = pendingForms.get(key)
+        if (form?.phase === 'waiting') dropForm(key, 'cancelled-pending', 'the form was answered')
+        else if (form?.phase === 'cancelling' && !form.closedBy) pendingForms = new Map([...pendingForms, [key, { ...form, closedBy: 'tool-after' }]])
+      }
       pending = finishCall(pending, event)
       candidates = finishCall(candidates, event)
       postRows()
@@ -1236,21 +1467,50 @@ export const makeWorker = (deps: Deps): Worker => {
       })
     }
 
-    const setAutoForm = async (on: boolean): Promise<void> => {
+    /**
+     * The first time auto-form is on, says once that decision logs are on, where the file is and how
+     * to turn them off or move them: a desktop notification (plugins get no dialog), and the toggle
+     * command's answer when the toggle turned it on. Remembered in plugin storage. Answers the text,
+     * or null when it was shown before.
+     */
+    const noteFirstEnable = async (viaCommand: boolean): Promise<string | null> => {
+      // The toggle's own settings change comes back through onDidChange: one note, not two.
+      if (firstEnableNoted) return null
+      firstEnableNoted = true
+      if ((await orca.storage.get(FIRST_ENABLE_KEY)) === true) return null
+      const note = firstEnableText(config.autoForm.log.path)
+      let delivered = false
+      try {
+        delivered = (await orca.host.call('notifications.show', note)).delivered
+      } catch (error) {
+        orca.log(`auto-form: first-enable notice failed (${errorText(error)})`)
+      }
+      // A notification Orca did not deliver is tried again next time, unless the command's answer showed the note.
+      if (delivered || viaCommand) await orca.storage.set(FIRST_ENABLE_KEY, true)
+      else firstEnableNoted = false
+      orca.log(`auto-form: first-enable notice delivered=${delivered}${viaCommand ? ' (also in the toggle answer)' : ''}`)
+      return `${note.title}. ${note.body}`
+    }
+
+    const setAutoForm = async (on: boolean, viaCommand = false): Promise<string | null> => {
       autoFormOn = on
       if (on) void refreshNames()
+      else dropAllForms('auto-form turned off')
       await refreshAutoFormItem()
+      return on ? noteFirstEnable(viaCommand).catch((error: unknown) => (orca.log(`auto-form: first-enable check failed (${errorText(error)})`), null)) : null
     }
 
     const runToggleAutoForm = async (source: ToggleSource): Promise<string> => {
       const on = !(await readAutoForm(orca))
       noteToggle('auto-form', on, source)
       await orca.settings.set('autoForm', on)
-      await setAutoForm(on)
+      const note = await setAutoForm(on, true)
       if (!on) return 'Auto-form off'
-      return config.autoForm.workspaces.length === 0
-        ? 'Auto-form on, but autoForm.workspaces in config.json lists no workspace, so it answers nothing yet'
-        : `Auto-form on in ${config.autoForm.workspaces.join(', ')}`
+      const state =
+        config.autoForm.workspaces.length === 0
+          ? 'Auto-form on, but autoForm.workspaces in config.json lists no workspace, so it answers nothing yet'
+          : `Auto-form on in ${config.autoForm.workspaces.join(', ')}`
+      return note ? `${state}. ${note}` : state
     }
 
     orca.commands.register('next', () => runNext('palette'))
@@ -1314,6 +1574,8 @@ export const makeWorker = (deps: Deps): Worker => {
       cancelNotify?.()
       cancelNotify = null
       cancelExpiry?.()
+      for (const cancel of formTimers.values()) cancel()
+      formTimers = new Map()
     }
   }
   return {
@@ -1332,7 +1594,9 @@ const worker = makeWorker({
   pollMs: POLL_MS,
   now: Date.now,
   configFiles: nodeConfigFiles(),
-  jumpLog: nodeJumpLog()
+  jumpLog: nodeJumpLog(),
+  formLog: nodeFormLog(),
+  orcaCli: nodeOrcaCli()
 })
 
 export default worker.activate
