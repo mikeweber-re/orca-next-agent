@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {
@@ -66,6 +66,11 @@
         "id": "toggle-auto-form",
         "title": "Next Agent: toggle auto-form",
         "when": "global"
+      },
+      {
+        "id": "toggle-auto-form-key",
+        "title": "Next Agent: toggle auto-form (shortcut)",
+        "when": "global"
       }
     ],
     "keybindings": [
@@ -87,6 +92,16 @@
       {
         "command": "toggle-auto-key",
         "key": "Ctrl+Shift+Alt+U",
+        "when": "global"
+      },
+      {
+        "command": "toggle-auto-form-key",
+        "key": "Cmd+Shift+Alt+F",
+        "when": "global"
+      },
+      {
+        "command": "toggle-auto-form-key",
+        "key": "Ctrl+Shift+Alt+F",
         "when": "global"
       }
     ],
@@ -172,7 +187,7 @@
       {
         "key": "autoNext",
         "title": "Auto jump",
-        "description": "After you answer, jump to the next agent. Toggle: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U, or the Auto item.",
+        "description": "After you answer, jump to the next agent. Toggle: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U, or the Auto item. Change the key in Orca Settings > Shortcuts.",
         "type": "boolean",
         "default": false
       },
@@ -186,14 +201,14 @@
       {
         "key": "shortcuts",
         "title": "Keyboard shortcuts",
-        "description": "Next agent: Cmd+Shift+U (Mac) / Ctrl+Shift+U. Auto jump: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U. To free the keys, clear them in Orca.",
+        "description": "Next agent: Cmd+Shift+U (Mac) / Ctrl+Shift+U. Auto jump: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U. Auto-form: Cmd+Shift+Alt+F (Mac) / Ctrl+Shift+Alt+F. To change or clear a key, use Orca Settings > Shortcuts (search Next Agent). Off: the keys do nothing.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "autoForm",
         "title": "Auto-form",
-        "description": "Answer forms where each question has one Recommended pick, after autoForm.delayMinutes. Workspaces and log: config.json.",
+        "description": "Answer forms where each question has one Recommended pick, after autoForm.delayMinutes. Workspaces and log: config.json. Toggle: Cmd+Shift+Alt+F (Mac) / Ctrl+Shift+Alt+F, or the Form item.",
         "type": "boolean",
         "default": false
       }

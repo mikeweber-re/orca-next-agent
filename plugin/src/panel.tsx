@@ -44,7 +44,7 @@ const line = atom<PanelLine | null>(null)
 /** Agents whose terminal closed while they waited. */
 const stalled = atom<readonly StalledRow[]>([])
 const auto = atom(false)
-/** This machine's shortcut names (Cmd on macOS, Ctrl elsewhere); null while the shortcuts are off or unknown. */
+/** The shortcut names in use (src/keys.ts); null while the shortcuts are off or unknown. */
 const keys = atom<KeyHints | null>(null)
 /** `~/.orca-next-agent/config.json`; the defaults until the worker answers. */
 const config = atom<Config>(DEFAULT_CONFIG)

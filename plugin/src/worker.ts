@@ -37,7 +37,8 @@ import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } f
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 import { countRest, formItem, statusItems } from './statusbar'
-import { keyHints, keyPlatform, type KeyHints } from './keys'
+import { keyHints, keyPlatform, orcaPlatform, parseKeyOverrides, type KeyHints } from './keys'
+import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from './keybindings-file'
 import { mergePaneState, toPaneLists, type PaneLists, type PaneState } from './panes'
 import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
@@ -173,6 +174,8 @@ export type Deps = {
   duplicatePressMs?: number
   /** `process.platform`, read once for the key names the hints show. Tests pass 'darwin' or 'linux'. */
   platform?: string
+  /** Orca's `~/.orca/keybindings.json`, read for the keys the hints name. Defaults to an empty in-memory file. */
+  keybindingsFile?: KeybindingsFile
 }
 
 /** A form that passed every check: its picks and where it was asked. */
@@ -195,9 +198,26 @@ export const makeWorker = (deps: Deps): Worker => {
   const jumpLog = deps.jumpLog ?? memoryJumpLog().log
   const formLog = deps.formLog ?? memoryFormLog().log
   const orcaCli: OrcaCli = deps.orcaCli ?? (async () => ({ ok: false, error: 'no orca CLI in this worker' }))
-  const hints = keyHints(keyPlatform(deps.platform ?? process.platform))
+  const platform = deps.platform ?? process.platform
+  const keybindingsFile = deps.keybindingsFile ?? memoryKeybindingsFile().file
+  /** The keys in use, from Orca's keybindings file over the manifest defaults; read at start and on every change. */
+  let hints: KeyHints = keyHints(keyPlatform(platform))
   /** This machine's key names while the shortcuts work, else null: hints name keys only then. */
   const shownKeys = async (orca: OrcaWorkerApi): Promise<KeyHints | null> => ((await readShortcuts(orca)) ? hints : null)
+  /** Reads the keybindings file into `hints`, logging what changed or what is wrong; a bad read keeps the defaults. */
+  const loadKeys = (orca: OrcaWorkerApi): void => {
+    let text: string | null = null
+    try {
+      text = keybindingsFile.read()
+    } catch (error) {
+      orca.log(`keys: could not read ${keybindingsFile.describe} (${errorText(error)}); defaults shown`)
+    }
+    const { overrides, problem } = parseKeyOverrides(text, orcaPlatform(platform))
+    if (problem) orca.log(`keys: ${keybindingsFile.describe}: ${problem}`)
+    const next = keyHints(keyPlatform(platform), overrides)
+    if (JSON.stringify(next) !== JSON.stringify(hints)) orca.log(`keys: ${JSON.stringify(next)}`)
+    hints = next
+  }
   const activate = (orca: OrcaWorkerApi): void => {
     let queue: Queue = new Map()
     let lastKey: string | null = null
@@ -1531,7 +1551,7 @@ export const makeWorker = (deps: Deps): Worker => {
     })
 
     const refreshAutoFormItem = async (): Promise<void> => {
-      await orca.host.call('statusBar.update', formItem(autoFormOn))
+      await orca.host.call('statusBar.update', formItem(autoFormOn, (await shownKeys(orca))?.toggleAutoForm ?? null))
     }
 
     /**
@@ -1586,6 +1606,19 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.commands.register('toggle-auto', () => runToggleAuto('palette'))
     orca.commands.register('next-key', keyOnly('next-key', () => runNext('key')))
     orca.commands.register('toggle-auto-key', keyOnly('toggle-auto-key', () => runToggleAuto('key')))
+    orca.commands.register('toggle-auto-form-key', keyOnly('toggle-auto-form-key', () => runToggleAutoForm('key')))
+
+    /** Hints changed (the setting, or a key changed in Orca): tell the panels and redraw the tooltips. */
+    const repostKeys = (): void => {
+      void shownKeys(orca)
+        .then((keys) => (config.panel.enabled ? orca.panels.post('keys.changed', { keys }) : undefined))
+        .catch((error: unknown) => orca.log(`key hint post failed (${errorText(error)})`))
+      void readAutoNext(orca)
+        .then((on) => refreshAutoItem(on))
+        .then(refreshAutoFormItem)
+        .then(refreshStatusBar)
+        .catch((error: unknown) => orca.log(`tooltip refresh failed (${errorText(error)})`))
+    }
 
     // Also hears the switch in Orca Settings.
     orca.settings.onDidChange(({ key }) => {
@@ -1593,19 +1626,17 @@ export const makeWorker = (deps: Deps): Worker => {
       if (key === 'autoForm') void readAutoForm(orca).then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
       if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (whenIdle ? undefined : stopIdleChecks()))
       // Tooltips name the keys only while they work.
-      if (key === 'shortcuts') {
-        void shownKeys(orca)
-          .then((keys) => (config.panel.enabled ? orca.panels.post('keys.changed', { keys }) : undefined))
-          .catch((error: unknown) => orca.log(`key hint post failed (${errorText(error)})`))
-        void readAutoNext(orca)
-          .then((on) => refreshAutoItem(on))
-          .then(refreshStatusBar)
-          .catch((error: unknown) => orca.log(`tooltip refresh failed (${errorText(error)})`))
-      }
+      if (key === 'shortcuts') repostKeys()
     })
 
     orca.log(`config: ${configFiles.describe}`)
     orca.log(`jump log: ${jumpLog.describe}`)
+    orca.log(`keys: ${keybindingsFile.describe}`)
+    loadKeys(orca)
+    const stopKeysWatch = keybindingsFile.watch(() => {
+      loadKeys(orca)
+      repostKeys()
+    })
     loadConfig()
     const stopWatch = configFiles.watch(() => {
       loadConfig()
@@ -1641,6 +1672,7 @@ export const makeWorker = (deps: Deps): Worker => {
       stopTimer()
       stopIdleChecks()
       stopWatch()
+      stopKeysWatch()
       cancelNotify?.()
       cancelNotify = null
       cancelExpiry?.()
@@ -1664,6 +1696,7 @@ const worker = makeWorker({
   pollMs: POLL_MS,
   now: Date.now,
   configFiles: nodeConfigFiles(),
+  keybindingsFile: nodeKeybindingsFile(),
   jumpLog: nodeJumpLog(),
   formLog: nodeFormLog(),
   orcaCli: nodeOrcaCli()

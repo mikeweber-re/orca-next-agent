@@ -13,7 +13,7 @@ icon with a short text; the hover has the detail.
 | activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1): beth, cody, REN-1` | nothing |
 | check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1: don` | nothing |
 | Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off |
-| Form | form icon | green on, grey off | `Auto-form on. Click to stop` | turns auto-form on or off |
+| Form | form icon | green on, grey off | `Auto-form on. Click to stop (Cmd+Shift+Alt+F)` (`Ctrl+Shift+Alt+F` off macOS) | turns auto-form on or off |
 
 Hovers list pane names in jump order and end in "+N more" past Orca's 256-character limit. The
 Working hover splits the count by provider: `agents.list` (at start, and once per new terminal) and
@@ -158,6 +158,15 @@ server, any number of them) count in the same badge and are jump targets like lo
 |---|---|---|
 | Jump to the next agent (`next-key`) | `Cmd+Shift+U` or `Ctrl+Shift+U` | `Ctrl+Shift+U` (also `Super+Shift+U`) |
 | Auto jump on or off (`toggle-auto-key`) | `Cmd+Shift+Alt+U` or `Ctrl+Shift+Alt+U` | `Ctrl+Shift+Alt+U` (also `Super+Shift+Alt+U`) |
+| Auto-form on or off (`toggle-auto-form-key`, since 0.8.4) | `Cmd+Shift+Alt+F` or `Ctrl+Shift+Alt+F` | `Ctrl+Shift+Alt+F` (also `Super+Shift+Alt+F`) |
+
+Every key can be changed or cleared in Orca Settings > Shortcuts (search "Next Agent"; the
+plugin's page in Orca Settings > Plugins links there too). See "Changing a key" below.
+
+The auto-form key (since 0.8.4) is new: before it, auto-form had only the palette command and the
+Form item. `Shift+Alt+F` keeps it next to the auto jump key (same modifiers, F for form). Orca
+1.4.310 binds `Mod+Alt+F` and `Mod+Shift+F` but not `Mod+Alt+Shift+F`, and the manifest test
+checks it lands on no other Next Agent chord.
 
 The literal `Ctrl` keys (since 0.3.1) are for a PC keyboard on a Mac, where the Windows key acts
 as Cmd, and for any machine off macOS. The manifest spells the Mac keys `Cmd`, not `Mod`: Orca
@@ -167,11 +176,15 @@ keys land on the same chord on any platform (`Mod+Shift+U` next to `Ctrl+Shift+U
 desktop usually takes for itself. `src/manifest.test.ts` checks both keys per command and that no
 two collide on any platform.
 
-Hints name one key per platform (since 0.8.2): `Cmd` on macOS, `Ctrl` on Linux and Windows. That
-covers the status bar tooltips and the "Jump to next" hover in both panels. The worker reads
-`process.platform` once (`src/keys.ts`) and hands the names to the panels (`keys.get`,
-`keys.changed`). Settings descriptions can't branch, so they name both: "Cmd+Shift+U (Mac) /
-Ctrl+Shift+U". The literal `Ctrl` key still works on a Mac; the hints just don't name it there.
+Hints name the key in use (since 0.8.4; one key per platform since 0.8.2). That covers the status
+bar tooltips (bell, Auto, Form) and the "Jump to next" hover in both panels. With no change in
+Orca, a hint names the default: `Cmd` on macOS, `Ctrl` on Linux and Windows. The literal `Ctrl` key
+still works on a Mac; the hints just don't name it there. After a change in Orca Settings >
+Shortcuts, the hint names the first key set there (`Mod` shown as `Cmd` on macOS, `Ctrl`
+elsewhere), and a cleared key drops out of the hint. The worker reads it from Orca's file
+(`src/keys.ts`, `src/keybindings-file.ts`) at start and on every change, and hands the names to the
+panels (`keys.get`, `keys.changed`). Settings descriptions can't branch or read the file, so they
+name both defaults: "Cmd+Shift+U (Mac) / Ctrl+Shift+U".
 
 ### Turning the shortcuts off (since 0.3.2)
 
@@ -187,14 +200,43 @@ apps. Orca gives a plugin no way to release its own keys at runtime:
 - The host API has no call that adds, removes or changes a keybinding.
 - A command handler gets only an abort signal, so it can't tell a key press from a palette pick.
 
-So the keys run their own commands (`next-key`, `toggle-auto-key`), which return without doing
-anything when the setting is off. The palette commands (`next`, `toggle-auto`) carry no key. The
-palette lists all four; the two marked "shortcut" are the key ones.
+So the keys run their own commands (`next-key`, `toggle-auto-key`, `toggle-auto-form-key`),
+which return without doing anything when the setting is off. The palette commands (`next`,
+`toggle-auto`, `toggle-auto-form`) carry no key. The palette lists all six; the three marked
+"shortcut" are the key ones.
 
-To free a key for real, clear or change it in Orca's own keyboard shortcut settings, which list
-plugin commands too. Orca keeps that choice in its `keybindings` setting under
-`plugin:<plugin key>/<command id>` (for example `plugin:local.next-agent/next-key`); an empty
-list unbinds the command. Found in Orca 1.4.305's app bundle, not in Orca's docs.
+To free a key for real, clear it in Orca Settings > Shortcuts (next section).
+
+### Changing a key (since 0.8.4)
+
+Orca's own Settings > Shortcuts lists plugin commands next to Orca's, and can record a new key or
+clear one for each of the three "(shortcut)" commands. The plugin adds no key settings of its own:
+Orca already does this, and the host API has no call that changes a keybinding, so a plugin
+setting could not move the key anyway.
+
+Orca keeps the change in `~/.orca/keybindings.json` (Orca 1.4.310; older Orca kept it in its
+`keybindings` setting), under `plugin:<plugin key>/<command id>`, in the `keybindings` section or
+a per-platform section (`platforms.darwin`, `linux`, `win32`) that wins over it. The plugin key is
+`<publisher>.<id>`: `local.next-agent` for a dev folder. An empty list clears the key:
+
+```jsonc
+{
+  "version": 1,
+  "keybindings": {},
+  "platforms": {
+    "darwin": {
+      "plugin:local.next-agent/next-key": ["Mod+Alt+J"],
+      "plugin:local.next-agent/toggle-auto-form-key": []
+    }
+  }
+}
+```
+
+The worker only reads that file, for the hints. It can't learn its own plugin key, so it matches
+any `plugin:<publisher>.next-agent/...` entry; if two installs set different keys for one command,
+that hint falls back to the default and the log says why. Keys still in Orca's old `keybindings`
+setting (from before the file) work in Orca, but the plugin can't read them, so their hints show
+the defaults. Found in Orca 1.4.310's app bundle, not in Orca's docs.
 
 ### When a terminal pane has focus
 

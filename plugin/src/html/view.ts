@@ -10,7 +10,7 @@ export type ViewState = {
   readonly panes: PaneLists
   /** What the last action said when it did not simply work. */
   readonly note: string | null
-  /** This machine's shortcut names, as the worker sends them; null while the shortcuts are off or unknown. */
+  /** The shortcut names in use, as the worker sends them; null while the shortcuts are off or unknown. */
   readonly keys: KeyHints | null
   readonly now: number
 }
