@@ -90,5 +90,6 @@ test('the manifest declares the five items in status bar order; Auto, needs you 
       ['auto-form', 'toggle-auto-form']
     ]
   )
-  assert.deepEqual(statusItems(input()).map((s) => s.id), manifest.contributes.statusBarItems.map((s) => s.id))
+  // auto-form has its own item, updated by the worker (src/worker.ts refreshAutoFormItem), not by statusItems.
+  assert.deepEqual(statusItems(input()).map((s) => s.id), manifest.contributes.statusBarItems.map((s) => s.id).filter((id) => id !== 'auto-form'))
 })
