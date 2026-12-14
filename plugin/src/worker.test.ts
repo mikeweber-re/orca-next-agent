@@ -1117,15 +1117,15 @@ const FORM_SCREEN = ['☐ Model', 'Which model?', '❯ 1. Opus (Recommended)', '
 const EMPTY_BOX = ['⏺ Interrupted', RULE_LINE, '❯ ', RULE_LINE]
 const TYPED_BOX = [RULE_LINE, '❯ something Mike typed', RULE_LINE]
 
-type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; sendThrows?: boolean }
+type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; top?: Record<string, unknown>; sendThrows?: boolean }
 
-const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, sendThrows = false }: DelayOptions = {}) => {
+const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, top = {}, sendThrows = false }: DelayOptions = {}) => {
   let now = 1_000_000
   const timers: { fn: () => void; at: number }[] = []
   const screen = { lines: FORM_SCREEN }
   const live = { terminals: [{ id: 'term_ticket' }] }
   const file = memoryConfigFiles()
-  file.change(JSON.stringify({ categories: [TICKETS], autoForm: { delayMinutes: 5, ...config } }))
+  file.change(JSON.stringify({ ...top, categories: [TICKETS], autoForm: { delayMinutes: 5, ...config } }))
   const formLog = memoryFormLog()
   const orcaCli = memoryOrcaCli(cli)
   const main = makeWorker({
@@ -1402,4 +1402,166 @@ test('first enable: one notice that logs are on, with the path and how to change
   assert.equal((fresh.host.callsOf('notifications.show') as { title: string }[]).filter((n) => n.title === 'Auto-form decision logs are on').length, 1)
   assert.equal(fresh.host.data().storage[FIRST_ENABLE_KEY], true)
   await fresh.deactivate()
+})
+
+// Knobs (0.9.4): allowTerminalSend, pauseAll, autoForm.dryRun and activeHours, the bot session type,
+// jump.duplicatePressMs from config, permissions.get.
+
+/** A worker on liveHost with a config file, so a test can set knobs. */
+/** `duplicatePressMs` null leaves it out of Deps, so config.json decides. */
+const knobWorker = async (configText: Record<string, unknown>, duplicatePressMs: number | null = 0) => {
+  const file = memoryConfigFiles()
+  file.change(JSON.stringify(configText))
+  const calls: string[] = []
+  const main = makeWorker({
+    revealTab: async (terminalId: string) => (calls.push(terminalId), { ok: true }),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: Date.now,
+    configFiles: file.files,
+    ...(duplicatePressMs === null ? {} : { duplicatePressMs })
+  })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  return { worker, file, calls, sends: (): unknown[] => worker.host.callsOf('terminal.sendText') }
+}
+
+/** A window that leaves out `now`: from one hour after it to two hours after it, local time. */
+const hoursWithout = (now: number) => {
+  const hhmm = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+  const d = new Date(now)
+  const at = d.getHours() * 60 + d.getMinutes()
+  return { from: hhmm(at + 60), to: hhmm(at + 120) }
+}
+
+const BLOCKED_SEND = 'Typing into terminals is turned off (allowTerminalSend in config.json)'
+
+test('allowTerminalSend false: queue.answer and approve rules type nothing', async () => {
+  const { worker, sends } = await knobWorker({ allowTerminalSend: false, rules: { enabled: true, list: [{ action: 'approve', tool: 'Bash' }] } })
+  assert.deepEqual(await worker.request('queue.answer', { key: 'term_old', text: '1', enter: false }), { ok: false, message: BLOCKED_SEND })
+  const npm = { agent: 'claude', workspaceId: 'w', terminalId: 'term_live', tool: 'Bash', input: { command: 'npm test' }, callId: 'c1' }
+  await worker.hooks.fire('agent.tool.before', npm)
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'term_live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: Date.now() })
+  assert.deepEqual(sends(), [])
+  assert.ok(worker.logs.includes(`rules: no auto approval for Bash \`npm test\` (${BLOCKED_SEND})`), worker.logs.filter((l) => l.startsWith('rules')).join('\n'))
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('allowTerminalSend false: a delayed auto-form never sends its Esc and is left for Mike', async () => {
+  const d = await delayWorker({ top: { allowTerminalSend: false } })
+  await d.askForm()
+  await d.advance(5 * 60_000)
+  assert.deepEqual(d.sent(), [])
+  assert.deepEqual(d.cli, [])
+  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', BLOCKED_SEND])
+  await d.worker.deactivate()
+})
+
+test('pauseAll: the command flips the setting and the Auto item; forms are left; toggle-auto while paused resumes', async () => {
+  const { worker } = await formWorker({ autoForm: true }, ticketOnly)
+  const auto = () => (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((u) => u.id === 'auto-next').at(-1)
+  assert.ok(((await worker.command('pause-all')) as string).startsWith('Paused: no auto jump'))
+  assert.equal(worker.host.data().settings.pauseAll, true)
+  assert.equal(auto()?.text, 'Paused')
+  const call = ask('term_ticket', [modelQ])
+  assert.deepEqual(await worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  assert.ok(worker.logs.includes('auto-form: left for you (paused (pauseAll))'))
+  // The Auto item's click runs toggle-auto: while paused it resumes, and auto jump stays as it was.
+  assert.equal(await worker.command('toggle-auto'), 'Resumed')
+  assert.equal(worker.host.data().settings.pauseAll, false)
+  assert.equal(auto()?.text, 'Auto')
+  const again = ask('term_ticket', [modelQ], 'call-2')
+  assert.equal(((await worker.hooks.fire('agent.tool.before', again)) as { kind: string }).kind, 'deny')
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('pauseAll: approve rules press nothing, and a waiting delayed form is dropped', async () => {
+  const { worker, sends } = await knobWorker({ rules: { enabled: true, list: [{ action: 'approve', tool: 'Bash' }] } })
+  await worker.command('pause-all')
+  const npm = { agent: 'claude', workspaceId: 'w', terminalId: 'term_live', tool: 'Bash', input: { command: 'npm test' }, callId: 'c1' }
+  await worker.hooks.fire('agent.tool.before', npm)
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'term_live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: Date.now() })
+  assert.deepEqual(sends(), [])
+  await worker.deactivate()
+
+  const d = await delayWorker()
+  await d.askForm()
+  await d.worker.command('pause-all')
+  await d.advance(10 * 60_000)
+  assert.deepEqual(d.sent(), [])
+  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', 'paused (pauseAll)'])
+  await d.worker.deactivate()
+})
+
+test('autoForm.dryRun: logs what it would answer with dryRun true, answers nothing, and says so in the toggle', async () => {
+  const d = await delayWorker({ config: { delayMinutes: 0, dryRun: true } })
+  const call = ask('term_ticket', [modelQ])
+  assert.deepEqual(await d.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  const [record] = d.records()
+  assert.deepEqual([record.decision, record.why, record.dryRun, record.path], ['left-for-mike', 'dry run: would answer', true, 'instant-deny'])
+  assert.deepEqual(record.questions.map((q) => q.pick), ['Opus (Recommended)'])
+  assert.ok(d.worker.logs.some((l) => l.startsWith('auto-form: dry run, would answer')))
+  assert.equal(d.worker.host.data().storage[AUTO_FORM_LOG_KEY], undefined)
+  assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form off')
+  assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form on for tickets (dry run: it answers nothing)')
+  await d.worker.deactivate()
+})
+
+test('autoForm.activeHours: outside the window a form is left for Mike with the reason', async () => {
+  const window = hoursWithout(1_000_000)
+  const d = await delayWorker({ config: { delayMinutes: 0, activeHours: window } })
+  const call = ask('term_ticket', [modelQ])
+  assert.deepEqual(await d.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', `outside autoForm.activeHours ${window.from}-${window.to}`])
+  await d.worker.deactivate()
+
+  // The whole day (from equal to to) answers as usual.
+  const all = await delayWorker({ config: { delayMinutes: 0, activeHours: { from: '00:00', to: '00:00' } } })
+  assert.equal(((await all.worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'deny')
+  await all.worker.deactivate()
+})
+
+test('bot session type: a structured agent session stays out of the line and the jumps, and shows in the bots item', async () => {
+  const { worker, calls } = await knobWorker({})
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'term_live', terminalId: 'term_live', title: 'structured-agent-session-x', state: 'waiting', receivedAt: 4 })
+  assert.deepEqual((await worker.request('queue.get')).rows.map((r) => r.key), ['term_old'])
+  assert.equal(await worker.command('next'), 'Jumped to old (waiting)')
+  assert.equal(await worker.command('next'), 'Jumped to old (waiting)')
+  assert.deepEqual(calls, ['term_old', 'term_old'])
+  const bots = (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((u) => u.id === 'bots').at(-1)
+  assert.deepEqual([bots?.text, bots?.visible], ['1', true])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('jump.duplicatePressMs: read from config.json when Deps leaves it out', async () => {
+  const fallback = await knobWorker({}, null)
+  assert.equal(await fallback.worker.command('next'), 'Jumped to old (waiting)')
+  assert.ok(((await fallback.worker.command('next')) as string).startsWith('Second press within'))
+  assert.deepEqual(fallback.calls, ['term_old'])
+  await fallback.worker.deactivate()
+
+  const off = await knobWorker({ jump: { duplicatePressMs: 0 } }, null)
+  await off.worker.command('next')
+  await off.worker.command('next')
+  assert.deepEqual(off.calls, ['term_old', 'term_old'])
+  await off.worker.deactivate()
+})
+
+test('permissions.get: one row per capability, with each gate as it is now', async () => {
+  const { worker, file } = await knobWorker({})
+  const sendGates = async () => Object.fromEntries((await worker.request('permissions.get')).rows.find((r) => r.capability === 'terminal:send')?.gates.map((g) => [g.key, g.on]) ?? [])
+  const { rows } = await worker.request('permissions.get')
+  assert.ok(rows.some((r) => r.capability === 'agent:read' && r.gates.length === 0))
+  assert.equal((await sendGates())['config:allowTerminalSend'], true)
+  assert.equal((await sendGates())['!orca:pauseAll'], true)
+  file.change(JSON.stringify({ allowTerminalSend: false }))
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.command('pause-all')
+  assert.equal((await sendGates())['config:allowTerminalSend'], false)
+  assert.equal((await sendGates())['!orca:pauseAll'], false)
+  await worker.deactivate()
 })

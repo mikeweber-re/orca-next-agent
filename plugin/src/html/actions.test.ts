@@ -19,9 +19,9 @@ const fake = (answers: Readonly<Record<string, unknown>>) => {
 }
 
 test('jumps and next: a jump that worked clears the note; anything else shows', async () => {
-  const { bridge, calls } = fake({ 'queue.next': { message: 'Jumped to susan' }, 'queue.jump': { message: 'susan is gone' }, 'panes.jump': { message: 'Jumped to cody' } })
+  const { bridge, calls } = fake({ 'queue.next': { message: 'Jumped to alpha' }, 'queue.jump': { message: 'alpha is gone' }, 'panes.jump': { message: 'Jumped to coder' } })
   assert.deepEqual(await runAction({ kind: 'next' }, bridge), [{ type: 'note', note: null }])
-  assert.deepEqual(await runAction({ kind: 'jump-line', key: 'a' }, bridge), [{ type: 'note', note: 'susan is gone' }])
+  assert.deepEqual(await runAction({ kind: 'jump-line', key: 'a' }, bridge), [{ type: 'note', note: 'alpha is gone' }])
   assert.deepEqual(await runAction({ kind: 'jump-pane', key: 'w' }, bridge), [{ type: 'note', note: null }])
   assert.deepEqual(calls, [['queue.next', undefined], ['queue.jump', { key: 'a' }], ['panes.jump', { key: 'w' }]])
 })
@@ -47,7 +47,7 @@ test('holds, refresh, resume and dismiss reach the worker', async () => {
   const { bridge, calls } = fake({
     'queue.hold': { ok: false, message: 'Not in line' },
     'preview.refresh': { ok: true },
-    'stalled.resume': { message: 'Resumed susan' },
+    'stalled.resume': { message: 'Resumed alpha' },
     'stalled.dismiss': { stalled }
   })
   assert.deepEqual(await runAction({ kind: 'hold', key: 'a', action: 'pin' }, bridge), [{ type: 'note', note: 'Not in line' }])

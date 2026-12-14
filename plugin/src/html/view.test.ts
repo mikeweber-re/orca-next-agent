@@ -10,15 +10,15 @@ import { byLabel, expand, findAll, fire, hasClass, one, press, textOf, type El }
 import { Panel, type On } from './view'
 
 const MIN = 60_000
-const form = 'AskUserQuestion {"questions":[{"question":"PR #4940 (REN-3970) is ready for rev…'
+const form = 'AskUserQuestion {"questions":[{"question":"PR #4940 (PROJ-3970) is ready for rev…'
 const rows: PanelRow[] = [
-  { key: 't_a', title: 'oneoff-generic-link-coupons-with-a-very-long-title', state: 'blocked', since: 0, workspace: 'REN-1', project: 'threshold', pending: 'Bash `git push`', preview: 'Push it?' },
-  { key: 't_b', title: 'boss', state: 'waiting', since: 9 * MIN, pinned: true, workspace: 'Execs', pending: form },
-  { key: 't_c', title: 'don', state: 'done', since: 11 * MIN, host: 'box' }
+  { key: 't_a', title: 'a-generic-task-for-coupon-links-with-a-very-long-title', state: 'blocked', since: 0, workspace: 'PROJ-1', project: 'webapp', pending: 'Bash `git push`', preview: 'Push it?' },
+  { key: 't_b', title: 'lead', state: 'waiting', since: 9 * MIN, pinned: true, workspace: 'Team', pending: form },
+  { key: 't_c', title: 'delta', state: 'done', since: 11 * MIN, host: 'box' }
 ]
 const line: PanelLine = { rows, snoozed: [] }
 const panes = {
-  working: [{ key: 't_w', title: 'cody', state: 'working' as const, since: 0, agent: 'codex', workspace: 'REN-2' }],
+  working: [{ key: 't_w', title: 'coder', state: 'working' as const, since: 0, agent: 'codex', workspace: 'PROJ-2' }],
   idle: [{ key: 't_i', title: 'sugar', state: 'idle' as const }]
 }
 
@@ -74,13 +74,13 @@ test('every card starts closed; a row press or its chevron opens it, one at a ti
   assert.equal(findAll(closed.tree, hasClass('na-body')).length, 0)
   rows.forEach((r) => assert.equal(rowEl(closed.tree, r.key).props['aria-expanded'], 'false'))
   press(rowEl(closed.tree, 't_b'))
-  const chev = one(closed.tree, byLabel('Open boss'))
+  const chev = one(closed.tree, byLabel('Open lead'))
   assert.equal(press(chev).stopped, true)
   assert.deepEqual(closed.sent, [{ type: 'toggle-card', key: 't_b' }, { type: 'toggle-card', key: 't_b' }])
   const open = draw([{ type: 'toggle-card', key: 't_b' }])
   assert.equal(findAll(open.tree, hasClass('na-body')).length, 1)
   assert.equal(rowEl(open.tree, 't_b').props['aria-expanded'], 'true')
-  assert.equal(findAll(open.tree, byLabel('Close boss')).length, 1)
+  assert.equal(findAll(open.tree, byLabel('Close lead')).length, 1)
 })
 
 test('a closed row is one line: dot, title with full text in tooltip and label, state, age, Jump, chevron', () => {
@@ -97,7 +97,7 @@ test('a closed row is one line: dot, title with full text in tooltip and label, 
 test('a closed form card shows the first question on its line, never the raw JSON', () => {
   const { tree } = draw([])
   const sub = one(item(tree, 't_b').children, hasClass('na-sub'))
-  assert.equal(textOf(sub), 'PR #4940 (REN-3970) is ready for rev…')
+  assert.equal(textOf(sub), 'PR #4940 (PROJ-3970) is ready for rev…')
   assert.ok(!textOf(sub).includes('AskUserQuestion'))
   assert.equal(textOf(one(item(tree, 't_a').children, hasClass('na-sub'))), 'Bash `git push`')
 })
@@ -105,8 +105,8 @@ test('a closed form card shows the first question on its line, never the raw JSO
 test('grouped by workspace: one-line headers with the count; the row leaves out the place; flat shows the place', () => {
   const grouped = draw([])
   const heads = findAll(grouped.tree, hasClass('na-group'))
-  assert.deepEqual(heads.map((h) => textOf(h)), ['REN-1 1', 'Execs 1', 'box 1'])
-  assert.equal(heads[0]?.props.title, 'REN-1 (1)')
+  assert.deepEqual(heads.map((h) => textOf(h)), ['PROJ-1 1', 'Team 1', 'box 1'])
+  assert.equal(heads[0]?.props.title, 'PROJ-1 (1)')
   assert.ok(/\.na-group-label \{[^}]*text-overflow: ellipsis/.test(PANEL_CSS))
   const flat = draw([withConfig((c) => ({ ...c, panel: { ...c.panel, groupBy: 'none' } }))])
   assert.equal(findAll(flat.tree, hasClass('na-group')).length, 0)
@@ -121,7 +121,7 @@ test('Jump on every row; only the top one is filled and names the key; a Jump pr
   assert.equal(filled.length, 1)
   assert.equal(filled[0]?.props.title, `Jump to ${rows[0]?.title} (Cmd+Shift+U)`)
   assert.equal(press(filled[0] as El).stopped, true)
-  press(one(tree, byLabel('Jump to cody')))
+  press(one(tree, byLabel('Jump to coder')))
   assert.deepEqual(acts, [{ kind: 'jump-line', key: 't_a' }, { kind: 'jump-pane', key: 't_w' }])
 })
 
@@ -139,7 +139,7 @@ test('state badge, pin star, and the wait turns amber past notify.afterMinutes',
 test('hover card on closed rows (workspace, project, host, call, last message); it flips up when told; none once open', () => {
   const { tree, hovered } = draw([{ type: 'flip', key: 't_a' }])
   const card = one(item(tree, 't_a').children, hasClass('na-card'))
-  assert.ok(['workspace REN-1', 'project threshold', 'wants to run', 'Bash `git push`', 'last message', 'Push it?'].every((t) => textOf(card).includes(t)))
+  assert.ok(['workspace PROJ-1', 'project webapp', 'wants to run', 'Bash `git push`', 'last message', 'Push it?'].every((t) => textOf(card).includes(t)))
   assert.equal(hasClass('is-flip')(item(tree, 't_a')), true)
   fire(rowEl(tree, 't_a'), 'onMouseEnter', { currentTarget: {} })
   assert.deepEqual(hovered, ['t_a'])
@@ -180,7 +180,7 @@ test('open question card: plain answer buttons, Unpin on a pinned one, no captio
   const body = one(tree, hasClass('na-body'))
   assert.deepEqual(findAll(body, hasClass('na-btn')).map((b) => textOf(b)), ['Yes', 'Yes, always', 'No'])
   assert.ok(!textOf(body).includes('Wants to run'))
-  press(one(body, byLabel('Unpin boss')))
+  press(one(body, byLabel('Unpin lead')))
   assert.deepEqual(acts, [{ kind: 'hold', key: 't_b', action: 'unpin' }])
 })
 
@@ -220,8 +220,8 @@ test('prompt: Show all on a long one toggles full; unreadable and empty terminal
 })
 
 test('a problem shows at the top with Dismiss', () => {
-  const { tree, sent } = draw([{ type: 'note', note: 'susan is gone' }])
-  assert.ok(textOf(one(tree, hasClass('na-note'))).includes('susan is gone'))
+  const { tree, sent } = draw([{ type: 'note', note: 'alpha is gone' }])
+  assert.ok(textOf(one(tree, hasClass('na-note'))).includes('alpha is gone'))
   press(one(tree, byLabel('Dismiss message')))
   assert.deepEqual(sent, [{ type: 'note', note: null }])
 })
@@ -253,7 +253,7 @@ test('Working, Idle, Snoozed, Resolved and More all start folded with their coun
   assert.deepEqual(sent.map((m) => (m.type === 'toggle-section' ? m.section : m.type)), ['working', 'idle', 'snoozed', 'resolved', 'more'])
   const open = draw([...msgs, ...(['working', 'idle', 'snoozed', 'resolved', 'more'] as const).map((section): Msg => ({ type: 'toggle-section', section }))])
   const text = textOf(open.tree)
-  assert.ok(text.includes('cody codex · REN-2'))
+  assert.ok(text.includes('coder codex · PROJ-2'))
   assert.ok(text.includes('zed done, on box 5m left'))
   assert.ok(text.includes('auto auto-approved: Bash `npm test`, pressed Yes'))
   press(one(open.tree, byLabel('Unsnooze zed')))
@@ -266,9 +266,9 @@ test('More: today\'s waits (loading, none, summed), Group by asks the worker; st
   const more: Msg = { type: 'toggle-section', section: 'more' }
   assert.equal(findAll(draw([more]).tree, byLabel("Loading today's waits")).length, 1)
   assert.ok(textOf(draw([more, { type: 'today', today: { count: 0, averageMs: 0, longestMs: 0, top: [] } }]).tree).includes('No finished waits today'))
-  const summed = draw([more, { type: 'today', today: { count: 2, averageMs: 90_000, longestMs: 120_000, top: [{ title: 'susan', totalMs: 120_000 }] } }])
+  const summed = draw([more, { type: 'today', today: { count: 2, averageMs: 90_000, longestMs: 120_000, top: [{ title: 'alpha', totalMs: 120_000 }] } }])
   const kv = textOf(one(summed.tree, hasClass('na-kv')))
-  assert.ok(kv.startsWith('Waits 2 Average wait') && kv.includes('susan'))
+  assert.ok(kv.startsWith('Waits 2 Average wait') && kv.includes('alpha'))
   const select = one(summed.tree, (el) => el.tag === 'select')
   assert.equal(select.props.value, 'workspace')
   assert.deepEqual(findAll(select, (el) => el.tag === 'option').map((o) => textOf(o)), ['No groups', 'Workspace', 'Project'])

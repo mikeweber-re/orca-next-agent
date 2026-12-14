@@ -8,7 +8,7 @@ import { DEFAULT_FORM_LOG_PATH, expandHome, firstEnableText, FORM_LOG_ROTATE_BYT
 
 const record = (why: string): FormLogRecord => ({
   ts: 1,
-  workspace: 'REN-1',
+  workspace: 'PROJ-1',
   agent: 'claude',
   terminal: 'term_1',
   tool_use_id: 'call-1',

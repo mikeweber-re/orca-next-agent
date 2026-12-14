@@ -20,7 +20,7 @@ import {
   summaryOf
 } from './model'
 
-const row = (over: Partial<PanelRow> = {}): PanelRow => ({ key: 't1', title: 'susan', state: 'waiting', since: 0, ...over })
+const row = (over: Partial<PanelRow> = {}): PanelRow => ({ key: 't1', title: 'alpha', state: 'waiting', since: 0, ...over })
 const config = (patch: (c: Config) => Config = (c) => c): Config => patch(DEFAULT_CONFIG)
 
 test('ago reads seconds, minutes, hours and days; needYou counts', () => {
@@ -44,9 +44,9 @@ test('summaryOf: the form question first, else the pending call, else nothing', 
 })
 
 test('rowPlace: grouped by workspace the row leaves the place out; else the paired host or workspace', () => {
-  assert.equal(rowPlace(row({ workspace: 'REN-1' }), 'workspace'), undefined)
-  assert.equal(rowPlace(row({ workspace: 'REN-1' }), 'none'), 'REN-1')
-  assert.equal(rowPlace(row({ workspace: 'REN-1', host: 'box' }), 'project'), 'on box')
+  assert.equal(rowPlace(row({ workspace: 'PROJ-1' }), 'workspace'), undefined)
+  assert.equal(rowPlace(row({ workspace: 'PROJ-1' }), 'none'), 'PROJ-1')
+  assert.equal(rowPlace(row({ workspace: 'PROJ-1', host: 'box' }), 'project'), 'on box')
 })
 
 test('isLate: past notify.afterMinutes with notifications on', () => {
@@ -61,9 +61,9 @@ test('promptView: none while unread or off, unreadable, empty, text with a finis
   assert.equal(promptView(row({ preview: null }), config()).kind, 'unreadable')
   assert.equal(promptView(row({ preview: '' }), config()).kind, 'empty')
   const done = promptView(row({ state: 'done', preview: 'tail', prompt: 'a\nb\nc\nd\ne\nf\ng\nh\ni' }), config())
-  assert.deepEqual(done, { kind: 'text', text: 'a\nb\nc\nd\ne\nf\ng\nh\ni', label: 'Last message of susan, finished', finished: true, long: true })
+  assert.deepEqual(done, { kind: 'text', text: 'a\nb\nc\nd\ne\nf\ng\nh\ni', label: 'Last message of alpha, finished', finished: true, long: true })
   const lines = promptView(row({ preview: 'one' }), config())
-  assert.ok(lines.kind === 'text' && lines.label === 'Last lines of susan' && !lines.long && !lines.finished)
+  assert.ok(lines.kind === 'text' && lines.label === 'Last lines of alpha' && !lines.long && !lines.finished)
   const noCleanup = promptView(row({ state: 'done', preview: 'x' }), config((c) => ({ ...c, preview: { ...c.preview, cleanup: false } })))
   assert.ok(noCleanup.kind === 'text' && !noCleanup.finished)
 })
@@ -96,14 +96,14 @@ test('holdIcons follow preview, pin and snooze switches', () => {
 
 test('resolvedEntries: newest first, an auto-approved call the history holds shows once', () => {
   const history: ResolvedItem[] = [
-    { key: 'a', title: 'susan', since: 0, kind: 'permission', wants: 'Bash `npm test`', local: true, how: 'rule-approved', at: 10 },
-    { key: 'b', title: 'beth', since: 0, kind: 'permission', wants: 'Bash `rm`', local: true, how: 'denied', at: 30 }
+    { key: 'a', title: 'alpha', since: 0, kind: 'permission', wants: 'Bash `npm test`', local: true, how: 'rule-approved', at: 10 },
+    { key: 'b', title: 'bravo', since: 0, kind: 'permission', wants: 'Bash `rm`', local: true, how: 'denied', at: 30 }
   ]
   const entries = resolvedEntries(history, [
-    { title: 'susan', summary: 'Bash `npm test`', answer: 'Yes', at: 5 },
-    { title: 'don', summary: 'Bash `ls`', answer: 'Yes', at: 20 }
+    { title: 'alpha', summary: 'Bash `npm test`', answer: 'Yes', at: 5 },
+    { title: 'delta', summary: 'Bash `ls`', answer: 'Yes', at: 20 }
   ])
-  assert.deepEqual(entries.map((e) => [e.title, e.icon]), [['beth', 'close'], ['don', 'check'], ['susan', 'check']])
+  assert.deepEqual(entries.map((e) => [e.title, e.icon]), [['bravo', 'close'], ['delta', 'check'], ['alpha', 'check']])
   assert.equal(entries[0]?.description, 'denied in panel, Bash `rm`')
 })
 

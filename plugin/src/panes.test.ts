@@ -10,10 +10,10 @@ const states = new Map<string, PaneState>([
 ])
 
 test('working panes come first, oldest first; idle is done and not in line; waiting is left out', () => {
-  const lists = toPaneLists(states, new Set(['t_inline']), (id) => (id === 'ev-w' ? 'REN-1' : undefined))
+  const lists = toPaneLists(states, new Set(['t_inline']), (id) => (id === 'ev-w' ? 'PROJ-1' : undefined))
   assert.deepEqual(lists.working, [
-    { key: 't_work1', title: 'sooner', state: 'working', since: 10, agent: 'claude', workspace: 'REN-1' },
-    { key: 't_work2', title: 'later', state: 'working', since: 20, agent: 'codex', workspace: 'REN-1' }
+    { key: 't_work1', title: 'sooner', state: 'working', since: 10, agent: 'claude', workspace: 'PROJ-1' },
+    { key: 't_work2', title: 'later', state: 'working', since: 20, agent: 'codex', workspace: 'PROJ-1' }
   ])
   assert.deepEqual(lists.idle, [{ key: 't_done', title: 't_done', state: 'idle', since: 5 }])
 })

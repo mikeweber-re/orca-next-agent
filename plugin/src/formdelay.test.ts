@@ -42,7 +42,7 @@ test('asking states, keys and the pending-form helpers', () => {
   assert.equal(isAsking('blocked'), true)
   assert.equal(isAsking('working'), false)
   assert.equal(isAsking(undefined), false)
-  const form = (terminalId: string, callId: string): PendingForm => ({ terminalId, callId, agent: 'claude', workspace: 'REN-1', title: 't', questions: [], answers: [], at: 0, phase: 'waiting' })
+  const form = (terminalId: string, callId: string): PendingForm => ({ terminalId, callId, agent: 'claude', workspace: 'PROJ-1', title: 't', questions: [], answers: [], at: 0, phase: 'waiting' })
   const pending = new Map([
     [pendingKey('a', '1'), form('a', '1')],
     [pendingKey('b', '2'), form('b', '2')]

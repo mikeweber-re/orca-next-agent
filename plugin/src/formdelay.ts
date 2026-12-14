@@ -65,7 +65,7 @@ export type InputBox = 'empty' | 'typed' | 'none'
 
 /**
  * Reads the last input box off the screen: a rule, the prompt line, maybe more lines, a rule. Any
- * character after the prompt mark counts as typed (office panes run with suggestions off, so text
+ * character after the prompt mark counts as typed (panes started with suggestions off, so text
  * there is typed; a grey suggestion would look the same, and is treated as typed too).
  */
 export const inputBox = (rawLines: readonly string[]): InputBox => {

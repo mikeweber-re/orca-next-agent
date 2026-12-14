@@ -4,7 +4,7 @@ One shortcut (`Ctrl+Shift+U`, or `Cmd+Shift+U` on macOS) jumps to the agent pane
 waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished turns (`done`) come
 after them only when the `includeDone` setting is on (off by default). Press again to cycle.
 
-The status bar shows up to five items: three counts, then two toggles (since 0.8.0). Each is an
+The status bar shows up to six items: three counts, a Bots count (since 0.9.4), then two toggles (since 0.8.0). Each is an
 icon with a short text and a short hover (since 0.9.1 the hovers name no panes; the panel does).
 
 | Item | Shows | Colour | Hover | Click |
@@ -12,7 +12,8 @@ icon with a short text and a short hover (since 0.9.1 the hovers name no panes; 
 | bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked). Click to jump (Cmd+Shift+U)` (`Ctrl+Shift+U` off macOS) | jumps to the next one |
 | activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1)` | shows the right sidebar at the Working section (`show-working`, since 0.9.1) |
 | check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1` | shows the right sidebar at the Idle section (`show-idle`, since 0.9.1) |
-| Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off |
+| bot | how many bot sessions are running (hidden at 0; see Session types) | grey | `Bots 2 (claude 2)` | shows the right sidebar at the Working section |
+| Auto | chevron (next) when auto jump is on, pause when off; reads "Paused" while Pause all is on (since 0.9.4) | green on, grey off, amber paused | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off; while paused, resumes |
 | Form | form icon | green on, grey off | `Auto-form on. Click to stop (Cmd+Shift+Alt+F)` (`Ctrl+Shift+Alt+F` off macOS) | turns auto-form on or off |
 
 The keys in the hovers follow Orca Settings > Shortcuts. The Working hover splits the count by
@@ -26,7 +27,7 @@ tells the worker when it is visible (`panel.visible`, src/sidebar.ts) and the wo
 while none is. Orca cannot pick which tab the sidebar shows: if it opens on another tab, pick Next
 Agent. If the sidebar is already open on another tab, the click hides it (no panel of ours is
 visible); click again to show it. The panel then scrolls to that section (Needs you, Working
-or Idle), opens it and lights it orange for a moment. The panel counts as visible while its frame
+or Idle), opens it and lights it in the accent colour for a moment. The panel counts as visible while its frame
 shows and has a size; it checks every 2 s and repeats that every 30 s, and the worker forgets a
 report after 70 s.
 
@@ -40,11 +41,12 @@ node tests. `src/protocol.ts` types the worker requests and posts.
 
 ### Panel layout (since 0.9.0)
 
-Orca's own theme greys inside the panel, with the brand orange (#ff4f00) kept to the
-Jump buttons, the Needs you header and waiting dots (a white variant when Orca is light); Orca's own theme
-is untouched. One list, top to bottom:
+Orca's own theme greys inside the panel, with one accent colour kept to the Jump buttons, the
+Needs you header and waiting dots. The accent and, optionally, every grey come from
+`panel.theme` in config.json (since 0.9.4; see Panel theme); Orca's own theme is untouched. One
+list, top to bottom:
 
-- A bar: the brand, a "N need you" badge, the Auto switch, "Jump to next" (filled orange), and a
+- A bar: the brand, a "N need you" badge, the Auto switch, "Jump to next" (filled with the accent), and a
   gear that opens the settings view. Narrow sidebars drop the brand, then the badge.
 - A warning box when the last action did not work, with Dismiss.
 - A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
@@ -498,6 +500,75 @@ and duration in milliseconds.
 - Adding `storage:own` changes what the plugin asks for, so Orca asks to approve it again on the
   next load.
 
+## Session types (since 0.9.4)
+
+`categories` in config.json sorts panes into session types. Each row has an `id`, an optional
+`label`, a `match` and the `controls` it changes. The first row that matches a pane wins; panes no
+row matches get `categoryDefaults` (the `other` row), and every row starts from those defaults.
+
+`match` lists globs (`*` is any run; everything else is literal, case-insensitive) under `titles`,
+`workspaces`, `paths`, `projects`, `agents` and `hosts`, plus `dispatched: true` for panes started
+by an orchestration task. A pane matches a row when any one list matches.
+
+| Control | Default | What it does |
+|---|---|---|
+| `queue` | `true` | In the jump line and the panel's list. |
+| `count` | `true` | Counted in the needs you, working and idle items. |
+| `autoJump` | `true` | Auto jump may jump to it. |
+| `idlePickup` | `true` | When idle may jump to it. |
+| `autoForm` | `false` | Auto-form may answer its forms. |
+| `notify` | `true` | Long-wait notifications. |
+| `approveRules` | `true` | Approve rules may answer it (deny rules always apply). |
+| `statusItem` | `false` | Counted in the Bots item. |
+| `priority` | `0` | Ties in jump order: higher first. |
+| `notifyAfterMinutes` | `null` | Overrides `notify.afterMinutes` for its panes. |
+
+One row is built in: `bot` (titles `structured-agent-session-*`, or `dispatched`), out of the line
+and the counts, with `statusItem` on. A config row with id `bot` adds its globs and controls to it,
+and `enabled: false` turns it off. The needs you item's hover adds "+N hidden" for asking panes a
+type keeps out of the line.
+
+The old `autoForm.workspaces` and `autoForm.blockWorkspaces` keys are read as two rows (blocked
+first) and logged, so an old file keeps working. `src/categories.ts` holds the rules (pure,
+unit-tested).
+
+## Pause all (since 0.9.4)
+
+One switch stops everything automatic: auto jump, When idle, auto-form and approve rules. Manual
+jumps, answers you type and the panel keep working. Turn it on with the "Pause all" command or the
+`pauseAll` switch in Orca Settings. While it is on, the Auto item reads "Paused" in amber, and its
+click (or the auto jump key) resumes. Pausing lets go of the armed pane, stops idle checks, forgets
+pending approvals and leaves waiting delayed forms for you (logged `paused (pauseAll)`).
+
+## Safety and timing knobs (since 0.9.4)
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `allowTerminalSend` | boolean | `true` | Master switch for typing into panes: answer buttons, the reply box, Approve and Deny, approve rules, and auto-form's Esc and message. `false`: each is refused with a note, and a delayed form is left for you. |
+| `autoJump.idleQuietSeconds` | int, 5 to 600 | `20` | No workspace switch for this long before a When idle pickup. |
+| `autoJump.idleCooldownSeconds` | int, 0 to 3600 | `60` | No When idle pickup within this long of the last jump. |
+| `autoJump.debounceMs` | int, 200 to 10000 | `1500` | How long an answered pane must keep working before auto jump moves on. |
+| `autoJump.cooldownMs` | int, 0 to 60000 | `3000` | No auto jump within this long of the previous one. |
+| `autoJump.staleMinutes` | int, 1 to 240 | `10` | An armed pane no one answered for this long is let go. |
+| `jump.duplicatePressMs` | int, 0 to 2000 | `400` | A second jump press inside this window is ignored. |
+| `notify.quietHours` | `{ from: "HH:MM", to: "HH:MM" }` or `null` | `null` | No notifications inside this local window (it may run past midnight); a wait that comes due inside it notifies when it ends. |
+| `autoForm.dryRun` | boolean | `false` | Auto-form logs what it would answer (`dryRun: true`, decision `left-for-mike`) and answers nothing. |
+| `autoForm.activeHours` | `{ from, to }` or `null` | `null` | Auto-form answers only inside this local window. |
+| `autoForm.perWorkspaceHour` | int 0 to 100, or `null` | `null` | A per-workspace hourly limit beside `autoForm.perHour`. |
+| `categories`, `categoryDefaults` | see Session types | `[]`, the `other` row | Session types. |
+
+The settings view lists the new keys, plus a read-only Permissions group: each capability the
+plugin holds and which switches gate it (`permissions.get`).
+
+## Panel theme (since 0.9.4)
+
+`panel.theme` sets the panel's colours. `accentUsage` is `"sparse"` (the default: Jump buttons,
+the Needs you header, waiting dots) or `"full"` (also the brand, waiting state labels, card labels, key hints, note and card borders, and button hovers).
+`dark` and `light` each take `accent` plus optional `bg`, `surface`, `raise`, `line`,
+`lineStrong`, `text` and `muted` as `#rrggbb`. A grey left out (or `null`) follows Orca's theme.
+Only `accent` has a built-in default: `#7c5cff` dark, `#6941e0` light. Hover shades are mixed
+from the accent. `src/html/theme.ts` holds the rules.
+
 ## Client config (since 0.5.0)
 
 `~/.orca-next-agent/config.json` (in your home folder, since 0.5.1) turns parts of the plugin on
@@ -543,7 +614,9 @@ default.
 | `feed.denyAnswer` | `{ text: string; enter: boolean }` | Esc, no Enter | What Deny types (cancels any Claude Code menu). |
 | `preview.cleanup` | boolean | `true` | Drop agent chrome from the preview; a finished turn shows the agent's last message (see Readable previews). |
 
-`includeDone`, `autoNext` and `shortcuts` stay in Orca Settings; the file holds the rest.
+Keys added in 0.9.4 are in Session types, Safety and timing knobs and Panel theme above.
+
+`includeDone`, `autoNext`, `autoJumpWhenIdle`, `shortcuts`, `autoForm` and `pauseAll` stay in Orca Settings; the file holds the rest.
 
 The worker logs the path at start (`config: <path>`).
 `src/config.ts` holds the shape, the defaults and the parser (pure, unit-tested);
@@ -563,7 +636,7 @@ first start; that old file, if present, is no longer read. The worker watches th
 
 When an agent has waited `notify.afterMinutes` (10 by default), Orca shows a desktop notification
 (host `notifications.show`, capability `notifications:show`). The title names the agent and its
-state ("REN-1 is blocked"); the body says how long and where ("Waiting for you for 10 min in
+state ("PROJ-1 is blocked"); the body says how long and where ("Waiting for you for 10 min in
 na-t03", or "in paired host runtime:<id>"). It comes once per wait: a wait starts when a pane joins
 the line and ends when it leaves, so a pane that changes from waiting to blocked keeps its wait,
 and one that leaves and comes back starts a new one. With `notify.onFirst` on, the plugin also

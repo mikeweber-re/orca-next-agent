@@ -66,8 +66,8 @@ test('hovers are short: counts, the provider split and the key, never names', ()
   const counts = {
     needs: 2,
     blocked: 1,
-    working: [{ title: 'beth', agent: 'claude' }, { title: 'cody', agent: 'codex' }, { title: 'REN-1', agent: 'claude' }],
-    idle: [{ title: 'don', agent: null }]
+    working: [{ title: 'bravo', agent: 'claude' }, { title: 'coder', agent: 'codex' }, { title: 'PROJ-1', agent: 'claude' }],
+    idle: [{ title: 'delta', agent: null }]
   }
   const [needs, working, idle, auto] = statusItems(input({ counts }))
   assert.equal(needs.tooltip, 'Needs you 2 (1 blocked). Click to jump (Ctrl+Shift+U)')
@@ -89,7 +89,7 @@ test('on macOS the hovers name the Cmd keys and never Ctrl', () => {
 })
 
 test('many panes keep the hovers short and one line', () => {
-  const many = panes(40, 'claude', 'REN-12345 a long workspace name ')
+  const many = panes(40, 'claude', 'PROJ-12345 a long workspace name ')
   const items = statusItems(input({ counts: { needs: 40, blocked: 0, working: many, idle: many } }))
   items.forEach((s) => {
     assert.ok(s.tooltip.length <= 64, `${s.id} ${s.tooltip.length}`)

@@ -77,8 +77,8 @@ test('turned off: nothing is due and no timer, but panes that left are still for
 })
 
 test('the text names the agent, its state, how long and where', () => {
-  assert.deepEqual(noticeText(pane('REN-1', 0, { state: 'blocked' }), false, 'na-t03', 12 * MIN + 5_000), {
-    title: 'REN-1 is blocked',
+  assert.deepEqual(noticeText(pane('PROJ-1', 0, { state: 'blocked' }), false, 'na-t03', 12 * MIN + 5_000), {
+    title: 'PROJ-1 is blocked',
     body: 'Waiting for you for 12 min in na-t03'
   })
   assert.equal(noticeText(pane('a', 0), true, 'w', 0).body, 'Now waiting for you in w')

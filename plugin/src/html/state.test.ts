@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { initialState, openKey, reduce, SECTIONS } from './state'
 
-const line = { rows: [{ key: 'a', title: 'susan', state: 'waiting' as const, since: 0 }], snoozed: [] }
+const line = { rows: [{ key: 'a', title: 'alpha', state: 'waiting' as const, since: 0 }], snoozed: [] }
 
 test('the panel opens with every card and section closed and no note', () => {
   const state = initialState(5)
