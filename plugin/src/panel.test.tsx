@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { DEFAULT_CONFIG } from './config'
 import { EMPTY_FEED, type Feed } from './feed'
 import * as panel from './panel'
-import { openKey, resolvedEntries } from './panel'
+import { formSummary, openKey, resolvedEntries } from './panel'
 import type { PanelRow, StalledRow } from './protocol'
 import { storageKey } from './stats'
 
@@ -29,13 +29,17 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump from 
   // The count is a warning badge next to the controls.
   assert.equal(view.find({ type: 'Badge', text: '2 need you' })?.props.tone, 'warning')
   // Grouped by workspace: the group header names the place, so the cards do not.
-  assert.ok(view.find({ text: 'api (1)' }))
-  assert.equal(view.findAll({ type: 'Text', text: 'api' }).length, 0)
+  // The header is one line: the label truncates, the count keeps its room.
+  assert.equal(view.find({ type: 'Text', text: 'api' })?.props.truncate, true)
+  assert.ok(view.find({ type: 'Text', text: '(1)' }))
+  assert.equal(view.findAll({ type: 'Text', text: 'api' }).length, 1)
   assert.equal(view.find({ type: 'Box', testId: 'a' })?.props.border, true)
-  // The state is a badge, and the pending call is code on its own line.
+  // The state is a badge, and the pending call is one muted line under the title.
   assert.equal(view.find({ type: 'Badge', text: 'blocked' })?.props.tone, 'danger')
   assert.equal(view.find({ type: 'Badge', text: 'waiting' })?.props.tone, 'warning')
-  assert.ok(view.find({ type: 'Code', text: 'Bash `git push --force`' }))
+  assert.equal(view.find({ type: 'Text', text: 'Bash `git push --force`' })?.props.truncate, true)
+  // The title truncates rather than wrap.
+  assert.equal(view.find({ type: 'Text', text: 'a' })?.props.truncate, true)
   // Jump to next and every card's Jump are filled accent; the top card's is the biggest.
   assert.deepEqual(
     [view.find({ text: 'Jump to next' })?.props, view.find({ testId: 'jump:a' })?.props, view.find({ testId: 'jump:b' })?.props].map((p) => [p?.tone, p?.variant, p?.size]),
@@ -95,7 +99,7 @@ test('a problem shows in a callout at the top with a dismiss button', async () =
   await view.unmount()
 })
 
-test('only one card is open: the top one first, then the one picked; closed cards are compact', async () => {
+test('every card starts closed; one opens at a time; closed cards are compact', async () => {
   const host = mockHost({
     requests: {
       'queue.get': { rows: [row('a', { preview: 'a asks' }), row('b', { preview: 'b asks', pending: 'Bash `ls`' }), row('c', { preview: 'c asks' })], snoozed: [] },
@@ -107,12 +111,16 @@ test('only one card is open: the top one first, then the one picked; closed card
   const view = await mount(panel, { host })
   await view.settled()
   const openCards = (): string[] => view.findAll({ type: 'CodeView' }).map((code) => String(code.props.code))
-  assert.deepEqual(openCards(), ['a asks'])
-  assert.equal(view.findAll({ type: 'Input' }).length, 1)
-  assert.ok(view.find({ label: 'Reply to a' }))
-  // A closed card shows its pending call as inline code under the title row, without a label.
-  assert.ok(view.find({ type: 'Code', text: 'Bash `ls`' }))
+  assert.deepEqual(openCards(), [])
+  assert.equal(view.findAll({ type: 'Input' }).length, 0)
+  // A closed card shows its pending call as one muted line under the title row, without a label.
+  assert.ok(view.find({ type: 'Text', text: 'Bash `ls`' }))
+  assert.equal(view.find({ type: 'Code' }), null)
   assert.equal(view.find({ text: /Wants to run/ }), null)
+
+  await view.press({ label: 'Open a' })
+  assert.deepEqual(openCards(), ['a asks'])
+  assert.ok(view.find({ label: 'Reply to a' }))
 
   await view.press({ label: 'Open b' })
   assert.deepEqual(openCards(), ['b asks'])
@@ -121,20 +129,39 @@ test('only one card is open: the top one first, then the one picked; closed card
 
   await view.press({ label: 'Close b' })
   assert.deepEqual(openCards(), [])
-  // A picked card that leaves the line hands over to the top one.
+  // A picked card that leaves the line closes; no other card opens in its place.
   await view.press({ label: 'Open c' })
   await view.post('queue.changed', { rows: [row('a', { preview: 'a asks' }), row('b', { preview: 'b asks' })], snoozed: [] })
-  assert.deepEqual(openCards(), ['a asks'])
+  assert.deepEqual(openCards(), [])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 
-test('openKey: the top card by default, the picked one while it is in line, none when closed', () => {
-  assert.equal(openKey({ kind: 'top' }, ['a', 'b']), 'a')
-  assert.equal(openKey({ kind: 'top' }, []), null)
-  assert.equal(openKey({ kind: 'picked', key: 'b' }, ['a', 'b']), 'b')
-  assert.equal(openKey({ kind: 'picked', key: 'x' }, ['a', 'b']), 'a')
-  assert.equal(openKey({ kind: 'none' }, ['a', 'b']), null)
+test('the panel opens with every card closed, even after one was open', async () => {
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a', { preview: 'a asks' })], snoozed: [] },
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
+    }
+  })
+  const first = await mount(panel, { host })
+  await first.settled()
+  await first.press({ label: 'Open a' })
+  assert.equal(first.findAll({ type: 'CodeView' }).length, 1)
+  await first.unmount()
+  const again = await mount(panel, { host })
+  await again.settled()
+  assert.equal(again.findAll({ type: 'CodeView' }).length, 0)
+  await again.unmount()
+})
+
+test('openKey: none by default, the picked one while it is in line, none once it leaves', () => {
+  assert.equal(openKey(null, ['a', 'b']), null)
+  assert.equal(openKey(null, []), null)
+  assert.equal(openKey('b', ['a', 'b']), 'b')
+  assert.equal(openKey('x', ['a', 'b']), null)
 })
 
 test('a long prompt shows in full on Show all and goes back on Show less', async () => {
@@ -149,6 +176,7 @@ test('a long prompt shows in full on Show all and goes back on Show less', async
   })
   const view = await mount(panel, { host })
   await view.settled()
+  await view.press({ label: 'Open a' })
   const code = () => view.find({ label: 'Last message of a' })
   assert.equal(code()?.props.code, long)
   assert.equal(code()?.props.maxHeight, 'sm')
@@ -187,6 +215,7 @@ test('a finished turn shows its last message marked finished, unless cleanup is 
   })
   const view = await mount(panel, { host })
   await view.settled()
+  await view.press({ label: 'Open a' })
   assert.equal(view.find({ label: 'Last message of a, finished' })?.props.code, '⏺ All tests pass.')
   assert.ok(view.find({ text: 'finished, last message' }))
   assert.equal(view.find({ type: 'Badge', text: 'done' })?.props.tone, 'neutral')
@@ -226,7 +255,8 @@ test('pin (a star) and snooze send holds; snoozed agents show under Snoozed with
   })
   const view = await mount(panel, { host })
   await view.settled()
-  assert.ok(view.find({ type: 'Badge', text: '★ pinned' }))
+  assert.ok(view.find({ type: 'Badge', text: '★' }))
+  await view.press({ label: 'Open a' })
   assert.equal(view.find({ label: 'Unpin a' })?.props.icon, 'star')
   assert.equal(view.find({ label: 'Unpin a' })?.props.tone, 'accent')
   await view.press({ label: 'Unpin a' })
@@ -269,6 +299,7 @@ test('the open card shows its terminal preview, a refresh re-reads it, and previ
   })
   const view = await mount(panel, { host })
   await view.settled()
+  await view.press({ label: 'Open a' })
   assert.equal(view.find({ label: 'Last lines of a' })?.props.code, 'Allow edit to src/a.ts?\n❯ 1. Yes')
   assert.equal(view.find({ label: 'Last lines of a' })?.props.maxHeight, 'sm')
   assert.equal(view.findAll({ type: 'CodeView' }).length, 1)
@@ -380,19 +411,20 @@ test('groups the line by workspace with a count each, and the Group by menu unde
   })
   const view = await mount(panel, { host })
   await view.settled()
-  assert.ok(view.find({ text: 'web (1)' }))
-  assert.ok(view.find({ text: 'api (2)' }))
+  const header = (label: string, count: number): boolean => view.find({ type: 'Text', text: label })?.props.truncate === true && view.find({ type: 'Text', text: `(${count})` }) !== null
+  assert.ok(header('web', 1))
+  assert.ok(header('api', 2))
   assert.ok(view.find({ testId: 'c' }))
 
-  // Grouped by workspace, cards leave the workspace out.
-  assert.equal(view.find({ type: 'Text', text: 'api' }), null)
+  // Grouped by workspace, cards leave the workspace out: only the header names it.
+  assert.equal(view.findAll({ type: 'Text', text: 'api' }).length, 1)
   // Group by sits in the collapsed More section.
   assert.equal(view.find({ label: 'Group by' }), null)
   await view.toggle({ type: 'Collapsible', label: 'More' })
   await view.select({ label: 'Group by' }, 'project')
   assert.deepEqual(patches, [{ panel: { groupBy: 'project' } }])
-  assert.ok(view.find({ text: 'orca (3)' }))
-  assert.equal(view.find({ text: 'api (2)' }), null)
+  assert.ok(header('orca', 3))
+  assert.equal(view.find({ type: 'Text', text: '(2)' }), null)
   // Grouped by project, each card names its workspace in a muted line.
   assert.equal(view.findAll({ type: 'Text', text: 'api' }).length, 2)
   assert.equal(view.find({ type: 'Text', text: 'web' })?.props.muted, true)
@@ -401,7 +433,7 @@ test('groups the line by workspace with a count each, and the Group by menu unde
   assert.ok(view.find({ text: 'config.json is not valid JSON, so it was left alone' }))
 
   await view.post('config.changed', grouped('none'))
-  assert.equal(view.find({ text: 'orca (3)' }), null)
+  assert.equal(view.find({ type: 'Text', text: 'orca' }), null)
   assert.ok(view.find({ testId: 'a' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
@@ -421,6 +453,7 @@ test('answer buttons and the reply box type into the open local agent; paired-ho
   })
   const view = await mount(panel, { host })
   await view.settled()
+  await view.press({ label: 'Open a' })
   assert.equal(view.findAll({ text: 'Yes' }).length, 1)
 
   await view.press({ text: 'Yes' })
@@ -484,7 +517,8 @@ test('one list: a local permission card gets Approve and Deny (plus answers they
   await view.settled()
   // No tabs: each agent shows once.
   assert.equal(view.find({ type: 'Tabs' }), null)
-  assert.equal(view.findAll({ type: 'Box' }).length, 3)
+  assert.deepEqual(['t_old', 'far', 't_q'].map((key) => view.findAll({ type: 'Box', testId: key }).length), [1, 1, 1])
+  await view.press({ label: 'Open Auth fix' })
   assert.ok(view.find({ testId: 'approve:t_old' }))
   assert.ok(view.find({ testId: 'deny:t_old' }))
   // Yes and No type what Approve and Deny type, so only "Yes, always" stays.
@@ -576,6 +610,7 @@ test('feed.enabled false: no Approve, Deny or Resolved, the answer buttons inste
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.find({ type: 'Tabs' }), null)
+  await view.press({ label: 'Open Auth fix' })
   assert.equal(view.find({ testId: 'approve:t_old' }), null)
   assert.ok(view.find({ text: 'Yes' }))
   assert.equal(view.find({ type: 'Collapsible', label: /^Resolved/ }), null)
@@ -597,6 +632,7 @@ test('the open card shows the call as a code block, captioned only when a prompt
   })
   const view = await mount(panel, { host })
   await view.settled()
+  await view.press({ label: 'Open a' })
   assert.ok(view.find({ type: 'Code', text: 'git push origin main' })?.props.block)
   assert.ok(view.find({ text: 'Wants to run' }))
   await view.post('config.changed', { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const }, preview: { ...DEFAULT_CONFIG.preview, enabled: false } })
@@ -622,4 +658,23 @@ test('Jump to next names this machine\'s key on hover, follows the shortcuts set
   assert.equal(view.find({ text: 'Jump to next' })?.props.tooltip, 'Jump to next (Ctrl+Shift+U)')
   await view.post('keys.changed', { keys: null })
   assert.equal(view.find({ text: 'Jump to next' })?.props.tooltip, 'Jump to next')
+})
+
+test('a closed form card reads as its first question, one line; other calls keep their summary', async () => {
+  const form = 'AskUserQuestion {\n  "questions": [\n    {\n      "question": "PR #4940 is ready.\\nReview it?",\n      "options": []\n    }\n  ]\n}'
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a', { pending: 'AskUserQuestion {"questions":[{"question":"PR #4940 is rea…', pendingFull: form }), row('b', { pending: 'AskUserQuestion {"questions":[]}' })], snoozed: [] },
+      'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
+      'feed.get': EMPTY_FEED,
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.find({ type: 'Text', text: 'Form: PR #4940 is ready. Review it?' })?.props.truncate, true)
+  assert.ok(view.find({ type: 'Text', text: 'AskUserQuestion {"questions":[]}' }))
+  assert.equal(formSummary('Bash `ls`', undefined), 'Bash `ls`')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })
