@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {
@@ -70,6 +70,16 @@
       {
         "id": "toggle-auto-form-key",
         "title": "Next Agent: toggle auto-form (shortcut)",
+        "when": "global"
+      },
+      {
+        "id": "show-working",
+        "title": "Next Agent: show working agents",
+        "when": "global"
+      },
+      {
+        "id": "show-idle",
+        "title": "Next Agent: show idle agents",
         "when": "global"
       }
     ],
@@ -144,13 +154,15 @@
         "id": "working",
         "icon": "activity",
         "tone": "accent",
-        "tooltip": "Working"
+        "tooltip": "Working",
+        "command": "show-working"
       },
       {
         "id": "idle",
         "icon": "check",
         "tone": "neutral",
-        "tooltip": "Idle"
+        "tooltip": "Idle",
+        "command": "show-idle"
       },
       {
         "id": "auto-next",

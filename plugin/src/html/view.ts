@@ -304,7 +304,7 @@ const Line = ({ state, on }: { state: PanelState; on: On }): VNode => {
               <ul class="na-list">${group.rows.map(rowOf)}</ul>
             </div>`
           )
-  return html`<section class="na-section na-section--needs" aria-label="Needs you">
+  return html`<section class=${`na-section na-section--needs${state.flash?.section === 'needs' ? ' is-flash' : ''}`} data-section="needs" aria-label="Needs you">
     <h2 class="na-head"><span class="na-head-label">Needs you</span><span class="na-count">${rows.length}</span></h2>
     ${body}
   </section>`
@@ -312,11 +312,20 @@ const Line = ({ state, on }: { state: PanelState; on: On }): VNode => {
 
 // --- Folding sections: Working, Idle, Snoozed, Resolved, More ---
 
-type FoldProps = { readonly id: Section; readonly label: string; readonly count?: number; readonly open: boolean; readonly on: On; readonly body: () => VNode }
+type FoldProps = {
+  readonly id: Section
+  readonly label: string
+  readonly count?: number
+  readonly open: boolean
+  /** Lit orange for a moment after a status bar click asked for it. */
+  readonly flash?: boolean
+  readonly on: On
+  readonly body: () => VNode
+}
 
 /** A section that folds; its body is only built while open. */
-const Fold = ({ id, label, count, open, on, body }: FoldProps): VNode => html`
-  <section class=${`na-section na-fold${open ? ' is-open' : ''}`} data-section=${id}>
+const Fold = ({ id, label, count, open, flash, on, body }: FoldProps): VNode => html`
+  <section class=${`na-section na-fold${open ? ' is-open' : ''}${flash ? ' is-flash' : ''}`} data-section=${id}>
     <button class="na-head na-fold-head" aria-expanded=${open ? 'true' : 'false'} onClick=${() => on.msg({ type: 'toggle-section', section: id })}>
       ${icon('chevron', 'na-icon na-fold-chev')}<span class="na-head-label">${label}</span>${count !== undefined && html`<span class="na-count">${count}</span>`}
     </button>
@@ -414,7 +423,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const snoozed = config.snooze.enabled ? (line?.snoozed ?? []) : []
   const resolved = resolvedEntries(config.feed.enabled ? (state.feed?.history ?? []) : [], line?.autoApproved ?? [])
   const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
-    Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), on, body })
+    Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   return html`<div class="na-root">
     ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, keys: state.keys, on })}
     ${Note({ note: state.note, on })}

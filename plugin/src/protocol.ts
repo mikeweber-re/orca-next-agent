@@ -76,6 +76,9 @@ export type StalledRow = {
   readonly resumable: boolean
 }
 
+/** A section a status bar click asks the panels to open: the line (needs), working or idle panes. */
+export type PanelSection = 'needs' | 'working' | 'idle'
+
 declare module 'orca' {
   interface PluginRequests {
     /** Everyone in line, in jump order, and who is snoozed. */
@@ -123,6 +126,12 @@ declare module 'orca' {
     'files.open': { input: { file: PanelFile }; output: { ok: boolean; path: string; message: string } }
     /** Brings a working or idle pane forward by its key; answers what happened. */
     'panes.jump': { input: { key: string }; output: { message: string } }
+    /**
+     * Says whether the person can see this panel (`frameVisible` in src/sidebar.ts): send it on open, on each
+     * change, every `HEARTBEAT_MS` (src/sidebar.ts) while visible, and `false` on close. The Working and
+     * Idle clicks show the sidebar only while no panel reports visible, since Orca's toggle hides it.
+     */
+    'panel.visible': { input: { visible: boolean }; output: { ok: true } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
@@ -137,5 +146,7 @@ declare module 'orca' {
     'panes.changed': PaneLists
     /** Posted to every open panel when the `shortcuts` setting or a key in Orca's keybindings changes. */
     'keys.changed': KeyHintsPayload
+    /** Posted to every open panel when the Working or Idle status bar item is clicked: open or scroll to that section. */
+    'panel.focusSection': { section: PanelSection }
   }
 }

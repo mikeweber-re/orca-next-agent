@@ -5,21 +5,30 @@ waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished 
 after them only when the `includeDone` setting is on (off by default). Press again to cycle.
 
 The status bar shows up to five items: three counts, then two toggles (since 0.8.0). Each is an
-icon with a short text; the hover has the detail.
+icon with a short text and a short hover (since 0.9.1 the hovers name no panes; the panel does).
 
 | Item | Shows | Colour | Hover | Click |
 |---|---|---|---|---|
-| bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked): REN-3423 4m, susan. Click to jump (Cmd+Shift+U)` (`Ctrl+Shift+U` off macOS) | jumps to the next one |
-| activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1): beth, cody, REN-1` | nothing |
-| check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1: don` | nothing |
+| bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked). Click to jump (Cmd+Shift+U)` (`Ctrl+Shift+U` off macOS) | jumps to the next one |
+| activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1)` | shows the right sidebar at the Working section (`show-working`, since 0.9.1) |
+| check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1` | shows the right sidebar at the Idle section (`show-idle`, since 0.9.1) |
 | Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off |
 | Form | form icon | green on, grey off | `Auto-form on. Click to stop (Cmd+Shift+Alt+F)` (`Ctrl+Shift+Alt+F` off macOS) | turns auto-form on or off |
 
-Hovers list pane names in jump order and end in "+N more" past Orca's 256-character limit. The
-Working hover splits the count by provider: `agents.list` (at start, and once per new terminal) and
-the tool hooks name it; a pane with none counts as "other". Paired hosts count too once Orca lists
-any; their provider comes from the host's agent list. Orca has no way for a plugin to open its own
-panel, so the count items do nothing when clicked.
+The keys in the hovers follow Orca Settings > Shortcuts. The Working hover splits the count by
+provider: `agents.list` (at start, and once per new terminal) and the tool hooks name it; a pane with
+none counts as "other". Paired hosts count too once Orca lists any; their provider comes from the
+host's agent list.
+
+Clicking Working or Idle runs Orca's `sidebar.right.toggle` and posts `panel.focusSection` to open
+panels. Orca gives plugins no sidebar state and that toggle hides an open sidebar, so each panel
+tells the worker when it is visible (`panel.visible`, src/sidebar.ts) and the worker toggles only
+while none is. Orca cannot pick which tab the sidebar shows: if it opens on another tab, pick Next
+Agent. If the sidebar is already open on another tab, the click hides it (no panel of ours is
+visible); click again to show it. The panel then scrolls to that section (Needs you, Working
+or Idle), opens it and lights it orange for a moment. The panel counts as visible while its frame
+shows and has a size; it checks every 2 s and repeats that every 30 s, and the worker forgets a
+report after 70 s.
 
 The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
 jump order, with how long each has waited and the paired host for remote panes. Since 0.9.0 it is

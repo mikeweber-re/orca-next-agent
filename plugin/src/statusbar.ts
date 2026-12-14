@@ -1,6 +1,6 @@
 // The status bar: counts first (needs you, working, idle), then the toggles (Auto, Form). Each item is
-// an icon with a short text; the hover carries the detail (who, how many per provider). Pure: the
-// worker sends what `statusItems` and `formItem` answer to `statusBar.update`.
+// an icon with a short text and a short hover (a count, the provider split, the key); names live in
+// the panel. Pure: the worker sends what `statusItems` and `formItem` answer to `statusBar.update`.
 import type { AgentState } from './queue'
 import { withKey, type KeyHints } from './keys'
 
@@ -23,17 +23,13 @@ export type StatusItem = {
   readonly visible: boolean
 }
 
-/** One pane as the hovers name it: its title and the provider Orca reported (claude, codex, ...), if any. */
+/** One pane as the hovers count it: its title and the provider Orca reported (claude, codex, ...), if any. */
 export type Named = { readonly title: string; readonly agent: string | null }
 
 export type Counts = {
   /** In line (not snoozed): blocked, waiting, and done when finished turns count. */
   readonly needs: number
   readonly blocked: number
-  /** Titles in line, in jump order (the next one first). */
-  readonly needsNames: readonly string[]
-  /** The one a press jumps to (pinned first, else the longest wait), for its wait in the tooltip. */
-  readonly next: { readonly title: string; readonly since: number } | null
   readonly working: readonly Named[]
   /** Finished turns that are not in line. */
   readonly idle: readonly Named[]
@@ -46,38 +42,10 @@ export type StatusInput = {
   readonly keys: KeyHints | null
   /** Which items config.json shows. */
   readonly show: { readonly needsYou: boolean; readonly autoJump: boolean; readonly working: boolean; readonly idle: boolean }
-  readonly now: number
-}
-
-/** "40s", "4m", "2h". */
-export const age = (ms: number): string => {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h`
 }
 
 /** Orca caps tooltips at 256 characters, one line. */
 export const TOOLTIP_MAX = 256
-const NAME_MAX = 32
-
-const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`)
-const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
-
-/**
- * `head`, then as many names as fit in `max` with `tail` after them; the rest become "+N more".
- * Each name is clipped to 32 chars first.
- */
-export const nameList = (head: string, names: readonly string[], tail: string, max = TOOLTIP_MAX): string => {
-  const clipped = names.map((n) => clip(oneLine(n), NAME_MAX))
-  const build = (shown: number): string => {
-    const more = clipped.length - shown
-    const list = [...clipped.slice(0, shown), ...(more > 0 ? [`+${more} more`] : [])].join(', ')
-    return `${head}${list}${tail}`
-  }
-  const fits = [...Array(clipped.length + 1).keys()].reverse().find((n) => build(n).length <= max) ?? 0
-  return clip(build(fits), max)
-}
 
 /** "claude 3, codex 2"; panes with no provider count as "other". Most first, then by name. */
 export const byProvider = (panes: readonly Named[]): string => {
@@ -95,20 +63,16 @@ const toggleTip = (what: string, on: boolean, key: string | null): string =>
   withKey(`${what} ${on ? 'on. Click to stop' : 'off. Click to start'}`, key)
 
 /** The three count items, then Auto, in status bar order. A count of 0 hides its item. */
-export const statusItems = ({ counts, autoOn, keys, show, now }: StatusInput): readonly StatusItem[] => {
-  const needsHead = `Needs you ${counts.needs}${counts.blocked > 0 ? ` (${counts.blocked} blocked)` : ''}: `
-  const nextAge = counts.next ? ` ${age(now - counts.next.since)}` : ''
-  // The next one leads, with its wait; the others follow in jump order.
-  const needsNames = counts.needsNames.map((n, i) => (i === 0 ? `${clip(oneLine(n), NAME_MAX - nextAge.length)}${nextAge}` : n))
-  const jumpHint = withKey('. Click to jump', keys?.next)
-  const workingHead = `Working ${counts.working.length} (${byProvider(counts.working)}): `
+export const statusItems = ({ counts, autoOn, keys, show }: StatusInput): readonly StatusItem[] => {
+  const blocked = counts.blocked > 0 ? ` (${counts.blocked} blocked)` : ''
+  const split = byProvider(counts.working)
   return [
     {
       id: NEEDS_ID,
       text: String(counts.needs),
       icon: 'bell',
       tone: counts.blocked > 0 ? 'danger' : 'warning',
-      tooltip: nameList(needsHead, needsNames, jumpHint),
+      tooltip: withKey(`Needs you ${counts.needs}${blocked}. Click to jump`, keys?.next),
       visible: show.needsYou && counts.needs > 0
     },
     {
@@ -116,7 +80,7 @@ export const statusItems = ({ counts, autoOn, keys, show, now }: StatusInput): r
       text: String(counts.working.length),
       icon: 'activity',
       tone: 'accent',
-      tooltip: nameList(workingHead, counts.working.map((p) => p.title), ''),
+      tooltip: `Working ${counts.working.length}${split ? ` (${split})` : ''}`,
       visible: show.working && counts.working.length > 0
     },
     {
@@ -124,7 +88,7 @@ export const statusItems = ({ counts, autoOn, keys, show, now }: StatusInput): r
       text: String(counts.idle.length),
       icon: 'check',
       tone: 'neutral',
-      tooltip: nameList(`Idle ${counts.idle.length}: `, counts.idle.map((p) => p.title), ''),
+      tooltip: `Idle ${counts.idle.length}`,
       visible: show.idle && counts.idle.length > 0
     },
     {

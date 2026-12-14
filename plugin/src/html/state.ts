@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG, type Config } from '../config'
 import type { Feed } from '../feed'
 import type { KeyHints } from '../keys'
 import { NO_PANES, type PaneLists } from '../panes'
-import type { PanelLine, StalledRow } from '../protocol'
+import type { PanelLine, PanelSection, StalledRow } from '../protocol'
 import type { DayStats } from '../stats'
 
 /** The folding sections under the line. Each starts closed every time the panel opens. */
@@ -47,6 +47,9 @@ export type PanelState = {
   readonly file: { readonly path: string; readonly message: string } | null
   /** The row whose hover card opens upward (it sits near the frame's bottom). */
   readonly flipUp: string | null
+  /** The section a Working or Idle status bar click asked for (`panel.focusSection`), lit orange for a moment. */
+  /** `n` counts the clicks, so a second click on the same section scrolls and lights it again. */
+  readonly flash: { readonly section: PanelSection; readonly n: number } | null
   readonly now: number
 }
 
@@ -69,6 +72,7 @@ export const initialState = (now: number): PanelState => ({
   groups: [],
   file: null,
   flipUp: null,
+  flash: null,
   now
 })
 
@@ -92,6 +96,8 @@ export type Msg =
   | { readonly type: 'setting'; readonly key: string; readonly value: unknown }
   | { readonly type: 'toggle-group'; readonly id: string }
   | { readonly type: 'file'; readonly file: { readonly path: string; readonly message: string } | null }
+  | { readonly type: 'focus-section'; readonly section: PanelSection }
+  | { readonly type: 'flash-done' }
   | { readonly type: 'tick'; readonly now: number }
 
 const toggle = <T>(list: readonly T[], item: T): readonly T[] => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
@@ -136,6 +142,18 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, groups: toggle(state.groups, msg.id) }
     case 'file':
       return { ...state, file: msg.file }
+    case 'focus-section':
+      // Back to the queue, with that section open (needs never folds), and lit until `flash-done`.
+      return {
+        ...state,
+        view: 'queue',
+        groups: [],
+        file: null,
+        sections: msg.section === 'needs' || state.sections.includes(msg.section) ? state.sections : [...state.sections, msg.section],
+        flash: { section: msg.section, n: (state.flash?.n ?? 0) + 1 }
+      }
+    case 'flash-done':
+      return state.flash === null ? state : { ...state, flash: null }
     case 'tick':
       return { ...state, now: msg.now }
   }

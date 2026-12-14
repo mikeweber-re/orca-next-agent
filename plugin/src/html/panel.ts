@@ -4,6 +4,7 @@
 // this file only wires DOM events, timers and the bridge.
 import type { Disposable } from 'orca/host'
 import type { DataChange } from 'orca'
+import { frameVisible, shouldReport } from '../sidebar'
 import { aggregate, dayOf, parseWaits, storageKey } from '../stats'
 import { before, runAction, type Action, type Bridge } from './actions'
 import { chordMatches, flipsUp, moveFocus, rowKeyIntent } from './model'
@@ -16,6 +17,41 @@ import { Panel, type On } from './view'
 
 /** Ages on screen move on without a worker post. */
 const TICK_MS = 15_000
+/** How often the frame checks whether it can be seen (src/sidebar.ts); it tells the worker on a change. */
+const VISIBLE_CHECK_MS = 2_000
+/** How long a focused section stays lit; matches the na-flash animation in src/html/style.ts. */
+const FLASH_MS = 1_600
+
+/**
+ * Tells the worker whether the person can see this panel (`panel.visible`), so a Working or Idle
+ * status bar click does not toggle an open sidebar shut. Answers a stop that sends `false`.
+ */
+const reportVisibility = (): (() => void) => {
+  const send = (visible: boolean): void => void orca.plugin.request('panel.visible', { visible }).catch(() => undefined)
+  let last: boolean | null = null
+  let sentAt = 0
+  const check = (): void => {
+    const visible = frameVisible(document.visibilityState, window.innerWidth, window.innerHeight)
+    const now = Date.now()
+    if (!shouldReport(last, visible, sentAt, now)) return
+    last = visible
+    sentAt = now
+    send(visible)
+  }
+  check()
+  const timer = setInterval(check, VISIBLE_CHECK_MS)
+  document.addEventListener('visibilitychange', check)
+  window.addEventListener('resize', check)
+  const hide = (): void => send(false)
+  window.addEventListener('pagehide', hide)
+  return () => {
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', check)
+    window.removeEventListener('resize', check)
+    window.removeEventListener('pagehide', hide)
+    hide()
+  }
+}
 
 const bridge: Bridge = {
   request: orca.plugin.request.bind(orca.plugin),
@@ -59,6 +95,7 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('config.changed', (config) => send({ type: 'config', config })),
   orca.plugin.on('feed.changed', (feed) => send({ type: 'feed', feed })),
   orca.plugin.on('keys.changed', ({ keys }) => send({ type: 'keys', keys })),
+  orca.plugin.on('panel.focusSection', ({ section }) => send({ type: 'focus-section', section })),
   orca.settings.onDidChange((_change: DataChange) => void loadSettings().then(send)),
   orca.storage.onDidChange(({ key }: DataChange) => void (key === storageKey(Date.now()) && loadToday().then(send)))
 ]
@@ -141,12 +178,22 @@ const App = () => {
     const tick = setInterval(() => send({ type: 'tick', now: Date.now() }), TICK_MS)
     const keydown = (event: KeyboardEvent): void => onKey(event, current.current, act, send)
     document.addEventListener('keydown', keydown)
+    const stopVisibility = reportVisibility()
     return () => {
+      stopVisibility()
       subscriptions.forEach((s) => s.dispose())
       clearInterval(tick)
       document.removeEventListener('keydown', keydown)
     }
   }, [])
+
+  // A status bar click asked for a section: scroll to it once drawn, then let the orange fade.
+  useEffect(() => {
+    if (state.flash === null) return
+    document.querySelector(`[data-section="${state.flash.section}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    const done = setTimeout(() => send({ type: 'flash-done' }), FLASH_MS)
+    return () => clearTimeout(done)
+  }, [state.flash?.n])
 
   const copy = (text: string): void => void copyText(text).then((note) => send({ type: 'note', note }))
 

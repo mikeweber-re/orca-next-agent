@@ -199,6 +199,10 @@ p { margin: 0; }
 .na-line--check .na-icon { color: var(--na-green); }
 .na-line--close .na-icon { color: var(--na-red); }
 .na-fold-body { display: flex; flex-direction: column; gap: 6px; }
+/* A status bar click (panel.focusSection) lights its section orange for a moment. */
+@keyframes na-flash { 0%, 60% { box-shadow: inset 0 0 0 2px var(--na-orange); background: color-mix(in srgb, var(--na-orange) 14%, transparent); } 100% { box-shadow: inset 0 0 0 2px transparent; background: transparent; } }
+.na-section.is-flash { border-radius: var(--na-radius); animation: na-flash 1.6s ease-out; }
+.na-section.is-flash > .na-head { color: var(--na-orange); }
 
 /* More: today's stats and Group by. */
 .na-more { display: flex; flex-direction: column; gap: 8px; }

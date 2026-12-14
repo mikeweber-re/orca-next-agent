@@ -22,7 +22,7 @@ import {
   type Waiting
 } from './queue'
 import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
-import type { AutoApprovedRow, HoldAction, PanelLine, StalledRow } from './protocol'
+import type { AutoApprovedRow, HoldAction, PanelLine, PanelSection, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, decideIdlePickup, DEBOUNCE_MS, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, type Armed } from './auto'
@@ -37,6 +37,7 @@ import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } f
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 import { countRest, formItem, statusItems } from './statusbar'
+import { panelShown, reportVisible, type Seen } from './sidebar'
 import { keyHints, keyPlatform, orcaPlatform, parseKeyOverrides, type KeyHints } from './keys'
 import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from './keybindings-file'
 import { mergePaneState, toPaneLists, type PaneLists, type PaneState } from './panes'
@@ -241,6 +242,8 @@ export const makeWorker = (deps: Deps): Worker => {
     let states: ReadonlyMap<string, PaneState> = new Map()
     /** What open panels last heard of the working and idle panes. */
     let postedPanes = ''
+    /** Panels that said the person can see them (see src/sidebar.ts). */
+    let seenPanels: Seen = new Map()
     /** Each paired host's panes and states from its last poll. */
     let remoteStates: ReadonlyMap<string, readonly (readonly [string, PaneState])[]> = new Map()
     /**
@@ -535,22 +538,17 @@ export const makeWorker = (deps: Deps): Worker => {
     const refreshItems = async (autoOn: boolean): Promise<void> => {
       const waiting = line()
       const { count } = summary(waiting)
-      const inOrder = ordered(waiting, holds.pinned)
-      const first = inOrder[0]
       const local = [...states].map(([key, s]) => [key, { state: s.state, title: s.title ?? key, agent: s.agent ?? kinds.get(key) ?? null }] as const)
       const rest = countRest([...local, ...[...remoteStates.values()].flat()], new Set(waiting.keys()))
       const items = statusItems({
         counts: {
           needs: count,
           blocked: [...waiting.values()].filter((w) => w.state === 'blocked').length,
-          needsNames: inOrder.map((w) => w.title ?? w.paneKey),
-          next: first ? { title: first.title ?? first.paneKey, since: first.since } : null,
           ...rest
         },
         autoOn,
         keys: await shownKeys(orca),
-        show: config.statusBar,
-        now: deps.now()
+        show: config.statusBar
       })
       postPanes()
       for (const item of items) {
@@ -1179,6 +1177,10 @@ export const makeWorker = (deps: Deps): Worker => {
       const target = queue.get(key)
       return { message: target ? await jumpTo(target, 'panel-jump') : 'That agent no longer needs you' }
     })
+    orca.panels.handle('panel.visible', ({ visible }, { panel }) => {
+      seenPanels = reportVisible(seenPanels, panel.id, visible, deps.now())
+      return { ok: true as const }
+    })
     orca.panels.handle('panes.get', () => paneLists())
     orca.panels.handle('panes.jump', async ({ key }) => {
       const pane = states.get(key)
@@ -1616,6 +1618,27 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.commands.register('next', () => runNext('palette'))
+    /**
+     * Working and idle clicks: show the right sidebar and ask open panels to open that section.
+     * `sidebar.right.toggle` hides an open sidebar, so it runs only when no panel of ours says it is
+     * visible. Orca cannot pick our tab: if the sidebar shows another tab, the person picks ours.
+     */
+    const showSection = async (section: PanelSection): Promise<string> => {
+      const shown = panelShown(seenPanels, deps.now())
+      if (!shown) {
+        try {
+          await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
+        } catch (error) {
+          orca.log(`show ${section}: sidebar toggle failed (${errorText(error)})`)
+          return 'Could not open the sidebar'
+        }
+      }
+      orca.log(`show ${section}: ${shown ? 'panel already visible' : 'toggled the sidebar'}`)
+      orca.panels.post('panel.focusSection', { section })
+      return shown ? `Showing ${section}` : `Opened the sidebar at ${section}; pick the Next Agent tab if another shows`
+    }
+    orca.commands.register('show-working', () => showSection('working'))
+    orca.commands.register('show-idle', () => showSection('idle'))
     // Orca runs the same command for a palette pick and a status bar click, so both log as `palette`.
     orca.commands.register('toggle-auto-form', () => runToggleAutoForm('palette'))
     orca.commands.register('toggle-auto', () => runToggleAuto('palette'))

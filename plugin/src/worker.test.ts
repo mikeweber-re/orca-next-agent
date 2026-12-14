@@ -249,6 +249,28 @@ test('files.open opens config.json in the focused workspace, and answers the pat
   await worker.deactivate()
 })
 
+test('working and idle clicks: show the sidebar only while no panel is visible, then ask panels to open the section', async () => {
+  const reveal = fakeReveal({ ok: true })
+  const worker = await mountWorker(reveal.main, { host: liveHost() })
+  worker.host.respond('commands.run', { ran: true })
+  await new Promise((r) => setTimeout(r, 20))
+  const toggles = (): number => worker.host.callsOf('commands.run').length
+  const opened = String(await worker.command('show-working'))
+  assert.match(opened, /^Opened the sidebar at working/, worker.logs.join(' | '))
+  assert.deepEqual(worker.host.callsOf('commands.run'), [{ action: 'sidebar.right.toggle' }])
+  assert.deepEqual(worker.posts.at(-1), { event: 'panel.focusSection', payload: { section: 'working' } })
+  // A visible panel means the sidebar shows: no toggle, which would hide it.
+  assert.deepEqual(await worker.request('panel.visible', { visible: true }, { panel: 'queue' }), { ok: true })
+  assert.equal(await worker.command('show-idle'), 'Showing idle')
+  assert.equal(toggles(), 1)
+  assert.deepEqual(worker.posts.at(-1), { event: 'panel.focusSection', payload: { section: 'idle' } })
+  await worker.request('panel.visible', { visible: false }, { panel: 'queue' })
+  await worker.command('show-idle')
+  assert.equal(toggles(), 2)
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
 test('config.json: written with the defaults when missing, hides what it turns off, reloads on change', async () => {
   const file = memoryConfigFiles()
   const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })

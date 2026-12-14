@@ -47,3 +47,18 @@ test('sections, full prompts, drafts, flips, notes and ticks', () => {
   assert.equal(s.now, 99)
   assert.deepEqual(reduce(s, { type: 'toggle-full', key: 'a' }).full, [])
 })
+
+test('a status bar click (focus-section) leaves settings, opens that section, and lights it until flash-done', () => {
+  const settings = reduce(initialState(0), { type: 'view', view: 'settings' })
+  const working = reduce(settings, { type: 'focus-section', section: 'working' })
+  assert.equal(working.view, 'queue')
+  assert.deepEqual(working.sections, ['working'])
+  assert.deepEqual(working.flash, { section: 'working', n: 1 })
+  // Again on the same section: still open once, a new flash so the panel scrolls again.
+  const again = reduce(working, { type: 'focus-section', section: 'working' })
+  assert.deepEqual(again.sections, ['working'])
+  assert.deepEqual(again.flash, { section: 'working', n: 2 })
+  // Needs you never folds.
+  assert.deepEqual(reduce(initialState(0), { type: 'focus-section', section: 'needs' }).sections, [])
+  assert.equal(reduce(again, { type: 'flash-done' }).flash, null)
+})

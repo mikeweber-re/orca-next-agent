@@ -311,3 +311,17 @@ test('the manifest has one panel, queue, and it is this HTML panel', () => {
   }
   assert.deepEqual(manifest.contributes.panels.map((p) => [p.id, p.ui, p.entry]), [['queue', 'html', 'src/html/panel.ts']])
 })
+
+test('focus-section: the asked section is open and lit (is-flash); needs, working and idle carry data-section', () => {
+  const section = (tree: ReturnType<typeof draw>['tree'], id: string): El => one(tree, (el) => el.tag === 'section' && el.props['data-section'] === id, `section ${id}`)
+  const { tree } = draw([{ type: 'focus-section', section: 'idle' }])
+  assert.ok(hasClass('is-flash')(section(tree, 'idle')))
+  assert.ok(hasClass('is-open')(section(tree, 'idle')))
+  assert.ok(!hasClass('is-flash')(section(tree, 'needs')))
+  assert.ok(!hasClass('is-flash')(section(tree, 'working')))
+  const needs = draw([{ type: 'focus-section', section: 'needs' }]).tree
+  assert.ok(hasClass('is-flash')(section(needs, 'needs')))
+  const done = draw([{ type: 'focus-section', section: 'idle' }, { type: 'flash-done' }]).tree
+  assert.equal(findAll(done, hasClass('is-flash')).length, 0)
+  assert.ok(PANEL_CSS.includes('.na-section.is-flash'))
+})
