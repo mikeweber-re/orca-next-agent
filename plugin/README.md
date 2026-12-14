@@ -81,8 +81,12 @@ settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`
 of the file. Answer buttons and rules stay in config.json. Shortcuts lists the key each command uses
 now; Orca has no action a plugin can run to open its settings, so it names Orca Settings >
 Shortcuts. Files opens config.json, the jump log and the auto-form log in Orca's editor
-(`files.open` in the worker, `editor.open` in the focused workspace); when Orca will not open one,
-the path shows with a Copy button.
+(`files.open` in the worker). `editor.open` takes only a path inside the workspace, so since 0.9.4
+the worker hard-links the file into `.orca-next-agent/` in the focused workspace (listed in the
+repo's `.git/info/exclude`, never in .gitignore) and opens that. A hard link is the same file, so
+edits land in the real one. A link left from before is reused while it is still the same file and
+made again after a log rotation (`src/filelink.ts`). When the link fails (another volume, a paired
+host's workspace, a file that does not exist yet), the path shows with a Copy button and the reason.
 
 Before 0.9.0 the panel was a components panel (`src/panel.tsx`); 0.8.1 to 0.8.4 shipped the HTML
 panel beside it as "Next Agent (HTML preview)".

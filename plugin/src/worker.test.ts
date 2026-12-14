@@ -12,6 +12,7 @@ import { memoryJumpLog } from './jumplog'
 import { cancelMessage } from './formdelay'
 import { FIRST_ENABLE_KEY, memoryFormLog } from './formlog'
 import { memoryOrcaCli, type CliResult } from './orcacli'
+import type { FileLinker } from './filelink'
 
 /** The fields of a statusBar.update call these tests read. */
 type StatusUpdate = { id: string; text?: string; visible?: boolean }
@@ -1564,4 +1565,51 @@ test('permissions.get: one row per capability, with each gate as it is now', asy
   assert.equal((await sendGates())['config:allowTerminalSend'], false)
   assert.equal((await sendGates())['!orca:pauseAll'], false)
   await worker.deactivate()
+})
+
+test('files.open: links the file into the focused workspace and opens it by its relative path; falls back to Copy with the reason', async () => {
+  const links: [string, string][] = []
+  const linker: FileLinker = (root, source) => (links.push([root, source]), { ok: true, relative: '.orca-next-agent/config.json' })
+  const host = (path: string, hostId: string, focused: string) =>
+    mockHost({
+      results: {
+        'workspace.list': { workspaces: [{ id: 'w', kind: 'worktree', name: 'w', path, branch: 'b', hostId }], truncated: false },
+        'agents.list': { agents: [] },
+        'terminal.list': { terminals: [], truncated: false },
+        'workspace.readContext': { workspaceId: focused, branch: 'b', displayName: 'w', terminals: [] },
+        'editor.open': { opened: true }
+      }
+    })
+  const mount = async (fileLinker: FileLinker, path = '/repo', hostId = 'local', focused = 'w') => {
+    const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, fileLinker })
+    const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: host(path, hostId, focused) })
+    await new Promise((r) => setTimeout(r, 20))
+    return worker
+  }
+
+  const worker = await mount(linker)
+  const answer = await worker.request('files.open', { file: 'config' })
+  assert.deepEqual(answer, { ok: true, path: 'memory', message: 'Opened memory (as .orca-next-agent/config.json in this workspace)' })
+  assert.deepEqual(links, [['/repo', 'memory']])
+  assert.deepEqual(worker.host.callsOf('editor.open'), [{ workspaceId: 'w', path: '.orca-next-agent/config.json' }])
+  await worker.deactivate()
+
+  const failing = await mount(() => ({ ok: false, why: 'EXDEV: cross-device link' }))
+  assert.deepEqual(await failing.request('files.open', { file: 'config' }), {
+    ok: false,
+    path: 'memory',
+    message: 'Could not put it in this workspace (EXDEV: cross-device link); copy the path'
+  })
+  assert.deepEqual(failing.host.callsOf('editor.open'), [])
+  await failing.deactivate()
+
+  const paired = await mount(linker, '/far', 'runtime:env')
+  assert.equal((await paired.request('files.open', { file: 'config' })).message, 'This workspace is on a paired host; copy the path')
+  await paired.deactivate()
+
+  // A focused workspace the list does not hold.
+  const nowhere = await mount(linker, '/repo', 'local', 'w-new')
+  assert.equal((await nowhere.request('files.open', { file: 'config' })).message, 'Orca did not say where this workspace is; copy the path')
+  assert.equal(links.length, 1)
+  await nowhere.deactivate()
 })

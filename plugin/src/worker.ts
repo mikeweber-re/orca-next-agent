@@ -50,6 +50,7 @@ import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSo
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
 import { nodeOrcaCli, type OrcaCli } from './orcacli'
+import { nodeFileLinker, noFileLinker, type FileLinker } from './filelink'
 import { expandHome, FIRST_ENABLE_KEY, firstEnableText, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, type FormDecision, type FormLogRecord, type FormLogWriter, type FormPath } from './formlog'
 
 /** Plugin storage key of the auto-form audit log (src/autoform.ts `appendAudit`). */
@@ -185,6 +186,8 @@ export type Deps = {
   platform?: string
   /** Orca's `~/.orca/keybindings.json`, read for the keys the hints name. Defaults to an empty in-memory file. */
   keybindingsFile?: KeybindingsFile
+  /** Hard-links a file into the focused workspace for the settings view's file buttons. Defaults to none (every open shows the path with Copy). */
+  fileLinker?: FileLinker
 }
 
 /** A form that passed every check: its picks and where it was asked. */
@@ -209,6 +212,7 @@ export const makeWorker = (deps: Deps): Worker => {
   const orcaCli: OrcaCli = deps.orcaCli ?? (async () => ({ ok: false, error: 'no orca CLI in this worker' }))
   const platform = deps.platform ?? process.platform
   const keybindingsFile = deps.keybindingsFile ?? memoryKeybindingsFile().file
+  const fileLinker = deps.fileLinker ?? noFileLinker
   /** The keys in use, from Orca's keybindings file over the manifest defaults; read at start and on every change. */
   let hints: KeyHints = keyHints(keyPlatform(platform))
   /** This machine's key names while the shortcuts work, else null: hints name keys only then. */
@@ -1303,16 +1307,28 @@ export const makeWorker = (deps: Deps): Worker => {
       const focused = await focusPane(key)
       return { message: opened || focused ? `Moved toward ${label}; its tab may not be in front` : `Orca did not move to ${label}` }
     })
-    // The settings view's file buttons. Orca opens files in a workspace's editor; a path it refuses
-    // (these live outside every workspace) comes back so the panel can show it with Copy.
+    // The settings view's file buttons. These files live outside every workspace, and `editor.open`
+    // takes only a path relative to the workspace and inside it, so the file is hard-linked into the
+    // focused workspace (src/filelink.ts) and opened there. When that fails, the path comes back so
+    // the panel can show it with Copy.
     orca.panels.handle('files.open', async ({ file }) => {
       const path = file === 'config' ? configFiles.describe : file === 'jumps' ? jumpLog.describe : expandHome(config.autoForm.log.path)
       try {
         const context = await orca.host.call('workspace.readContext', {})
         const workspaceId = context?.workspaceId
         if (!workspaceId) return { ok: false, path, message: 'Open a workspace first, or copy the path' }
-        await orca.host.call('editor.open', { workspaceId, path })
-        return { ok: true, path, message: `Opened ${path}` }
+        const { workspaces } = await orca.host.call('workspace.list', {})
+        const row = workspaces.find((w) => w.id === workspaceId)
+        if (!row?.path) return { ok: false, path, message: 'Orca did not say where this workspace is; copy the path' }
+        if (row.hostId && row.hostId !== 'local') return { ok: false, path, message: 'This workspace is on a paired host; copy the path' }
+        const linked = fileLinker(row.path, path)
+        if (!linked.ok) {
+          orca.log(`files.open ${file}: no link in ${row.path} (${linked.why})`)
+          return { ok: false, path, message: `Could not put it in this workspace (${linked.why}); copy the path` }
+        }
+        await orca.host.call('editor.open', { workspaceId, path: linked.relative })
+        orca.log(`files.open ${file}: opened ${linked.relative} in ${row.path}`)
+        return { ok: true, path, message: `Opened ${path} (as ${linked.relative} in this workspace)` }
       } catch (error) {
         orca.log(`files.open ${file}: ${errorText(error)}`)
         return { ok: false, path, message: `Orca did not open it (${errorText(error)})` }
@@ -1924,7 +1940,8 @@ const worker = makeWorker({
   keybindingsFile: nodeKeybindingsFile(),
   jumpLog: nodeJumpLog(),
   formLog: nodeFormLog(),
-  orcaCli: nodeOrcaCli()
+  orcaCli: nodeOrcaCli(),
+  fileLinker: nodeFileLinker
 })
 
 export default worker.activate
