@@ -1,52 +1,170 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 
-import { DEFAULT_CONFIG as BASE_CONFIG, type Config } from './config'
-import { EMPTY_FEED } from './feed'
+import { DEFAULT_CONFIG } from './config'
+import { EMPTY_FEED, type Feed } from './feed'
 import * as panel from './panel'
+import { openKey, resolvedEntries } from './panel'
 import type { PanelRow, StalledRow } from './protocol'
 import { storageKey } from './stats'
 
-/** These tests read the Line tab; the feed's own tests are at the end. */
-const DEFAULT_CONFIG: Config = { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, defaultTab: 'line' } }
-
 const row = (key: string, extra: Partial<PanelRow> = {}): PanelRow => ({ key, title: key, state: 'waiting', since: 1, ...extra })
 
-test('lists the line, jumps on a press, follows posts, and flips auto jump', async () => {
+test('lists the line, jumps on a press, follows posts, and flips auto jump from the top bar', async () => {
   const jumped: string[] = []
   const host = mockHost({
     settings: { autoNext: false },
     requests: {
-      'queue.get': { rows: [row('a', { pending: 'Bash `git push --force`' }), row('b', { host: 'runtime:ffdell' })], snoozed: [] },
+      'queue.get': { rows: [row('a', { state: 'blocked', pending: 'Bash `git push --force`', workspace: 'api' }), row('b', { host: 'runtime:ffdell' })], snoozed: [] },
       'queue.jump': ({ key }) => {
         jumped.push(key)
         return { message: key === 'b' ? 'b is on a paired host and Orca did not move to it (gone)' : `Jumped to ${key} (waiting)` }
       },
       'queue.next': { message: 'Jumped to a (waiting)' },
-      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: '2 need you' }))
-  assert.equal(view.find({ testId: 'b' })?.props.description, 'waiting on runtime:ffdell')
-  assert.equal(view.find({ testId: 'a' })?.props.description, 'waiting · wants to run: Bash `git push --force`')
+  assert.equal(view.find({ testId: 'a' })?.props.description, 'api')
+  assert.equal(view.find({ testId: 'b' })?.props.description, 'on runtime:ffdell')
+  // The state is a badge, and the pending call is code on its own line.
+  assert.equal(view.find({ type: 'Badge', text: 'blocked' })?.props.tone, 'danger')
+  assert.equal(view.find({ type: 'Badge', text: 'waiting' })?.props.tone, 'warning')
+  assert.ok(view.find({ type: 'Code', text: 'Bash `git push --force`' }))
 
   await view.press({ testId: 'jump:a' })
   await view.press({ testId: 'jump:b' })
   assert.deepEqual(jumped, ['a', 'b'])
-  // A jump that did not work says why.
-  assert.ok(view.find({ text: 'b is on a paired host and Orca did not move to it (gone)' }))
+  // A jump that did not work says why, at the top, until the next one works.
+  assert.ok(view.find({ type: 'Callout', text: /b is on a paired host/ }))
 
   await view.press({ text: 'Jump to next' })
   assert.equal(view.find({ text: 'b is on a paired host and Orca did not move to it (gone)' }), null)
 
   await view.post('queue.changed', { rows: [], snoozed: [] })
   assert.ok(view.find({ text: 'No agent needs you' }))
+  assert.ok(view.find({ text: '0 need you' }))
 
-  await view.toggle({ label: 'Auto jump after you answer' })
+  await view.toggle({ label: 'Auto jump' })
   assert.equal(host.data().settings.autoNext, true)
   assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('skeleton cards show until the line arrives', async () => {
+  // The component alone, without setup: nothing asks the worker, so the line stays unknown.
+  const view = await mount({ default: panel.default }, { host: mockHost() })
+  assert.equal(view.findAll({ type: 'Skeleton' }).length, 2)
+  assert.equal(view.find({ text: /need/ }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a problem shows in a callout at the top with a dismiss button', async () => {
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a')], snoozed: [] },
+      'queue.jump': { message: 'That agent no longer needs you' },
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  await view.press({ testId: 'jump:a' })
+  assert.equal(view.find({ type: 'Callout' })?.props.tone, 'warning')
+  await view.press({ label: 'Dismiss message' })
+  assert.equal(view.find({ type: 'Callout' }), null)
+  await view.unmount()
+})
+
+test('only one card is open: the top one first, then the one picked; closed cards are compact', async () => {
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a', { preview: 'a asks' }), row('b', { preview: 'b asks', pending: 'Bash `ls`' }), row('c', { preview: 'c asks' })], snoozed: [] },
+      'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
+      'feed.get': EMPTY_FEED,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  const openCards = (): string[] => view.findAll({ type: 'CodeView' }).map((code) => String(code.props.code))
+  assert.deepEqual(openCards(), ['a asks'])
+  assert.equal(view.findAll({ type: 'Input' }).length, 1)
+  assert.ok(view.find({ label: 'Reply to a' }))
+  // A closed card shows its pending call as one muted line.
+  assert.ok(view.find({ text: 'Wants to run Bash `ls`' }))
+
+  await view.press({ label: 'Open b' })
+  assert.deepEqual(openCards(), ['b asks'])
+  assert.ok(view.find({ label: 'Reply to b' }))
+  assert.equal(view.find({ label: 'Reply to a' }), null)
+
+  await view.press({ label: 'Close b' })
+  assert.deepEqual(openCards(), [])
+  // A picked card that leaves the line hands over to the top one.
+  await view.press({ label: 'Open c' })
+  await view.post('queue.changed', { rows: [row('a', { preview: 'a asks' }), row('b', { preview: 'b asks' })], snoozed: [] })
+  assert.deepEqual(openCards(), ['a asks'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('openKey: the top card by default, the picked one while it is in line, none when closed', () => {
+  assert.equal(openKey({ kind: 'top' }, ['a', 'b']), 'a')
+  assert.equal(openKey({ kind: 'top' }, []), null)
+  assert.equal(openKey({ kind: 'picked', key: 'b' }, ['a', 'b']), 'b')
+  assert.equal(openKey({ kind: 'picked', key: 'x' }, ['a', 'b']), 'a')
+  assert.equal(openKey({ kind: 'none' }, ['a', 'b']), null)
+})
+
+test('a long prompt shows in full on Show all and goes back on Show less', async () => {
+  const long = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n')
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a', { preview: 'line 20', prompt: long }), row('b', { preview: 'short' })], snoozed: [] },
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  const code = () => view.find({ label: 'Last message of a' })
+  assert.equal(code()?.props.code, long)
+  assert.equal(code()?.props.maxHeight, 'sm')
+  await view.press({ text: 'Show all' })
+  assert.equal(code()?.props.maxHeight, 'none')
+  await view.press({ text: 'Show less' })
+  assert.equal(code()?.props.maxHeight, 'sm')
+  // A short one has no toggle.
+  await view.press({ label: 'Open b' })
+  assert.equal(view.find({ text: 'Show all' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('the wait time turns warning once it passes notify.afterMinutes', async () => {
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('old', { since: Date.now() - 11 * 60_000 }), row('new', { since: Date.now() - 60_000 })], snoozed: [] },
+      'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
+      'feed.get': EMPTY_FEED,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  const [late, fresh] = view.findAll({ type: 'RelativeTime' })
+  assert.equal(late?.props.tone, 'warning')
+  assert.equal(fresh?.props.tone, undefined)
+  assert.equal(fresh?.props.muted, true)
   await view.unmount()
 })
 
@@ -57,10 +175,11 @@ test('a finished turn shows its last message marked finished, unless cleanup is 
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.find({ label: 'Last message of a, finished' })?.props.code, '⏺ All tests pass.')
-  assert.ok(view.find({ text: 'finished · last message' }))
+  assert.ok(view.find({ text: 'finished, last message' }))
+  assert.equal(view.find({ type: 'Badge', text: 'done' })?.props.tone, 'neutral')
   await view.post('config.changed', { ...DEFAULT_CONFIG, preview: { ...DEFAULT_CONFIG.preview, cleanup: false } })
   assert.ok(view.find({ label: 'Last lines of a' }))
-  assert.equal(view.find({ text: 'finished · last message' }), null)
+  assert.equal(view.find({ text: 'finished, last message' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -81,27 +200,31 @@ test('a panel turned off in config.json shows only that, and comes back when tur
   await view.unmount()
 })
 
-test('pin and snooze buttons send holds; snoozed agents show under Snoozed with Unsnooze', async () => {
+test('pin (a star) and snooze send holds; snoozed agents show under Snoozed with Unsnooze', async () => {
   const holds: string[] = []
   const host = mockHost({
     requests: {
       'queue.get': { rows: [row('a', { pinned: true }), row('b')], snoozed: [{ ...row('c'), until: Date.now() + 300_000 }] },
       'queue.hold': ({ key, action }) => (holds.push(`${action} ${key}`), { ok: true, message: 'done' }),
-      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
   await view.settled()
-  assert.equal(view.find({ testId: 'a' })?.props.description, 'pinned, waiting')
+  assert.ok(view.find({ type: 'Badge', text: '★ pinned' }))
+  assert.equal(view.find({ label: 'Unpin a' })?.props.icon, 'star')
+  assert.equal(view.find({ label: 'Unpin a' })?.props.tone, 'accent')
   await view.press({ label: 'Unpin a' })
+  await view.press({ label: 'Open b' })
+  assert.equal(view.find({ label: 'Pin b' })?.props.icon, 'star')
   await view.press({ label: 'Pin b' })
   await view.press({ label: 'Snooze b for 10 min' })
-  assert.ok(view.find({ type: 'Collapsible' }))
-  assert.equal(view.find({ type: 'Collapsible' })?.props.title, 'Snoozed (1)')
+  assert.ok(view.find({ type: 'Collapsible', label: 'Snoozed (1)' }))
   // Collapsed until opened.
   assert.equal(view.find({ text: 'Unsnooze' }), null)
-  await view.toggle({ type: 'Collapsible' })
+  await view.toggle({ type: 'Collapsible', label: 'Snoozed (1)' })
   assert.ok(view.find({ text: /left/ }))
   await view.press({ text: 'Unsnooze' })
   assert.deepEqual(holds, ['unpin a', 'pin b', 'snooze b', 'unsnooze c'])
@@ -111,13 +234,13 @@ test('pin and snooze buttons send holds; snoozed agents show under Snoozed with 
   await view.post('config.changed', { ...DEFAULT_CONFIG, snooze: { enabled: false, minutes: 10 }, pin: { enabled: false } })
   assert.equal(view.find({ label: 'Pin b' }), null)
   assert.equal(view.find({ label: 'Snooze b for 10 min' }), null)
-  assert.equal(view.findAll({ type: 'Collapsible' }).some((c) => String(c.props.title).startsWith('Snoozed')), false)
+  assert.equal(view.find({ type: 'Collapsible', label: /^Snoozed/ }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
 
-test('each card shows its terminal preview, a refresh re-reads it, and preview.enabled false hides both', async () => {
+test('the open card shows its terminal preview, a refresh re-reads it, and preview.enabled false hides both', async () => {
   const refreshed: string[] = []
   const host = mockHost({
     requests: {
@@ -126,7 +249,8 @@ test('each card shows its terminal preview, a refresh re-reads it, and preview.e
         snoozed: []
       },
       'preview.refresh': ({ key }) => (refreshed.push(key), { ok: true }),
-      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
@@ -134,14 +258,18 @@ test('each card shows its terminal preview, a refresh re-reads it, and preview.e
   await view.settled()
   assert.equal(view.find({ label: 'Last lines of a' })?.props.code, 'Allow edit to src/a.ts?\n❯ 1. Yes')
   assert.equal(view.find({ label: 'Last lines of a' })?.props.maxHeight, 'sm')
-  assert.ok(view.find({ text: 'No preview: Orca could not read this terminal.' }))
-  assert.ok(view.find({ text: 'The terminal shows nothing yet.' }))
-  assert.equal(view.find({ label: 'Last lines of d' }), null)
   assert.equal(view.findAll({ type: 'CodeView' }).length, 1)
-
   await view.press({ label: 'Read a again' })
   assert.deepEqual(refreshed, ['a'])
 
+  await view.press({ label: 'Open b' })
+  assert.ok(view.find({ text: 'No preview: Orca could not read this terminal.' }))
+  await view.press({ label: 'Open c' })
+  assert.ok(view.find({ text: 'The terminal shows nothing yet.' }))
+  await view.press({ label: 'Open d' })
+  assert.equal(view.findAll({ type: 'CodeView' }).length, 0)
+
+  await view.press({ label: 'Open a' })
   await view.post('config.changed', { ...DEFAULT_CONFIG, preview: { ...DEFAULT_CONFIG.preview, enabled: false } })
   assert.equal(view.findAll({ type: 'CodeView' }).length, 0)
   assert.equal(view.find({ label: 'Read a again' }), null)
@@ -161,10 +289,9 @@ test('the collapsed Today section sums the waits that ended today, and goes away
   })
   const view = await mount(panel, { host })
   await view.settled()
-  assert.equal(view.find({ type: 'Collapsible' })?.props.title, 'Today')
-  assert.equal(view.find({ type: 'Collapsible' })?.props.defaultOpen, false)
+  assert.equal(view.find({ type: 'Collapsible', label: 'Today' })?.props.defaultOpen, false)
   assert.equal(view.find({ type: 'KeyValue' }), null)
-  await view.toggle({ type: 'Collapsible' })
+  await view.toggle({ type: 'Collapsible', label: 'Today' })
   assert.deepEqual(view.find({ type: 'KeyValue' })?.props.items, [
     { label: 'Waits', value: 3 },
     { label: 'Average wait', value: '2m 0s' },
@@ -176,18 +303,19 @@ test('the collapsed Today section sums the waits that ended today, and goes away
   ])
 
   await view.post('config.changed', { ...DEFAULT_CONFIG, stats: { enabled: false, days: 7 } })
-  assert.equal(view.find({ type: 'Collapsible' }), null)
+  assert.equal(view.find({ type: 'Collapsible', label: 'Today' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 
-test('stalled agents show under Stalled with Resume (when the agent is known) and Dismiss', async () => {
+test('stalled agents show in a callout at the top with Resume (when the agent is known) and Dismiss', async () => {
   const lost = (key: string, resumable: boolean): StalledRow => ({ key, title: key, lostAt: 1, resumable })
   const resumed: string[] = []
   const host = mockHost({
     requests: {
       'queue.get': { rows: [], snoozed: [] },
-      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [lost('s1', true), lost('s2', false)] },
       'stalled.resume': ({ key }) => (resumed.push(key), { message: `${key} already runs in another pane` }),
       'stalled.dismiss': ({ key }) => ({ stalled: [lost('s1', true), lost('s2', false)].filter((s) => s.key !== key) })
@@ -195,8 +323,8 @@ test('stalled agents show under Stalled with Resume (when the agent is known) an
   })
   const view = await mount(panel, { host })
   await view.settled()
-  assert.ok(view.find({ text: 'Stalled' }))
-  assert.equal(view.find({ testId: 's2' })?.props.description, 'terminal closed · Orca did not say which agent, so no Resume')
+  assert.equal(view.find({ type: 'Callout' })?.props.title, 'Stalled')
+  assert.equal(view.find({ testId: 's2' })?.props.description, 'terminal closed, and Orca did not say which agent, so no Resume')
   // Only the known agent gets a Resume button; both get Dismiss.
   assert.equal(view.findAll({ text: 'Resume' }).length, 1)
   assert.equal(view.findAll({ text: 'Dismiss' }).length, 2)
@@ -210,12 +338,12 @@ test('stalled agents show under Stalled with Resume (when the agent is known) an
   assert.ok(view.find({ testId: 's2' }))
 
   await view.post('stalled.changed', { stalled: [] })
-  assert.equal(view.find({ text: 'Stalled' }), null)
+  assert.equal(view.findAll({ type: 'Callout' }).some((c) => c.props.title === 'Stalled'), false)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 
-test('groups the line by workspace with a count each, and the Group by menu asks the worker to save the choice', async () => {
+test('groups the line by workspace with a count each, and the Group by menu under View asks the worker to save the choice', async () => {
   const patches: unknown[] = []
   const grouped = (groupBy: 'none' | 'workspace' | 'project') => ({ ...DEFAULT_CONFIG, panel: { enabled: true, groupBy } })
   const host = mockHost({
@@ -224,7 +352,8 @@ test('groups the line by workspace with a count each, and the Group by menu asks
         rows: [row('a', { since: 5, workspace: 'api', project: 'orca' }), row('b', { since: 2, workspace: 'web', project: 'orca' }), row('c', { since: 9, workspace: 'api', project: 'orca' })],
         snoozed: []
       },
-      'config.get': grouped('workspace'), 'feed.get': EMPTY_FEED,
+      'config.get': grouped('workspace'),
+      'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] },
       'config.set': ({ patch }) => {
         patches.push(patch)
@@ -238,6 +367,9 @@ test('groups the line by workspace with a count each, and the Group by menu asks
   assert.ok(view.find({ text: 'api (2)' }))
   assert.ok(view.find({ testId: 'c' }))
 
+  // Group by sits in the collapsed View section.
+  assert.equal(view.find({ label: 'Group by' }), null)
+  await view.toggle({ type: 'Collapsible', label: 'View' })
   await view.select({ label: 'Group by' }, 'project')
   assert.deepEqual(patches, [{ panel: { groupBy: 'project' } }])
   assert.ok(view.find({ text: 'orca (3)' }))
@@ -254,20 +386,20 @@ test('groups the line by workspace with a count each, and the Group by menu asks
   await view.unmount()
 })
 
-test('answer buttons and the reply box type into local agents; paired-host cards get none', async () => {
+test('answer buttons and the reply box type into the open local agent; paired-host cards get none', async () => {
   const answers: string[] = []
   const host = mockHost({
     requests: {
       'queue.get': { rows: [row('a'), row('b', { host: 'runtime:ffdell' })], snoozed: [] },
-      'queue.answer': ({ key, text, enter }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter}`), { ok: key !== 'x', message: 'Answered' }),
-      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
+      'queue.answer': ({ key, text, enter, as }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter}${as ? ` ${as}` : ''}`), { ok: true, message: 'Answered' }),
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
       'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.findAll({ text: 'Yes' }).length, 1)
-  assert.equal(view.find({ label: 'Reply to b' }), null)
 
   await view.press({ text: 'Yes' })
   await view.press({ text: 'Yes, always' })
@@ -276,7 +408,13 @@ test('answer buttons and the reply box type into local agents; paired-host cards
   assert.equal(view.find({ label: 'Reply to a' })?.props.value, '')
   // An empty reply sends nothing.
   await view.submit({ label: 'Reply to a' })
-  assert.deepEqual(answers, ['a "1" false', 'a "2" false', 'a "\\u001b" false', 'a "use the main branch" true'])
+  // With the feed on, a reply tells the Resolved list it was a panel reply.
+  assert.deepEqual(answers, ['a "1" false', 'a "2" false', 'a "\\u001b" false', 'a "use the main branch" true replied'])
+
+  await view.press({ label: 'Open b' })
+  assert.equal(view.find({ text: 'Yes' }), null)
+  assert.equal(view.find({ label: 'Reply to b' }), null)
+  await view.press({ label: 'Open a' })
 
   await view.post('config.changed', {
     ...DEFAULT_CONFIG,
@@ -295,102 +433,132 @@ test('answer buttons and the reply box type into local agents; paired-host cards
   await view.unmount()
 })
 
-test('calls approve rules answered show as auto-approved until a post drops them', async () => {
-  const host = mockHost({
-    requests: {
-      'queue.get': { rows: [], snoozed: [], autoApproved: [{ title: 'live', summary: 'Bash `npm test`', answer: 'Yes', at: 1 }] },
-      'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
-    }
-  })
-  const view = await mount(panel, { host })
-  await view.settled()
-  const item = view.find({ testId: 'approved:1:live' })
-  assert.equal(item?.props.title, 'auto-approved: Bash `npm test`')
-  assert.equal(item?.props.description, 'live · pressed Yes')
-  await view.post('queue.changed', { rows: [], snoozed: [] })
-  assert.equal(view.find({ testId: 'approved:1:live' }), null)
-  assert.deepEqual(view.errors, [])
-  await view.unmount()
-})
-
-const feedItems = {
+const feed: Feed = {
   items: [
-    { key: 't_old', title: 'Auth fix', place: 'api', since: 1, kind: 'permission' as const, wants: 'Bash `git push --force`', local: true },
-    { key: 'far', title: 'E2E run', place: 'runtime:ffdell', since: 2, kind: 'permission' as const, wants: 'Edit a.ts', local: false },
-    { key: 't_q', title: 'Docs', since: 3, kind: 'question' as const, wants: 'Which tone?\n> ', local: true }
+    { key: 't_old', title: 'Auth fix', place: 'api', since: 1, kind: 'permission', wants: 'Bash `git push --force`', prompt: 'Bash `git push --force`', local: true },
+    { key: 'far', title: 'E2E run', place: 'runtime:ffdell', since: 2, kind: 'permission', wants: 'Edit a.ts', prompt: 'Edit a.ts', local: false },
+    { key: 't_q', title: 'Docs', since: 3, kind: 'question', wants: 'Which tone?\n> ', prompt: 'Which tone?\n> ', local: true }
   ],
-  history: [{ key: 't_x', title: 'Old one', since: 0, kind: 'permission' as const, wants: 'Bash `ls`', local: true, how: 'denied' as const, at: 5 }]
+  history: [{ key: 't_x', title: 'Old one', since: 0, kind: 'permission', wants: 'Bash `ls`', local: true, how: 'denied', at: 5 }]
 }
+const feedRows = [
+  row('t_old', { title: 'Auth fix', state: 'blocked', pending: 'Bash `git push --force`', workspace: 'api' }),
+  row('far', { title: 'E2E run', state: 'blocked', host: 'runtime:ffdell', pending: 'Edit a.ts', since: 2 }),
+  row('t_q', { title: 'Docs', since: 3, preview: 'Which tone?\n> ' })
+]
 
-test('the Feed tab opens first: Approve and Deny type the configured answers, Reply types with Enter, paired hosts get Jump only', async () => {
+test('one list: a local permission card gets Approve and Deny (plus answers they do not repeat), questions get the answer buttons', async () => {
   const answers: string[] = []
-  const jumped: string[] = []
   const host = mockHost({
     requests: {
-      'queue.get': { rows: [row('t_old')], snoozed: [] },
+      'queue.get': { rows: feedRows, snoozed: [] },
       'queue.answer': ({ key, text, enter, as }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter} ${as}`), { ok: true, message: 'Answered' }),
-      'queue.jump': ({ key }) => (jumped.push(key), { message: `Jumped to ${key} (waiting)` }),
-      'config.get': BASE_CONFIG,
-      'feed.get': feedItems,
+      'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
+      'feed.get': feed,
       'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
   await view.settled()
-  assert.equal(view.valueOf({ type: 'Tabs' }), 'feed')
-  assert.ok(view.find({ text: '3 waiting on you · oldest first' }))
-  assert.equal(view.find({ testId: 'feed:t_old' })?.props.description, 'permission · api')
-  assert.ok(view.find({ text: 'Wants to run: Bash `git push --force`' }))
-  assert.equal(view.find({ label: 'What Docs asks' })?.props.code, 'Which tone?\n> ')
-  // Paired host: Jump only. A question: no Approve or Deny.
-  assert.equal(view.find({ testId: 'approve:far' }), null)
-  assert.equal(view.find({ label: 'Reply to E2E run' }), null)
-  assert.equal(view.find({ testId: 'approve:t_q' }), null)
-  assert.ok(view.find({ label: 'Reply to Docs' }))
+  // No tabs: each agent shows once.
+  assert.equal(view.find({ type: 'Tabs' }), null)
+  assert.equal(view.findAll({ type: 'Card' }).length, 3)
+  assert.ok(view.find({ testId: 'approve:t_old' }))
+  assert.ok(view.find({ testId: 'deny:t_old' }))
+  // Yes and No type what Approve and Deny type, so only "Yes, always" stays.
+  assert.equal(view.find({ text: 'Yes' }), null)
+  assert.equal(view.find({ text: 'No' }), null)
+  assert.ok(view.find({ text: 'Yes, always' }))
 
   await view.press({ testId: 'approve:t_old' })
   await view.press({ testId: 'deny:t_old' })
-  await view.type({ label: 'Reply to Docs' }, 'friendly', { submit: true })
-  await view.press({ testId: 'feed-jump:far' })
-  assert.deepEqual(answers, ['t_old "1" false approved', 't_old "\\u001b" false denied', 't_q "friendly" true replied'])
-  assert.deepEqual(jumped, ['far'])
+  assert.deepEqual(answers, ['t_old "1" false approved', 't_old "\\u001b" false denied'])
 
-  // Resolved is collapsed until opened.
-  assert.equal(view.find({ text: 'Old one' }), null)
-  assert.equal(view.find({ type: 'Collapsible' })?.props.title, 'Resolved (1)')
-  await view.toggle({ type: 'Collapsible' })
-  assert.equal(view.find({ testId: 'resolved:t_x:5' })?.props.description, 'denied in panel · Bash `ls`')
+  // Paired host: Jump only.
+  await view.press({ label: 'Open E2E run' })
+  assert.equal(view.find({ testId: 'approve:far' }), null)
+  assert.equal(view.find({ label: 'Reply to E2E run' }), null)
+  assert.ok(view.find({ testId: 'jump:far' }))
+
+  // A question: the answer buttons and a reply, no Approve or Deny.
+  await view.press({ label: 'Open Docs' })
+  assert.equal(view.find({ testId: 'approve:t_q' }), null)
+  assert.ok(view.find({ text: 'Yes' }))
+  await view.type({ label: 'Reply to Docs' }, 'friendly', { submit: true })
+  assert.equal(answers.at(-1), 't_q "friendly" true replied')
 
   // Custom answers are what the buttons type.
-  await view.post('config.changed', { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, approveAnswer: { text: 'y', enter: true } } })
+  await view.press({ label: 'Open Auth fix' })
+  await view.post('config.changed', { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const }, feed: { ...DEFAULT_CONFIG.feed, approveAnswer: { text: 'y', enter: true } } })
   await view.press({ testId: 'approve:t_old' })
   assert.equal(answers.at(-1), 't_old "y" true approved')
-
-  await view.post('feed.changed', { items: [], history: [] })
-  assert.ok(view.find({ text: 'Nothing is waiting on you' }))
-  await view.select({ type: 'Tabs' }, 'line')
-  assert.ok(view.find({ testId: 't_old' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
 
-test('feed.enabled false shows the line without tabs; defaultTab line opens on the line', async () => {
+test('Resolved is collapsed at the bottom and holds the history and auto-approved calls, newest first', async () => {
   const host = mockHost({
     requests: {
-      'queue.get': { rows: [row('a')], snoozed: [] },
-      'config.get': { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, enabled: false } },
-      'feed.get': feedItems,
+      'queue.get': { rows: [], snoozed: [], autoApproved: [{ title: 'live', summary: 'Bash `npm test`', answer: 'Yes', at: 9 }] },
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': feed,
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.equal(view.find({ text: 'Old one' }), null)
+  await view.toggle({ type: 'Collapsible', label: 'Resolved (2)' })
+  const items = view.findAll({ type: 'ListItem' })
+  assert.deepEqual(
+    items.map((item) => [item.key, item.props.description]),
+    [
+      ['approved:9:live', 'auto-approved: Bash `npm test`, pressed Yes'],
+      ['resolved:t_x:5', 'denied in panel, Bash `ls`']
+    ]
+  )
+  // Once the post drops the auto-approved call, only the history is left.
+  await view.post('queue.changed', { rows: [], snoozed: [] })
+  assert.equal(view.find({ testId: 'approved:9:live' }), null)
+  assert.ok(view.find({ type: 'Collapsible', label: 'Resolved (1)' }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('resolvedEntries: an auto-approved call the history already holds shows once', () => {
+  const entries = resolvedEntries(
+    [{ key: 't', title: 'live', since: 1, kind: 'permission', wants: 'Bash `npm test`', local: true, how: 'rule-approved', at: 3 }],
+    [
+      { title: 'live', summary: 'Bash `npm test`', answer: 'Yes', at: 2 },
+      { title: 'other', summary: 'Bash `ls`', answer: 'Yes', at: 4 }
+    ]
+  )
+  assert.deepEqual(
+    entries.map((entry) => entry.key),
+    ['approved:4:other', 'resolved:t:3']
+  )
+})
+
+test('feed.enabled false: no Approve, Deny or Resolved, the answer buttons instead; an old defaultTab does nothing', async () => {
+  const answers: string[] = []
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: feedRows, snoozed: [] },
+      'queue.answer': ({ key, text, enter, as }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter} ${as}`), { ok: true, message: 'Answered' }),
+      'config.get': { ...DEFAULT_CONFIG, feed: { ...DEFAULT_CONFIG.feed, enabled: false, defaultTab: 'line' as const } },
+      'feed.get': feed,
       'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.find({ type: 'Tabs' }), null)
-  assert.ok(view.find({ testId: 'a' }))
-  await view.post('config.changed', DEFAULT_CONFIG)
-  assert.equal(view.valueOf({ type: 'Tabs' }), 'line')
+  assert.equal(view.find({ testId: 'approve:t_old' }), null)
+  assert.ok(view.find({ text: 'Yes' }))
+  assert.equal(view.find({ type: 'Collapsible', label: /^Resolved/ }), null)
+  await view.type({ label: 'Reply to Auth fix' }, 'wait', { submit: true })
+  assert.deepEqual(answers, ['t_old "wait" true undefined'])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

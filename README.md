@@ -12,8 +12,8 @@ The script is not bound to anything.
 | Sees agents already waiting at start | Yes (`agents.list` at start, since 0.2.0) | Yes |
 | Agents on paired Orca hosts | Yes: polled every 5 s, same badge, revealed with the host id (since 0.2.2) | No |
 | Auto jump after you answer | Yes, off by default; `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS) or the status bar item toggles it (since 0.3.0) | No |
-| Sidebar panel | Yes: everyone in line with wait time, click to jump, auto jump switch (since 0.4.0) | No |
-| Pending tool call | Yes: each panel row shows what its agent wants to run ("Bash `git push --force`"), from the `agent.tool.before` hook; not for SSH/WSL agents | No |
+| Sidebar panel | Yes: everyone in line with wait time, click to jump, auto jump switch (since 0.4.0); one list of compact cards with state badges, one card open at a time, controls in a bar at the top (since 0.6.0) | No |
+| Pending tool call | Yes: each panel card shows what its agent wants to run ("Bash `git push --force`"), from the `agent.tool.before` hook; not for SSH/WSL agents | No |
 | Wait-time stats | Yes: every wait is stored for 7 days; a collapsed "Today" panel section shows the count, average and longest wait, and the 3 agents that waited longest | No |
 | Panel groups | Yes: by workspace (default) or project, a count per group, oldest group first; a menu in the panel saves the choice to the config file (since 0.5.9) | No |
 | Client config file | Yes: `~/.orca-next-agent/config.json` turns the status bar items and the panel on and off, applied on save (since 0.5.0; in the home folder since 0.5.1) | No |
@@ -24,7 +24,8 @@ The script is not bound to anything.
 | Readable previews | Yes: the preview drops Claude Code's input box, status and footer lines, spinners and key hints, and a finished turn shows the agent's last message, marked "finished"; `preview.cleanup` in the config (since 0.5.10) | No |
 | Answer from the panel | Yes: Yes / Yes, always / No buttons and a reply box on each local agent's card type into its terminal (`answers.*` in the config); not for paired-host agents (since 0.5.11) | No |
 | Approve and deny rules | Yes, off by default: `rules.list` in the config refuses matching tool calls (Claude Code only) and presses Yes when a matching call's pane asks; the panel shows each "auto-approved: ..." (since 0.5.12) | No |
-| Approval feed | Yes: a Feed tab in the panel lists every request blocking on you, oldest first, with Approve, Deny, Reply and Jump, and a collapsed "Resolved" list of how each ended (`feed.*` in the config); paired hosts get Jump only (since 0.5.13) | No |
+| Approval feed | Yes: permission requests get Approve and Deny, and a collapsed "Resolved" list says how each request ended (`feed.*` in the config); paired hosts get Jump only (since 0.5.13; a Feed tab until 0.6.0, part of the one list since) | No |
+| Full prompt | Yes: the open card shows the agent's whole last message (up to 200 lines), with Show all for long ones (since 0.6.0) | No |
 | Setup | `orca plugin dev watch plugin` (approval prompt) | none |
 
 ## Trial

@@ -433,7 +433,7 @@ export const makeWorker = (deps: Deps): Worker => {
       await orca.host.call('statusBar.update', {
         id: AUTO_ID,
         text: `Auto: ${on ? 'on' : 'off'}${note ? ` (${note})` : ''}`,
-        icon: on ? 'play' : 'pause',
+        icon: on ? 'play' : 'stop',
         tone: on ? 'success' : 'neutral',
         tooltip: `Auto jump is ${on ? 'on' : 'off'}: after you answer the agent in front of you, move to the next one that needs you. Click${keys ? ' or press Ctrl+Shift+Alt+U (or Cmd+Shift+Alt+U on macOS)' : ''} to turn it ${on ? 'off' : 'on'}.`,
         visible: config.statusBar.autoJump

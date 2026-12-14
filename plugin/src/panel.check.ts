@@ -1,13 +1,10 @@
 // Scenarios for `orca plugin check` and `orca plugin shot . --scenario <name>`.
 import { defineCheck } from 'orca/testing'
 
-import { DEFAULT_CONFIG as BASE_CONFIG, type Config, type GroupBy } from './config'
+import { DEFAULT_CONFIG, type GroupBy } from './config'
 import { toItems } from './feed'
 import type { PanelRow } from './protocol'
 import { storageKey } from './stats'
-
-/** The line scenarios open on the Line tab; "feed" shows the Feed tab. */
-const DEFAULT_CONFIG: Config = { ...BASE_CONFIG, feed: { ...BASE_CONFIG.feed, defaultTab: 'line' } }
 
 const at = Date.now()
 const wait = (title: string, minutes: number) => ({ title, workspace: 'w', state: 'waiting', start: at - minutes * 60_000, end: at, duration: minutes * 60_000 })
@@ -109,9 +106,29 @@ export default defineCheck({
       }
     }
   },
+  longPrompt: {
+    requests: {
+      'config.get': DEFAULT_CONFIG,
+      'queue.get': {
+        rows: [
+          {
+            key: 'term_q',
+            title: 'Plan the migration',
+            state: 'waiting' as const,
+            since: ago(12),
+            workspace: 'api',
+            preview: Array.from({ length: 12 }, (_, i) => `  ${i + 9}. step ${i + 9}`).join('\n'),
+            prompt: ['⏺ Before I start, which of these should go first?', ...Array.from({ length: 20 }, (_, i) => `  ${i + 1}. step ${i + 1}`)].join('\n')
+          },
+          { key: 'term_r', title: 'Bump deps', state: 'blocked' as const, since: ago(2), workspace: 'web', pending: 'Bash `pnpm up --latest`' }
+        ],
+        snoozed: []
+      }
+    }
+  },
   feed: {
     requests: {
-      'config.get': BASE_CONFIG,
+      'config.get': DEFAULT_CONFIG,
       'queue.get': { rows: withPreviews, snoozed: [] },
       'feed.get': {
         items: toItems(

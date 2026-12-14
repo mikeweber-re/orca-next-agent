@@ -7,17 +7,40 @@ status bar item shows how many agents need you; click it to jump.
 
 The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
 jump order, with how long each has waited and the paired host for remote panes. Press a card's
-Jump button to jump to that agent, or "Jump to next" to do what the shortcut does. Its switch turns auto jump on
-or off. `src/panel.tsx` draws it; `src/protocol.ts` types the worker requests it makes
-(`queue.get`, `queue.jump`, `queue.next`, `queue.hold`, `queue.answer`, `preview.refresh`, `feed.get`) and the `queue.changed` and `feed.changed` posts the worker sends when the
-line or the feed changes. With the feed on (default since 0.5.13), the panel has two tabs: Feed and Line (the
-per-agent cards).
+Jump button to jump to that agent. `src/panel.tsx` draws it; `src/protocol.ts` types the worker
+requests it makes (`queue.get`, `queue.jump`, `queue.next`, `queue.hold`, `queue.answer`,
+`preview.refresh`, `feed.get`) and the `queue.changed` and `feed.changed` posts the worker sends
+when the line or the feed changes.
+
+### Panel layout (since 0.6.0)
+
+One list, top to bottom:
+
+- A bar with "Jump to next" (what the shortcut does), the Auto jump switch, and "N need you".
+- A warning box when the last action did not work (a jump, an answer, a hold), with a dismiss
+  button. It also clears when the next action works.
+- A "Stalled" warning box when an agent's terminal closed while it waited (see Stalled agents).
+- The cards, one per agent, in jump order, grouped (see below). Grey placeholder cards show
+  until the worker first answers.
+- Collapsed sections: Snoozed, Resolved (see Approve, Deny and Resolved), Today (see Wait-time
+  stats), and View (the Group by menu).
+
+Each card is compact: title, workspace (or "on <host>"), a state badge (blocked in red, waiting
+in amber, done in grey), a "★ pinned" badge, the wait time, Jump, and an open button. A closed
+card shows the pending tool call on one line. One card is open at a time: the top one, until you
+open another (opening one closes the last; the open button on the open card closes it). If the
+card you opened leaves the line, the top card opens again. Only the open card shows the pending
+call, what the agent asks, the answer buttons, the refresh, pin and snooze icons, and the reply
+box. The wait time turns amber once it passes `notify.afterMinutes` (10 by default), whether or
+not notifications are on; it is checked each time the panel redraws.
+
+Before 0.6.0 the panel had two tabs, Feed and Line, that showed the same agents twice. They are
+one list now: a permission request's card has the Approve and Deny buttons the Feed tab had.
 
 ### Terminal preview (since 0.5.6)
 
-Each agent in the panel is a card: title, state, paired host, how long it has waited, the
-refresh, Pin and Snooze buttons, a Jump button, and the last lines of its terminal (12 by default, `preview.lines`), so you can read what
-it asks without jumping. The worker reads a pane's terminal when the pane joins the line and each
+The open card shows what the agent asks (see Full prompt below), or with `preview.cleanup` off the
+last lines of its terminal (12 by default, `preview.lines`), so you can read it without jumping. The worker reads a pane's terminal when the pane joins the line and each
 time it changes state, never again for a pane already read in the same state. The refresh button
 on a card reads it again. Escape codes, control characters, trailing spaces and trailing blank
 lines are stripped (`src/preview.ts`, pure, unit-tested). The text sits in a box with a small
@@ -38,7 +61,7 @@ fixed height that scrolls.
 The panel groups the line (since 0.5.9): one section per workspace by default, with a header and
 its count, or one per project (repository or folder), or one flat list. Inside a section agents
 keep their jump order; sections come in the order of their oldest waiting agent. The Group by menu
-at the bottom of the panel changes `panel.groupBy` in the config file: the panel sends the worker
+in the panel's collapsed View section changes `panel.groupBy` in the config file: the panel sends the worker
 a `config.set` request with only that key, and the worker writes it into `config.json`, keeping
 the rest of the file as you wrote it. A value `parseConfig` rejects, or a file that is not valid
 JSON, leaves the file alone and the panel says why. Names come from host `workspace.list` (its
@@ -66,6 +89,24 @@ read (a message longer than the read, or another agent), it shows all the cleane
   shortcuts").
 - `preview.cleanup: false` shows the terminal's last lines as they are, done panes included.
   Changing it reads every pane again.
+
+### Full prompt (since 0.6.0)
+
+With `preview.cleanup` on, the open card shows the whole of what the agent asks, not only the last
+lines: from the start of its last message (its last `⏺` mark, which a permission question sits
+under too), or from where the `preview.lines` preview starts when that is earlier. It sits in a
+small box that scrolls; a prompt over 8 lines gets "Show all", which grows the box to fit, and
+"Show less". The worker sends it as `prompt` on the row, only when it holds more than `preview`.
+
+- To have the whole message, a read asks for at least 220 lines with cleanup on (`preview.lines`
+  plus 20 with it off).
+- The prompt keeps at most 200 lines and 16,000 characters, from the end, since the question sits
+  there; a first line says how many lines were cut (`PROMPT_MAX_LINES` and `PROMPT_MAX_CHARS` in
+  `src/preview.ts`).
+- A pending tool call cut to fit its one line (80 characters), or a Bash command over several
+  lines, rides along in full as `pendingFull`, and the open card shows that.
+- Feed items carry the same text as `prompt` (`promptOf` in `src/feed.ts`: the full message, else
+  the preview, else the whole tool call). Resolved items drop it to keep the history small.
 
 Every agent provider Orca tracks (Claude, Codex, Gemini, others) goes through the same rules: the
 queue reads Orca's state, never the provider name. Agents on paired Orca hosts (a paired Orca
@@ -173,8 +214,8 @@ armed pane and its timer.
 
 ## Pending tool call
 
-Each panel row shows the tool call its agent is waiting to run, for example
-"waiting · wants to run: Bash `git push --force`". The worker hears it from Orca's
+Each panel card shows the tool call its agent is waiting to run, for example
+"Wants to run Bash `git push --force`": on one line on a closed card, as code on the open one. The worker hears it from Orca's
 `agent.tool.before` hook and keeps one call per terminal. The hook only observes: it always
 passes the call on unchanged, at once, and never denies or edits one. The call leaves the row on
 `agent.tool.after` for the same terminal (and the same call id when both have one), or when the
@@ -193,11 +234,14 @@ pane leaves the line for `working` (you answered it).
 
 ## Answer from the panel (since 0.5.11)
 
-Each card for an agent on this machine has answer buttons and a reply box under its preview. A
-button types its text into that agent's terminal; the reply box types what you wrote and presses
-Enter (an empty reply sends nothing). The panel sends `queue.answer` `{ key, text, enter }`; the
-worker types it with host `terminal.sendText` (capability `terminal:send`, added in 0.5.11) and
-answers what happened. A failed answer shows under the list.
+The open card of an agent on this machine has answer buttons and a reply box under what it asks.
+A button types its text into that agent's terminal; the reply box types what you wrote and presses
+Enter (an empty reply sends nothing). The panel sends `queue.answer` `{ key, text, enter }` (a
+reply adds `as: "replied"` with `feed.enabled` on); the worker types it with host
+`terminal.sendText` (capability `terminal:send`, added in 0.5.11) and answers what happened. A
+failed answer shows in the warning box at the top. On a permission request the panel shows
+Approve and Deny (see below) and leaves out the answer buttons that type the same as them, so
+with the defaults it shows Approve, Deny and "Yes, always".
 
 The default buttons fit Claude Code's permission menu, read from a real prompt in Orca
 ("Do you want to proceed? ❯ 1. Yes / 2. Yes, and always allow access to /tmp from this project /
@@ -268,42 +312,41 @@ and `rules.list` is empty by default: the plugin approves nothing without a rule
   expression is reported by the config parser and skipped; the other rules stay.
 - `src/rules.ts` holds the matching (pure, unit-tested).
 
-## Feed (since 0.5.13)
+## Approve, Deny and Resolved (since 0.5.13; one list since 0.6.0)
 
-The panel's Feed tab is one stream of every request blocking on you, across all agents, with the
-buttons to unblock it on each item, and a collapsed "Resolved" list of what was resolved. The
-Line tab is the per-agent view described above. `feed.defaultTab` picks the tab the panel opens
-on (default `"feed"`); `feed.enabled: false` drops the tabs and shows the line alone.
+From 0.5.13 to 0.5.14 these lived in a Feed tab beside the Line tab. Since 0.6.0 they are part of
+the one list: a card is a permission request when its agent has a pending tool call or is
+`blocked`; any other wait is a question.
 
-- Items: every agent in line that is `blocked` or `waiting` (snoozed ones too; finished turns are
-  not requests), oldest first, the same order as the jump. Each item shows the agent's title, its
-  workspace (or paired host), how long it has waited, and what it wants: the pending tool call
-  (see Pending tool call) when there is one, else the last 3 lines of its terminal preview.
-- Kinds: an item with a pending tool call, or in the `blocked` state, is a permission request;
-  any other is a question.
-- Buttons: Approve and Deny on permission requests, a reply box on every item, and Jump. Approve
-  types `feed.approveAnswer` (default `1`, no Enter: Claude Code's Yes) and Deny types
-  `feed.denyAnswer` (default Esc, no Enter: cancels any Claude Code menu), through the same
-  `queue.answer` the answer buttons use, with `as: "approved" | "denied" | "replied"`. The reply
-  box types its text and presses Enter. Feed buttons need `feed.enabled`, not `answers.enabled`.
-- Paired-host items get Jump only, as with the answer buttons: host `terminal.sendText` reaches
-  this machine's terminals only. A local pane with no terminal id gets Jump only too.
-- Resolved: when an item leaves the line, it moves to the top of "Resolved" with when and how:
-  "approved / denied / replied in panel" (a feed button pressed for it in the last 2 minutes),
-  "terminal closed" (its terminal or workspace went away), "answered in the terminal" (its
-  workspace was the focused one when it went on), or "agent went on by itself" (otherwise).
-  Orca does not say who typed into a terminal, so the last two go by focus. The worker keeps the
-  last `feed.historySize` (default 30) in memory; a restart clears them.
+- Approve and Deny show on the open card of a permission request on this machine, with
+  `feed.enabled` on. Approve types `feed.approveAnswer` (default `1`, no Enter: Claude Code's Yes)
+  and Deny types `feed.denyAnswer` (default Esc, no Enter: cancels any Claude Code menu), through
+  the same `queue.answer` the answer buttons use, with `as: "approved" | "denied"`. They need
+  `feed.enabled`, not `answers.enabled`.
+- Paired-host cards get Jump only, as with the answer buttons: host `terminal.sendText` reaches
+  this machine's terminals only. A local pane with no terminal id gets no Approve or Deny either.
+- Resolved (collapsed, near the bottom): when a blocked or waiting agent leaves the line, it moves
+  to the top of "Resolved" with when and how: "approved / denied / replied in panel" (a panel
+  button or reply sent for it in the last 2 minutes), "terminal closed" (its terminal or workspace
+  went away), "answered in the terminal" (its workspace was the focused one when it went on), or
+  "agent went on by itself" (otherwise). Orca does not say who typed into a terminal, so the last
+  two go by focus. The worker keeps the last `feed.historySize` (default 30) in memory; a restart
+  clears them.
 - Rules (see Approve and deny rules): a request an approve rule answered reads "auto-approved by
   a rule". A call a deny rule refused never waits on you, so it goes straight to "Resolved" as
-  "denied by a rule".
+  "denied by a rule". The "auto-approved: ..." notes the worker sends for a minute after an
+  approve rule pressed its button also show in Resolved, until the history has that request.
+- `feed.enabled: false` hides Approve, Deny and Resolved; permission cards get the answer buttons
+  instead. `feed.defaultTab` is still accepted but does nothing now that there are no tabs.
 - `src/feed.ts` builds the items, moves the ones that left into the history, and picks how each
   was resolved (pure, unit-tested); the worker keeps the feed and posts `feed.changed` when it
   changes.
 
 ## Snooze and pin (since 0.5.5)
 
-Each agent in the panel has a Snooze button and a Pin button.
+The open card has a Snooze button (pause icon) and a Pin button (star icon, filled in accent
+while pinned). A pinned card also shows a "★ pinned" badge. The "Auto: on/off" status bar item
+uses play and stop (since 0.6.0), so pause means snooze only.
 
 - Snooze hides the agent from the line for `snooze.minutes` (default 10). A snoozed agent does
   not count in the badge, and the shortcut and auto jump skip it. It shows in the panel's
@@ -361,7 +404,7 @@ default.
 | `statusBar.autoJump` | boolean | `true` | Show the "Auto: on/off" item. Auto jump itself keeps working. |
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
 | `panel.groupBy` | `"none"`, `"workspace"` or `"project"` | `"workspace"` | Group the panel's list by workspace, by project, or not at all. The panel's Group by menu writes this key. |
-| `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel row (see Pending tool call). |
+| `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). |
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
 | `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |
 | `notify.onFirst` | boolean | `false` | Also notify when the line goes from empty to one agent. |
@@ -369,18 +412,18 @@ default.
 | `snooze.minutes` | number, at least 1 | `10` | How many minutes a snooze lasts. |
 | `pin.enabled` | boolean | `true` | Show the panel's Pin buttons. `false` clears every pin. |
 | `preview.enabled` | boolean | `true` | Show the last lines of each waiting agent's terminal in the panel (see Terminal preview). |
-| `preview.lines` | number, 1 to 60 | `12` | How many lines the preview shows. Out of range is clamped and a fraction rounded (both logged). |
+| `preview.lines` | number, 1 to 60 | `12` | How many lines the preview shows with `preview.cleanup` off; with it on, the open card shows the full prompt, which always holds at least these lines (see Full prompt). Out of range is clamped and a fraction rounded (both logged). |
 | `stats.enabled` | boolean | `true` | Record every wait and show the "Today" panel section (see Wait-time stats). |
 | `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
 | `resume.enabled` | boolean | `true` | Keep agents whose terminal closed while they waited, with Resume and Dismiss in the panel (see Stalled agents). |
 | `resume.keepMinutes` | number, at least 1 | `60` | Minutes a stalled agent stays in the panel. |
-| `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on each local agent's card (see Answer from the panel). |
+| `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on the open card of a local agent (see Answer from the panel). |
 | `answers.buttons` | array of `{ label: string; text: string; enter: boolean }` | Yes `1`, Yes, always `2`, No Esc, none with Enter | The buttons, in order. `text` is typed as is; `enter: true` presses Enter after it. Not an array, or one bad item, keeps the default list (logged). |
 | `answers.reply` | boolean | `true` | Show a text box that types its text and presses Enter. |
 | `rules.enabled` | boolean | `false` | Apply `rules.list` (see Approve and deny rules). |
 | `rules.list` | array of `{ action: "approve" \| "deny"; agent?: string; tool: string; match?: string; reason?: string; answer?: string }` | `[]` | Approve and deny rules; deny wins. A bad rule or invalid `match` regex is logged and skipped. |
-| `feed.enabled` | boolean | `true` | Show the panel's Feed and Line tabs (see Feed). `false`: the line alone, and the worker refuses feed buttons. |
-| `feed.defaultTab` | `"feed"` or `"line"` | `"feed"` | The tab the panel opens on. |
+| `feed.enabled` | boolean | `true` | Show Approve and Deny on permission requests, and the Resolved section (see Approve, Deny and Resolved). `false`: neither, and the worker refuses those buttons. Before 0.6.0 it showed the Feed and Line tabs. |
+| `feed.defaultTab` | `"feed"` or `"line"` | `"feed"` | Accepted but does nothing since 0.6.0 (the panel has no tabs). Kept so older files still parse cleanly. |
 | `feed.historySize` | number, 0 to 200 | `30` | How many resolved requests the feed keeps, in worker memory. |
 | `feed.approveAnswer` | `{ text: string; enter: boolean }` | `1`, no Enter | What Approve types (Claude Code's Yes). |
 | `feed.denyAnswer` | `{ text: string; enter: boolean }` | Esc, no Enter | What Deny types (cancels any Claude Code menu). |
@@ -420,7 +463,7 @@ Orca decides how the notification looks and whether the OS shows it; the worker 
 ## Stalled agents (since 0.5.8)
 
 When the terminal of an agent in line disappears (closed tab, crash), the worker drops it from the
-line as before, and with `resume.enabled` on it keeps the agent in the panel's "Stalled" section
+line as before, and with `resume.enabled` on it keeps the agent in the panel's "Stalled" warning box at the top
 when Orca gave it a session id (`sessionId` on `agent.status.changed`, host API 1.8, or on
 `agents.list`). Each entry shows how long ago it was lost, a Resume button and a Dismiss button.
 Resume calls host `agent.resume` with the workspace, the agent kind and the session id; it needs

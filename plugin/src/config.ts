@@ -18,7 +18,7 @@ export type AnswerButton = { readonly label: string; readonly text: string; read
 /** What a feed button types into the agent's terminal: `text`, then Enter when `enter`. */
 export type TypedAnswer = { readonly text: string; readonly enter: boolean }
 
-/** The panel's tabs when the feed is on. */
+/** The panel's tabs before 0.6.0. Still parsed (`feed.defaultTab`), so older files stay clean, but unused. */
 export const FEED_TABS = ['feed', 'line'] as const
 export type FeedTab = (typeof FEED_TABS)[number]
 
@@ -60,9 +60,9 @@ export type Config = {
     readonly enabled: boolean
   }
   readonly preview: {
-    /** Show the last lines of each waiting agent's terminal under its card in the panel. */
+    /** Show what each waiting agent asks on its open card in the panel. */
     readonly enabled: boolean
-    /** How many lines to show, 1 to 60. */
+    /** How many lines to show with `cleanup` off, 1 to 60; with it on, the full prompt holds at least these. */
     readonly lines: number
     /** Drop agent TUI chrome (input box, status and footer lines, spinners); a finished turn shows its last message. */
     readonly cleanup: boolean
@@ -94,9 +94,9 @@ export type Config = {
     readonly list: readonly Rule[]
   }
   readonly feed: {
-    /** Show the panel's Feed and Line tabs. Off: the panel shows the line alone. */
+    /** Show Approve and Deny on permission requests, and the Resolved section. Off: neither, and the worker refuses those answers. */
     readonly enabled: boolean
-    /** The tab the panel opens on. */
+    /** Accepted but unused since 0.6.0: the panel has no tabs. */
     readonly defaultTab: FeedTab
     /** How many resolved requests the feed keeps, in worker memory (0 to 200). */
     readonly historySize: number

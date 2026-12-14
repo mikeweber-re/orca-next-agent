@@ -121,7 +121,7 @@
       },
       {
         "id": "auto-next",
-        "icon": "pause",
+        "icon": "stop",
         "tone": "neutral",
         "command": "toggle-auto"
       }

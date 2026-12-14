@@ -76,13 +76,15 @@
 
   "preview": {
     // boolean. Default: true.
-    // Show the last lines of each waiting agent's terminal under its card in the panel, so you can
-    // see what it asks without jumping. Read when the agent joins the line or changes state, and
-    // when you press its refresh button.
+    // Show what each waiting agent asks on its open card in the panel, so you can read it without
+    // jumping. Read when the agent joins the line or changes state, and when you press its refresh
+    // button.
     "enabled": true,
 
     // number, whole, 1 to 60. Default: 12.
-    // How many lines to show. A value outside 1..60 is clamped (and logged); a fraction is rounded.
+    // How many lines to show with cleanup off. With cleanup on, the open card shows the agent's full
+    // last message (at most 200 lines, with Show all for long ones), which always holds at least
+    // these lines. A value outside 1..60 is clamped (and logged); a fraction is rounded.
     "lines": 12,
 
     // boolean. Default: true.
@@ -181,13 +183,14 @@
 
   "feed": {
     // boolean. Default: true.
-    // Show two tabs at the top of the panel: "Feed" (every request blocking on you, oldest first,
-    // with Approve, Deny, Reply and Jump, and a collapsed "Resolved" list) and "Line" (the
-    // per-agent cards). false: the panel shows the line alone, as before.
+    // Show Approve and Deny on each permission request's card, and the collapsed "Resolved" list
+    // of how each request ended. false: neither; permission cards get the answer buttons instead.
+    // Before 0.6.0 this showed "Feed" and "Line" tabs; the panel is one list now.
     "enabled": true,
 
     // "feed" | "line". Default: "feed".
-    // The tab the panel opens on.
+    // Accepted but does nothing since 0.6.0: the panel has no tabs. Kept so older files still
+    // parse without a problem in the log.
     "defaultTab": "feed",
 
     // whole number, 0 to 200. Default: 30.
