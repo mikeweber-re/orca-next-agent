@@ -35,6 +35,7 @@ import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candi
 import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
+import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress } from './jumplog'
 
 const STATUS_ID = 'needs-you'
 const AUTO_ID = 'auto-next'
@@ -136,6 +137,10 @@ export type Deps = {
   schedule?: Schedule
   /** `~/.orca-next-agent/config.json`. Defaults to an in-memory file holding the defaults. */
   configFiles?: ConfigFiles
+  /** `~/.orca-next-agent/jumps.jsonl`. Defaults to an in-memory log. */
+  jumpLog?: JumpLog
+  /** A second "jump to next" press inside this many ms is ignored. Defaults to 400; tests that press back to back pass 0. */
+  duplicatePressMs?: number
 }
 
 export type Worker = { activate: (orca: OrcaWorkerApi) => void; deactivate: () => void }
@@ -144,6 +149,7 @@ export const makeWorker = (deps: Deps): Worker => {
   let stop: () => void = () => undefined
   const schedule = deps.schedule ?? realSchedule
   const configFiles = deps.configFiles ?? memoryConfigFiles().files
+  const jumpLog = deps.jumpLog ?? memoryJumpLog().log
   const activate = (orca: OrcaWorkerApi): void => {
     let queue: Queue = new Map()
     let lastKey: string | null = null
@@ -155,6 +161,8 @@ export const makeWorker = (deps: Deps): Worker => {
     let armed: Armed | null = null
     let cancelTimer: (() => void) | null = null
     let lastJumpAt = Number.NEGATIVE_INFINITY
+    /** The last "jump to next" press, to drop a second one that follows within 400 ms. */
+    let lastPress: LastPress | null = null
     /** What open panels last heard, so an unchanged line is not posted again. */
     let posted = ''
     /** Agents whose terminal closed while they waited (`resume`), and what open panels last heard of them. */
@@ -631,9 +639,17 @@ export const makeWorker = (deps: Deps): Worker => {
       await refreshStatusBar()
     }
 
-    /** Jumps, then arms the new pane when auto jump is on. */
-    const jumpTo = async (target: Waiting): Promise<string> => {
+    const writeJump = (record: Parameters<JumpLog['append']>[0]): void => {
+      const error = jumpLog.append(record)
+      if (error) orca.log(`jump log: write failed (${error})`)
+    }
+
+    /** Jumps, then arms the new pane when auto jump is on. Every jump names its source in the log and the jump log. */
+    const jumpTo = async (target: Waiting, source: JumpSource): Promise<string> => {
       const key = entryKey(target)
+      const from = lastKey
+      orca.log(`jump: ${source} ${from ?? '-'} -> ${key}`)
+      writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, queue: line().size })
       lastKey = key
       lastJumpAt = deps.now()
       stopTimer()
@@ -687,7 +703,7 @@ export const makeWorker = (deps: Deps): Worker => {
         return
       }
       orca.log(`auto: jump from ${owner.key} to ${entryKey(target)}`)
-      await jumpTo(target)
+      await jumpTo(target, 'auto')
       await refreshAutoItem(true)
     }
 
@@ -742,7 +758,15 @@ export const makeWorker = (deps: Deps): Worker => {
       else if (focus.kind === 'disarm') disarm(focus.reason)
     })
 
-    const runNext = async (): Promise<string> => {
+    const runNext = async (source: JumpSource): Promise<string> => {
+      const pressedAt = deps.now()
+      if (lastPress && isDuplicatePress(lastPress, pressedAt, deps.duplicatePressMs)) {
+        const afterMs = pressedAt - lastPress.at
+        orca.log(`next: duplicate press ignored (${source}, ${afterMs} ms after ${lastPress.source})`)
+        writeJump({ ts: pressedAt, source, event: 'duplicate', from: lastKey, to: null, queue: line().size, afterMs, previous: lastPress.source })
+        return `Second press within ${afterMs} ms ignored`
+      }
+      lastPress = { at: pressedAt, source }
       await prepareQueue()
       const now = Date.now()
       orca.log(
@@ -750,7 +774,7 @@ export const makeWorker = (deps: Deps): Worker => {
       )
       const target = pickNext(line(), lastKey, holds.pinned)
       if (!target) return 'No agent needs you right now'
-      return jumpTo(target)
+      return jumpTo(target, source)
     }
 
     const hold = (key: string, action: HoldAction): { ok: boolean; message: string } => {
@@ -885,11 +909,11 @@ export const makeWorker = (deps: Deps): Worker => {
         return { ok: false, message: `Could not type into ${target.label} (${errorText(error)})` }
       }
     })
-    orca.panels.handle('queue.next', async () => ({ message: await runNext() }))
+    orca.panels.handle('queue.next', async () => ({ message: await runNext('panel-next') }))
     orca.panels.handle('queue.jump', async ({ key }) => {
       await prepareQueue()
       const target = queue.get(key)
-      return { message: target ? await jumpTo(target) : 'That agent no longer needs you' }
+      return { message: target ? await jumpTo(target, 'panel-jump') : 'That agent no longer needs you' }
     })
     orca.panels.handle('stalled.get', () => {
       postStalled()
@@ -964,9 +988,9 @@ export const makeWorker = (deps: Deps): Worker => {
       return next(event)
     })
 
-    orca.commands.register('next', runNext)
+    orca.commands.register('next', () => runNext('palette'))
     orca.commands.register('toggle-auto', runToggleAuto)
-    orca.commands.register('next-key', keyOnly('next-key', runNext))
+    orca.commands.register('next-key', keyOnly('next-key', () => runNext('key')))
     orca.commands.register('toggle-auto-key', keyOnly('toggle-auto-key', runToggleAuto))
 
     // Also hears the switch in Orca Settings.
@@ -982,6 +1006,7 @@ export const makeWorker = (deps: Deps): Worker => {
     })
 
     orca.log(`config: ${configFiles.describe}`)
+    orca.log(`jump log: ${jumpLog.describe}`)
     loadConfig()
     const stopWatch = configFiles.watch(() => {
       loadConfig()
@@ -1033,7 +1058,8 @@ const worker = makeWorker({
   remote: remoteHosts,
   pollMs: POLL_MS,
   now: Date.now,
-  configFiles: nodeConfigFiles()
+  configFiles: nodeConfigFiles(),
+  jumpLog: nodeJumpLog()
 })
 
 export default worker.activate

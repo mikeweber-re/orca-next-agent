@@ -485,6 +485,17 @@ press and on every 5 s poll.
 answers the panel's `stalled.get`, `stalled.resume` and `stalled.dismiss`, and posts
 `stalled.changed`.
 
+## Jump log
+
+Every jump writes one JSON line to `~/.orca-next-agent/jumps.jsonl` (next to config.json):
+`{ts, source, event, from, to, title, state, queue}`. `source` says what asked for it: `key`
+(the shortcut), `palette` (the `next` command, which the palette and the needs-you status bar item
+share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or `auto`. A second
+"jump to next" press within 400 ms of the last one, from any source, is ignored and written as
+`event: "duplicate"` with `afterMs` and the `previous` source; a card's Jump and auto jumps never
+count as duplicates. The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
+`jump: <source> <from> -> <to>` line, but keeps only about 200 lines.
+
 ## Develop
 
 ```sh

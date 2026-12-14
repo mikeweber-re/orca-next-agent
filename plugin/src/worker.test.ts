@@ -7,6 +7,7 @@ import type { PanelRow } from './protocol'
 import type { RemoteHosts, RevealResult } from './reveal'
 import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type StatusEvent } from './queue'
 import type { PanelLine } from './protocol'
+import { memoryJumpLog } from './jumplog'
 
 /** The fields of a statusBar.update call these tests read. */
 type StatusUpdate = { id: string; text?: string; visible?: boolean }
@@ -100,7 +101,8 @@ const fakeReveal = (answer: RevealResult) => {
     preloadReveal: async () => null,
     remote: noPairedHosts,
     pollMs: 0,
-    now: Date.now
+    now: Date.now,
+    duplicatePressMs: 0
   })
   const main = { default: worker.activate, deactivate: worker.deactivate }
   return { calls, main }
@@ -298,6 +300,7 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
     remote: noPairedHosts,
     pollMs: 0,
     now: () => now,
+    duplicatePressMs: 0,
     schedule: (fn, ms) => {
       const timer = { fn, at: now + ms }
       timers.push(timer)
@@ -445,7 +448,7 @@ test('a wait that ends is stored under the day it ended; stats.enabled false sto
 test('a waiting agent whose terminal closes becomes stalled, leaves the line, and resumes through agent.resume', async () => {
   const file = memoryConfigFiles()
   let now = 1_000
-  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: () => now, configFiles: file.files })
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: () => now, configFiles: file.files, duplicatePressMs: 0 })
   let terminals = [{ id: 'term_old' }, { id: 'term_live' }]
   let started = true
   const host = mockHost({
@@ -844,4 +847,46 @@ test('feed: a call a deny rule refused goes straight to Resolved; one an approve
   )
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
+})
+
+test('jump log: every jump names its source; a second press of "next" inside 400 ms is ignored and logged', async () => {
+  let now = 10_000
+  const jumps = memoryJumpLog()
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: () => now, jumpLog: jumps.log })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'waiting', receivedAt: 4 })
+
+  assert.equal(await worker.command('next-key'), 'Jumped to old (waiting)')
+  now += 180
+  // The same key seen again (a second window), or a status bar click right after: no second jump.
+  assert.equal(await worker.command('next-key'), 'Second press within 180 ms ignored')
+  now += 100
+  assert.equal(await worker.command('next'), 'Second press within 280 ms ignored')
+  assert.ok(worker.logs.includes('next: duplicate press ignored (key, 180 ms after key)'))
+  assert.ok(worker.logs.includes('next: duplicate press ignored (palette, 280 ms after key)'))
+
+  now += 400
+  assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
+  now += 1_000
+  assert.deepEqual(await worker.request('queue.next'), { message: 'Jumped to old (waiting)' })
+  // A Jump on one card is never a duplicate, however soon it follows.
+  now += 10
+  assert.deepEqual(await worker.request('queue.jump', { key: 'term_live' }), { message: 'Jumped to live (waiting)' })
+  assert.ok(worker.logs.includes('jump: key - -> term_old'))
+  assert.ok(worker.logs.includes('jump: panel-jump term_old -> term_live'))
+
+  assert.deepEqual(
+    jumps.records.map((r) => [r.event, r.source, r.from, r.to]),
+    [
+      ['jump', 'key', null, 'term_old'],
+      ['duplicate', 'key', 'term_old', null],
+      ['duplicate', 'palette', 'term_old', null],
+      ['jump', 'palette', 'term_old', 'term_live'],
+      ['jump', 'panel-next', 'term_live', 'term_old'],
+      ['jump', 'panel-jump', 'term_old', 'term_live']
+    ]
+  )
+  assert.deepEqual(jumps.records[0], { ts: 10_000, source: 'key', event: 'jump', from: null, to: 'term_old', title: 'old', state: 'waiting', queue: 2 })
+  assert.deepEqual(jumps.records[1], { ts: 10_180, source: 'key', event: 'duplicate', from: 'term_old', to: null, queue: 2, afterMs: 180, previous: 'key' })
 })

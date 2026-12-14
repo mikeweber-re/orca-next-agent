@@ -133,7 +133,8 @@ const fakeHosts = () => {
     preloadReveal: async () => null,
     remote,
     pollMs: 0,
-    now: () => state.clock
+    now: () => state.clock,
+    duplicatePressMs: 0
   })
   return { state, localReveals, main: { default: worker.activate, deactivate: worker.deactivate } }
 }

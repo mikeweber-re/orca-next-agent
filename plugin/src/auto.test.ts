@@ -145,6 +145,7 @@ test('answering the armed pane jumps to the next waiting one after the debounce'
   await setup.timers.fire()
   assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
   assert.ok(worker.logs.includes('auto: jump from term_a to term_b'))
+  assert.ok(worker.logs.includes('jump: auto term_a -> term_b'))
   // The new pane is armed: answering it with no one else waiting lets go and says so.
   await status(worker, 'b', 'working', 40)
   setup.clock.now += 5_000
