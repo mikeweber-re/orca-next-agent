@@ -348,7 +348,7 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.panels.post('queue.changed', payload)
     }
 
-    // ponytail: expiry runs on each refresh and poll, not on its own timer; an entry can outlive keepMinutes by one quiet spell.
+    // NOTE: expiry runs on each refresh and poll, not on its own timer; an entry can outlive keepMinutes by one quiet spell.
     const postStalled = (): void => {
       stalled = expire(stalled, deps.now(), config.resume.keepMinutes)
       if (!config.panel.enabled) return

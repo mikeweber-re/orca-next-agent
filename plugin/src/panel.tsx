@@ -45,7 +45,7 @@ const note = atom<string | null>(null)
 /** Today's waits, summed; null until read. */
 const today = atom<DayStats | null>(null)
 
-// ponytail: reads on a storage change only, so just after midnight "Today" shows yesterday until the next wait ends.
+// NOTE: reads on a storage change only, so just after midnight "Today" shows yesterday until the next wait ends.
 const loadToday = async (): Promise<void> => {
   const now = Date.now()
   set(today, aggregate(parseWaits(await storage.get(storageKey(now))), dayOf(now)))

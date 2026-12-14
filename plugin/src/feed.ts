@@ -126,6 +126,6 @@ export type Departure = {
   readonly focused: boolean
 }
 
-// ponytail: "terminal" vs "self" goes by whether its workspace was focused; Orca does not say who typed.
+// NOTE: "terminal" vs "self" goes by whether its workspace was focused; Orca does not say who typed.
 export const resolutionOf = ({ answered, closed, focused }: Departure, now: number): Resolution =>
   answered && now - answered.at <= ANSWER_WINDOW_MS ? answered.kind : closed ? 'closed' : focused ? 'terminal' : 'self'
