@@ -2,6 +2,7 @@
 // cover it without a DOM. src/html/panel.ts puts the string on screen and runs the actions.
 import type { PanelLine, PanelRow } from '../protocol'
 import { NO_PANES, type PaneLists, type PaneRow } from '../panes'
+import { withKey, type KeyHints } from '../keys'
 
 export type ViewState = {
   /** null until the worker first answers. */
@@ -9,10 +10,12 @@ export type ViewState = {
   readonly panes: PaneLists
   /** What the last action said when it did not simply work. */
   readonly note: string | null
+  /** This machine's shortcut names, as the worker sends them; null while the shortcuts are off or unknown. */
+  readonly keys: KeyHints | null
   readonly now: number
 }
 
-export const INITIAL_VIEW: ViewState = { line: null, panes: NO_PANES, note: null, now: 0 }
+export const INITIAL_VIEW: ViewState = { line: null, panes: NO_PANES, note: null, keys: null, now: 0 }
 
 /** What a press asks the worker to do. */
 export type Action =
@@ -83,12 +86,12 @@ const section = (id: string, label: string, count: number, rows: string, empty: 
 </section>`
 
 /** The whole panel as one HTML string. */
-export const renderPanel = ({ line, panes, note, now }: ViewState): string => {
+export const renderPanel = ({ line, panes, note, keys, now }: ViewState): string => {
   if (line === null) return `<div class="na-root"><p class="na-empty">Loading…</p></div>`
   const needs = line.rows
   const bar = `<header class="na-bar">
   <span class="na-brand">NEXT AGENT</span>
-  <button class="na-next" data-act="next"${needs.length === 0 ? ' disabled' : ''}>Jump to next</button>
+  <button class="na-next" data-act="next" title="${esc(withKey('Jump to next', keys?.next))}"${needs.length === 0 ? ' disabled' : ''}>Jump to next</button>
 </header>`
   const warn = note ? `<div class="na-note" role="status"><span>${esc(note)}</span><button data-act="dismiss" aria-label="Dismiss">×</button></div>` : ''
   return `<div class="na-root">${bar}${warn}

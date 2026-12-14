@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {
@@ -172,7 +172,7 @@
       {
         "key": "autoNext",
         "title": "Auto jump",
-        "description": "After you answer, jump to the next agent. Toggle: Ctrl+Shift+Alt+U or the Auto item.",
+        "description": "After you answer, jump to the next agent. Toggle: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U, or the Auto item.",
         "type": "boolean",
         "default": false
       },
@@ -186,7 +186,7 @@
       {
         "key": "shortcuts",
         "title": "Keyboard shortcuts",
-        "description": "Ctrl+Shift+U (Cmd+Shift+U): next agent. Ctrl+Shift+Alt+U (Cmd+Shift+Alt+U): auto jump. To free the keys, clear them in Orca.",
+        "description": "Next agent: Cmd+Shift+U (Mac) / Ctrl+Shift+U. Auto jump: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U. To free the keys, clear them in Orca.",
         "type": "boolean",
         "default": true
       },

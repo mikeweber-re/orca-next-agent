@@ -35,6 +35,7 @@ import {
 import { DEFAULT_CONFIG, GROUP_BY, type AnswerButton, type Config, type GroupBy, type TypedAnswer } from './config'
 import { kindOf, RESOLUTION_LABEL, type Feed, type FeedItem, type PanelAnswerKind, type ResolvedItem } from './feed'
 import { groupRows } from './grouping'
+import { withKey, type KeyHints } from './keys'
 import type { AutoApprovedRow, HoldAction, PanelLine, PanelRow, SnoozedRow, StalledRow } from './protocol'
 import { aggregate, dayOf, formatDuration, parseWaits, storageKey, type DayStats } from './stats'
 
@@ -43,6 +44,8 @@ const line = atom<PanelLine | null>(null)
 /** Agents whose terminal closed while they waited. */
 const stalled = atom<readonly StalledRow[]>([])
 const auto = atom(false)
+/** This machine's shortcut names (Cmd on macOS, Ctrl elsewhere); null while the shortcuts are off or unknown. */
+const keys = atom<KeyHints | null>(null)
 /** `~/.orca-next-agent/config.json`; the defaults until the worker answers. */
 const config = atom<Config>(DEFAULT_CONFIG)
 /** What the last action did, when it did not simply work. Cleared by the next one that works, or Dismiss. */
@@ -100,6 +103,7 @@ export function setup(ctx: PanelContext): void {
     plugin.on('config.changed', (next) => set(config, next)),
     plugin.on('stalled.changed', (payload) => set(stalled, payload.stalled)),
     plugin.on('feed.changed', (next) => set(feed, next)),
+    plugin.on('keys.changed', (payload) => set(keys, payload.keys)),
     settings.onDidChange(({ key }) => void (key === 'autoNext' && loadAuto())),
     storage.onDidChange(({ key }) => void (key === storageKey(Date.now()) && loadToday()))
   )
@@ -107,6 +111,7 @@ export function setup(ctx: PanelContext): void {
   void plugin.request('stalled.get').then((answer) => set(stalled, answer.stalled))
   void plugin.request('config.get').then((next) => set(config, next))
   void plugin.request('feed.get').then((next) => set(feed, next))
+  void plugin.request('keys.get').then((payload) => set(keys, payload.keys))
   void loadAuto()
   void loadToday()
 }
@@ -512,7 +517,7 @@ export default function Panel() {
     <Stack gap="sm">
       <Row gap="sm" align="center" wrap>
         <Toolbar label="Next Agent controls" gap="sm">
-          <Button size="md" tone="accent" variant="solid" icon="next" disabled={!list?.length} onPress={() => plugin.request('queue.next').then(showResult)}>
+          <Button size="md" tone="accent" variant="solid" icon="next" disabled={!list?.length} tooltip={withKey('Jump to next', read(keys)?.next)} onPress={() => plugin.request('queue.next').then(showResult)}>
             Jump to next
           </Button>
           <Switch label="Auto" checked={read(auto)} onChange={(on) => void settings.set('autoNext', on)} />

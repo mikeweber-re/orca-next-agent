@@ -37,6 +37,7 @@ import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } f
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 import { countRest, formItem, statusItems } from './statusbar'
+import { keyHints, keyPlatform, type KeyHints } from './keys'
 import { mergePaneState, toPaneLists, type PaneLists, type PaneState } from './panes'
 import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
@@ -170,6 +171,8 @@ export type Deps = {
   orcaCli?: OrcaCli
   /** A second "jump to next" press inside this many ms is ignored. Defaults to 400; tests that press back to back pass 0. */
   duplicatePressMs?: number
+  /** `process.platform`, read once for the key names the hints show. Tests pass 'darwin' or 'linux'. */
+  platform?: string
 }
 
 /** A form that passed every check: its picks and where it was asked. */
@@ -192,6 +195,9 @@ export const makeWorker = (deps: Deps): Worker => {
   const jumpLog = deps.jumpLog ?? memoryJumpLog().log
   const formLog = deps.formLog ?? memoryFormLog().log
   const orcaCli: OrcaCli = deps.orcaCli ?? (async () => ({ ok: false, error: 'no orca CLI in this worker' }))
+  const hints = keyHints(keyPlatform(deps.platform ?? process.platform))
+  /** This machine's key names while the shortcuts work, else null: hints name keys only then. */
+  const shownKeys = async (orca: OrcaWorkerApi): Promise<KeyHints | null> => ((await readShortcuts(orca)) ? hints : null)
   const activate = (orca: OrcaWorkerApi): void => {
     let queue: Queue = new Map()
     let lastKey: string | null = null
@@ -522,7 +528,7 @@ export const makeWorker = (deps: Deps): Worker => {
           ...rest
         },
         autoOn,
-        keys: await readShortcuts(orca),
+        keys: await shownKeys(orca),
         show: config.statusBar,
         now: deps.now()
       })
@@ -1096,6 +1102,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.panels.handle('config.get', () => config)
+    orca.panels.handle('keys.get', async () => ({ keys: await shownKeys(orca) }))
     orca.panels.handle('feed.get', () => {
       if (config.panel.enabled && config.feed.enabled) stepAndPostFeed(panelLine())
       return feed
@@ -1587,6 +1594,9 @@ export const makeWorker = (deps: Deps): Worker => {
       if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (whenIdle ? undefined : stopIdleChecks()))
       // Tooltips name the keys only while they work.
       if (key === 'shortcuts') {
+        void shownKeys(orca)
+          .then((keys) => (config.panel.enabled ? orca.panels.post('keys.changed', { keys }) : undefined))
+          .catch((error: unknown) => orca.log(`key hint post failed (${errorText(error)})`))
         void readAutoNext(orca)
           .then((on) => refreshAutoItem(on))
           .then(refreshStatusBar)

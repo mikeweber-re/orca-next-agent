@@ -2,6 +2,7 @@
 // an icon with a short text; the hover carries the detail (who, how many per provider). Pure: the
 // worker sends what `statusItems` and `formItem` answer to `statusBar.update`.
 import type { AgentState } from './queue'
+import { withKey, type KeyHints } from './keys'
 
 export const AUTO_ID = 'auto-next'
 export const NEEDS_ID = 'needs-you'
@@ -41,8 +42,8 @@ export type Counts = {
 export type StatusInput = {
   readonly counts: Counts
   readonly autoOn: boolean
-  /** The keyboard shortcuts work: tooltips name them only then. */
-  readonly keys: boolean
+  /** This machine's key names while the shortcuts work (see src/keys.ts); null when they are off, and tooltips name none. */
+  readonly keys: KeyHints | null
   /** Which items config.json shows. */
   readonly show: { readonly needsYou: boolean; readonly autoJump: boolean; readonly working: boolean; readonly idle: boolean }
   readonly now: number
@@ -91,7 +92,7 @@ export const byProvider = (panes: readonly Named[]): string => {
 }
 
 const toggleTip = (what: string, on: boolean, key: string | null): string =>
-  `${what} ${on ? 'on. Click to stop' : 'off. Click to start'}${key ? ` (${key})` : ''}`
+  withKey(`${what} ${on ? 'on. Click to stop' : 'off. Click to start'}`, key)
 
 /** The three count items, then Auto, in status bar order. A count of 0 hides its item. */
 export const statusItems = ({ counts, autoOn, keys, show, now }: StatusInput): readonly StatusItem[] => {
@@ -99,7 +100,7 @@ export const statusItems = ({ counts, autoOn, keys, show, now }: StatusInput): r
   const nextAge = counts.next ? ` ${age(now - counts.next.since)}` : ''
   // The next one leads, with its wait; the others follow in jump order.
   const needsNames = counts.needsNames.map((n, i) => (i === 0 ? `${clip(oneLine(n), NAME_MAX - nextAge.length)}${nextAge}` : n))
-  const jumpHint = `. Click to jump${keys ? ' (Ctrl+Shift+U)' : ''}`
+  const jumpHint = withKey('. Click to jump', keys?.next)
   const workingHead = `Working ${counts.working.length} (${byProvider(counts.working)}): `
   return [
     {
@@ -131,7 +132,7 @@ export const statusItems = ({ counts, autoOn, keys, show, now }: StatusInput): r
       text: 'Auto',
       icon: autoOn ? 'next' : 'pause',
       tone: autoOn ? 'success' : 'neutral',
-      tooltip: toggleTip('Auto jump', autoOn, keys ? 'Ctrl+Shift+Alt+U' : null),
+      tooltip: toggleTip('Auto jump', autoOn, keys?.toggleAuto ?? null),
       visible: show.autoJump
     }
   ]

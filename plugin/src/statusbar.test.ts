@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
+import { keyHints } from './keys'
 import { age, byProvider, countRest, formItem, nameList, statusItems, TOOLTIP_MAX, type Named, type StatusInput } from './statusbar'
 
 const ALL = { needsYou: true, autoJump: true, working: true, idle: true }
@@ -8,7 +9,7 @@ const panes = (n: number, agent: string | null = 'claude', prefix = 'w'): Named[
 const input = (over: Partial<StatusInput> = {}): StatusInput => ({
   counts: { needs: 2, blocked: 0, needsNames: ['REN-3423', 'susan'], next: { title: 'REN-3423', since: 0 }, working: panes(5), idle: panes(3, null, 'i') },
   autoOn: true,
-  keys: true,
+  keys: keyHints('other'),
   show: ALL,
   now: 4 * 60_000,
   ...over
@@ -56,9 +57,16 @@ test('hovers list who: needs you names the next one with its wait, working split
   assert.equal(working.tooltip, 'Working 3 (claude 2, codex 1): beth, cody, REN-1')
   assert.equal(idle.tooltip, 'Idle 1: don')
   assert.equal(auto.tooltip, 'Auto jump on. Click to stop (Ctrl+Shift+Alt+U)')
-  const quiet = statusItems(input({ keys: false, autoOn: false }))
+  const quiet = statusItems(input({ keys: null, autoOn: false }))
   assert.ok(!quiet.some((s) => s.tooltip.includes('Ctrl+')))
   assert.equal(quiet[3].tooltip, 'Auto jump off. Click to start')
+})
+
+test('on macOS the hovers name the Cmd keys and never Ctrl', () => {
+  const [needs, , , auto] = statusItems(input({ keys: keyHints('mac') }))
+  assert.equal(needs.tooltip, 'Needs you 2: REN-3423 4m, susan. Click to jump (Cmd+Shift+U)')
+  assert.equal(auto.tooltip, 'Auto jump on. Click to stop (Cmd+Shift+Alt+U)')
+  assert.ok(statusItems(input({ keys: keyHints('mac') })).every((s) => !s.tooltip.includes('Ctrl')))
 })
 
 test('long lists end in "+N more" and stay one line within 256 chars', () => {

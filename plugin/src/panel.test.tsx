@@ -22,7 +22,7 @@ test('lists the line, jumps on a press, follows posts, and flips auto jump from 
       'queue.next': { message: 'Jumped to a (waiting)' },
       'config.get': DEFAULT_CONFIG,
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -83,7 +83,7 @@ test('a problem shows in a callout at the top with a dismiss button', async () =
       'queue.jump': { message: 'That agent no longer needs you' },
       'config.get': DEFAULT_CONFIG,
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -101,7 +101,7 @@ test('only one card is open: the top one first, then the one picked; closed card
       'queue.get': { rows: [row('a', { preview: 'a asks' }), row('b', { preview: 'b asks', pending: 'Bash `ls`' }), row('c', { preview: 'c asks' })], snoozed: [] },
       'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -144,7 +144,7 @@ test('a long prompt shows in full on Show all and goes back on Show less', async
       'queue.get': { rows: [row('a', { preview: 'line 20', prompt: long }), row('b', { preview: 'short' })], snoozed: [] },
       'config.get': DEFAULT_CONFIG,
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -169,7 +169,7 @@ test('the wait time turns warning once it passes notify.afterMinutes', async () 
       'queue.get': { rows: [row('old', { since: Date.now() - 11 * 60_000 }), row('new', { since: Date.now() - 60_000 })], snoozed: [] },
       'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -183,7 +183,7 @@ test('the wait time turns warning once it passes notify.afterMinutes', async () 
 
 test('a finished turn shows its last message marked finished, unless cleanup is off', async () => {
   const host = mockHost({
-    requests: { 'queue.get': { rows: [row('a', { state: 'done', preview: '⏺ All tests pass.' })], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } }
+    requests: { 'queue.get': { rows: [row('a', { state: 'done', preview: '⏺ All tests pass.' })], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'keys.get': { keys: null }, 'stalled.get': { stalled: [] } }
   })
   const view = await mount(panel, { host })
   await view.settled()
@@ -199,7 +199,7 @@ test('a finished turn shows its last message marked finished, unless cleanup is 
 
 test('a panel turned off in config.json shows only that, and comes back when turned on', async () => {
   const off = { ...DEFAULT_CONFIG, panel: { enabled: false, groupBy: 'workspace' as const } }
-  const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } } })
+  const host = mockHost({ requests: { 'queue.get': { rows: [row('a')], snoozed: [] }, 'config.get': off, 'feed.get': EMPTY_FEED, 'keys.get': { keys: null }, 'stalled.get': { stalled: [] } } })
   const view = await mount(panel, { host })
   await view.settled()
   assert.equal(view.find({ type: 'EmptyState' })?.props.title, 'Next Agent panel is turned off')
@@ -221,7 +221,7 @@ test('pin (a star) and snooze send holds; snoozed agents show under Snoozed with
       'queue.hold': ({ key, action }) => (holds.push(`${action} ${key}`), { ok: true, message: 'done' }),
       'config.get': DEFAULT_CONFIG,
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -264,7 +264,7 @@ test('the open card shows its terminal preview, a refresh re-reads it, and previ
       'preview.refresh': ({ key }) => (refreshed.push(key), { ok: true }),
       'config.get': DEFAULT_CONFIG,
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -298,7 +298,7 @@ test('Today sits in the collapsed More section, sums the waits that ended today,
   const wait = (title: string, duration: number) => ({ title, workspace: 'w', state: 'waiting', start: now - duration, end: now, duration })
   const host = mockHost({
     storage: { [key]: [wait('a', 60_000), wait('b', 180_000), wait('a', 120_000)] },
-    requests: { 'queue.get': { rows: [], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'stalled.get': { stalled: [] } }
+    requests: { 'queue.get': { rows: [], snoozed: [] }, 'config.get': DEFAULT_CONFIG, 'feed.get': EMPTY_FEED, 'keys.get': { keys: null }, 'stalled.get': { stalled: [] } }
   })
   const view = await mount(panel, { host })
   await view.settled()
@@ -333,7 +333,7 @@ test('stalled agents show in a callout at the top with Resume (when the agent is
       'queue.get': { rows: [], snoozed: [] },
       'config.get': DEFAULT_CONFIG,
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [lost('s1', true), lost('s2', false)] },
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [lost('s1', true), lost('s2', false)] },
       'stalled.resume': ({ key }) => (resumed.push(key), { message: `${key} already runs in another pane` }),
       'stalled.dismiss': ({ key }) => ({ stalled: [lost('s1', true), lost('s2', false)].filter((s) => s.key !== key) })
     }
@@ -371,7 +371,7 @@ test('groups the line by workspace with a count each, and the Group by menu unde
       },
       'config.get': grouped('workspace'),
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] },
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] },
       'config.set': ({ patch }) => {
         patches.push(patch)
         return patch.panel?.groupBy === 'project' ? { ok: true, config: grouped('project') } : { ok: false, message: 'config.json is not valid JSON, so it was left alone' }
@@ -416,7 +416,7 @@ test('answer buttons and the reply box type into the open local agent; paired-ho
       'queue.answer': ({ key, text, enter, as }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter}${as ? ` ${as}` : ''}`), { ok: true, message: 'Answered' }),
       'config.get': DEFAULT_CONFIG,
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -477,7 +477,7 @@ test('one list: a local permission card gets Approve and Deny (plus answers they
       'queue.answer': ({ key, text, enter, as }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter} ${as}`), { ok: true, message: 'Answered' }),
       'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
       'feed.get': feed,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -525,7 +525,7 @@ test('Resolved is collapsed at the bottom and holds the history and auto-approve
       'queue.get': { rows: [], snoozed: [], autoApproved: [{ title: 'live', summary: 'Bash `npm test`', answer: 'Yes', at: 9 }] },
       'config.get': DEFAULT_CONFIG,
       'feed.get': feed,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -570,7 +570,7 @@ test('feed.enabled false: no Approve, Deny or Resolved, the answer buttons inste
       'queue.answer': ({ key, text, enter, as }) => (answers.push(`${key} ${JSON.stringify(text)} ${enter} ${as}`), { ok: true, message: 'Answered' }),
       'config.get': { ...DEFAULT_CONFIG, feed: { ...DEFAULT_CONFIG.feed, enabled: false, defaultTab: 'line' as const } },
       'feed.get': feed,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -592,7 +592,7 @@ test('the open card shows the call as a code block, captioned only when a prompt
       'queue.get': { rows: [row('a', { ...call, preview: 'Push it?' })], snoozed: [] },
       'config.get': { ...DEFAULT_CONFIG, panel: { enabled: true, groupBy: 'none' as const } },
       'feed.get': EMPTY_FEED,
-      'stalled.get': { stalled: [] }
+      'keys.get': { keys: null }, 'stalled.get': { stalled: [] }
     }
   })
   const view = await mount(panel, { host })
@@ -604,4 +604,22 @@ test('the open card shows the call as a code block, captioned only when a prompt
   assert.equal(view.find({ text: 'Wants to run' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test('Jump to next names this machine\'s key on hover, follows the shortcuts setting, and names none while off', async () => {
+  const host = mockHost({
+    requests: {
+      'queue.get': { rows: [row('a')], snoozed: [] },
+      'config.get': DEFAULT_CONFIG,
+      'feed.get': EMPTY_FEED,
+      'keys.get': { keys: { next: 'Cmd+Shift+U', toggleAuto: 'Cmd+Shift+Alt+U' } },
+      'stalled.get': { stalled: [] }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.equal(view.find({ text: 'Jump to next' })?.props.tooltip, 'Jump to next (Cmd+Shift+U)')
+  await view.post('keys.changed', { keys: { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U' } })
+  assert.equal(view.find({ text: 'Jump to next' })?.props.tooltip, 'Jump to next (Ctrl+Shift+U)')
+  await view.post('keys.changed', { keys: null })
+  assert.equal(view.find({ text: 'Jump to next' })?.props.tooltip, 'Jump to next')
 })

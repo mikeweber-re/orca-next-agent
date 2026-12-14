@@ -9,10 +9,10 @@ icon with a short text; the hover has the detail.
 
 | Item | Shows | Colour | Hover | Click |
 |---|---|---|---|---|
-| bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked): REN-3423 4m, susan. Click to jump (Ctrl+Shift+U)` | jumps to the next one |
+| bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked): REN-3423 4m, susan. Click to jump (Cmd+Shift+U)` (`Ctrl+Shift+U` off macOS) | jumps to the next one |
 | activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1): beth, cody, REN-1` | nothing |
 | check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1: don` | nothing |
-| Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Ctrl+Shift+Alt+U)` | turns auto jump on or off |
+| Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off |
 | Form | form icon | green on, grey off | `Auto-form on. Click to stop` | turns auto-form on or off |
 
 Hovers list pane names in jump order and end in "+N more" past Orca's 256-character limit. The
@@ -167,11 +167,17 @@ keys land on the same chord on any platform (`Mod+Shift+U` next to `Ctrl+Shift+U
 desktop usually takes for itself. `src/manifest.test.ts` checks both keys per command and that no
 two collide on any platform.
 
+Hints name one key per platform (since 0.8.2): `Cmd` on macOS, `Ctrl` on Linux and Windows. That
+covers the status bar tooltips and the "Jump to next" hover in both panels. The worker reads
+`process.platform` once (`src/keys.ts`) and hands the names to the panels (`keys.get`,
+`keys.changed`). Settings descriptions can't branch, so they name both: "Cmd+Shift+U (Mac) /
+Ctrl+Shift+U". The literal `Ctrl` key still works on a Mac; the hints just don't name it there.
+
 ### Turning the shortcuts off (since 0.3.2)
 
 The `shortcuts` setting ("Keyboard shortcuts" in Orca Settings, under the plugin) is on by
 default. Turn it off and the keys above do nothing. It changes at once, no reload. The palette
-commands and the Auto and bell status bar items keep working, and the status bar tooltips stop naming the
+commands and the Auto and bell status bar items keep working, and the status bar tooltips and panel hovers stop naming the
 keys.
 
 Orca still takes the keys while the setting is off. They do not reach the terminal or other

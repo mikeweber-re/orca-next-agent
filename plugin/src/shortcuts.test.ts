@@ -13,14 +13,15 @@ const noPairedHosts: RemoteHosts = {
 const settle = () => new Promise((r) => setTimeout(r, 20))
 
 /** One agent waiting in workspace w; `settings` is what the plugin's settings hold at start. */
-const setup = async (settings: Record<string, boolean>) => {
+const setup = async (settings: Record<string, boolean>, platform = 'linux') => {
   const reveals: string[] = []
   const worker = makeWorker({
     revealTab: async (terminalId) => (reveals.push(terminalId), { ok: true }),
     preloadReveal: async () => null,
     remote: noPairedHosts,
     pollMs: 0,
-    now: Date.now
+    now: Date.now,
+    platform
   })
   const host = mockHost({
     settings,
@@ -51,6 +52,15 @@ test('with the setting unset the keys jump and toggle auto jump', async () => {
   assert.equal(mounted.host.data().settings.autoNext, true)
   assert.deepEqual(reveals, ['term_a'])
   assert.ok(tooltips(mounted).some((t) => t.includes('Ctrl+Shift+U')))
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U' } })
+  await mounted.deactivate()
+})
+
+test('on macOS the hints name Cmd, never Ctrl', async () => {
+  const { mounted } = await setup({}, 'darwin')
+  assert.ok(tooltips(mounted).some((t) => t.includes('Cmd+Shift+U')))
+  assert.ok(tooltips(mounted).every((t) => !t.includes('Ctrl')))
+  assert.deepEqual(await mounted.request('keys.get'), { keys: { next: 'Cmd+Shift+U', toggleAuto: 'Cmd+Shift+Alt+U' } })
   await mounted.deactivate()
 })
 

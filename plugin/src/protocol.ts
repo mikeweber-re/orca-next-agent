@@ -1,6 +1,7 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
 import type { Config, ConfigPatch } from './config'
 import type { Feed, PanelAnswerKind } from './feed'
+import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
 
 /** One agent in line, as the panel draws it. */
@@ -57,6 +58,9 @@ export type AutoApprovedRow = {
  */
 export type PanelLine = { rows: PanelRow[]; snoozed: SnoozedRow[]; autoApproved?: AutoApprovedRow[] }
 
+/** The key names panels show in their hints; null while the shortcuts are off. */
+export type KeyHintsPayload = { readonly keys: KeyHints | null }
+
 export type HoldAction = 'snooze' | 'unsnooze' | 'pin' | 'unpin'
 
 /** An agent whose terminal closed while it waited (see src/stalled.ts). */
@@ -94,6 +98,8 @@ declare module 'orca' {
     'preview.refresh': { input: { key: string }; output: { ok: boolean } }
     /** The client config in use (`~/.orca-next-agent/config.json` over the defaults). */
     'config.get': { output: Config }
+    /** This machine's shortcut names (Cmd on macOS, Ctrl elsewhere); `keys` null while the `shortcuts` setting is off. */
+    'keys.get': { output: KeyHintsPayload }
     /** Agents whose terminal closed while they waited, newest loss first. */
     'stalled.get': { output: { stalled: StalledRow[] } }
     /** Resumes one with host `agent.resume`; answers what happened. */
@@ -121,5 +127,7 @@ declare module 'orca' {
     'feed.changed': Feed
     /** Posted to every open panel when the working or idle panes change. */
     'panes.changed': PaneLists
+    /** Posted to every open panel when the `shortcuts` setting changes. */
+    'keys.changed': KeyHintsPayload
   }
 }

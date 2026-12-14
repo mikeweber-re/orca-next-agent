@@ -1,6 +1,6 @@
 // The HTML panel (spike, T239): the queue in an isolated frame, drawn by src/html/view.ts and styled
 // by src/html/style.ts. Orca wraps this module in a generated page and gives it the global `orca`.
-import type { PanelLine } from '../protocol'
+import type { KeyHintsPayload, PanelLine } from '../protocol'
 import type { PaneLists } from '../panes'
 import { actionOf, INITIAL_VIEW, renderPanel, runAction, type Bridge, type ViewState } from './view'
 import { PANEL_CSS } from './style'
@@ -39,11 +39,12 @@ root.addEventListener('click', (event) => {
 
 orca.plugin.on('queue.changed', (line: PanelLine) => setView({ line }))
 orca.plugin.on('panes.changed', (panes: PaneLists) => setView({ panes }))
+orca.plugin.on('keys.changed', ({ keys }: KeyHintsPayload) => setView({ keys }))
 
 const load = async (): Promise<void> => {
   try {
-    const [line, panes] = await Promise.all([orca.plugin.request('queue.get'), orca.plugin.request('panes.get')])
-    setView({ line, panes })
+    const [line, panes, { keys }] = await Promise.all([orca.plugin.request('queue.get'), orca.plugin.request('panes.get'), orca.plugin.request('keys.get')])
+    setView({ line, panes, keys })
   } catch (error) {
     setView({ line: { rows: [], snoozed: [] }, note: `Could not reach the worker (${error instanceof Error ? error.message : String(error)})` })
   }

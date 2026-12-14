@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 import type { PanelLine } from '../protocol'
 import { actionOf, ago, esc, renderPanel, runAction, type Bridge } from './view'
+import { keyHints } from '../keys'
 import { PANEL_CSS } from './style'
 
 const line: PanelLine = {
@@ -25,11 +26,11 @@ test('ago reads seconds, minutes, hours and days', () => {
 })
 
 test('loading shows until the worker answers', () => {
-  assert.ok(renderPanel({ line: null, panes, note: null, now: 0 }).includes('Loading'))
+  assert.ok(renderPanel({ line: null, panes, note: null, keys: null, now: 0 }).includes('Loading'))
 })
 
 test('three sections with counts; one Jump per row; only the top row is the filled next button', () => {
-  const html = renderPanel({ line, panes, note: null, now: 240_000 })
+  const html = renderPanel({ line, panes, note: null, keys: null, now: 240_000 })
   for (const [section, count] of [['needs', 2], ['working', 1], ['idle', 1]] as const) {
     assert.match(html, new RegExp(`data-section="${section}">\\s*<h2 class="na-head"><span>[^<]+</span><span class="na-count">${count}</span>`))
   }
@@ -43,7 +44,7 @@ test('three sections with counts; one Jump per row; only the top row is the fill
 })
 
 test('worker text is escaped, the hover card carries the pending call, pins show', () => {
-  const html = renderPanel({ line, panes, note: 'Orca <did not> move', now: 0 })
+  const html = renderPanel({ line, panes, note: 'Orca <did not> move', keys: null, now: 0 })
   assert.ok(!html.includes('<susan>'))
   assert.ok(html.includes('REN-1 &lt;susan&gt;'))
   assert.ok(html.includes('<div class="na-card" role="tooltip">'))
@@ -53,9 +54,16 @@ test('worker text is escaped, the hover card carries the pending call, pins show
 })
 
 test('nobody waiting: empty lines and a disabled next button', () => {
-  const html = renderPanel({ line: { rows: [], snoozed: [] }, panes: { working: [], idle: [] }, note: null, now: 0 })
+  const html = renderPanel({ line: { rows: [], snoozed: [] }, panes: { working: [], idle: [] }, note: null, keys: null, now: 0 })
   assert.ok(html.includes('No agent needs you'))
-  assert.ok(html.includes('data-act="next" disabled'))
+  assert.match(html, /data-act="next"[^>]* disabled>/)
+})
+
+test('the next button names this machine\'s key on hover, and none while the keys are off', () => {
+  const view = { line: { rows: [], snoozed: [] }, panes: { working: [], idle: [] }, note: null, now: 0 }
+  assert.ok(renderPanel({ ...view, keys: keyHints('mac') }).includes('title="Jump to next (Cmd+Shift+U)"'))
+  assert.ok(renderPanel({ ...view, keys: keyHints('other') }).includes('title="Jump to next (Ctrl+Shift+U)"'))
+  assert.ok(renderPanel({ ...view, keys: null }).includes('title="Jump to next"'))
 })
 
 test('actionOf reads the data attributes a press lands on', () => {
