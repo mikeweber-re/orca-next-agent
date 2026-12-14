@@ -109,3 +109,53 @@ export const onFocus = (
   }
   return { kind: 'keep' }
 }
+
+// Idle pickup (setting `autoJumpWhenIdle`, off by default). Auto jump only moves on from the armed
+// pane, so with nothing armed a new waiting agent just raised the badge. Idle pickup jumps to it when
+// you look idle. Orca has no keystroke or mouse signal, so "idle" is a guess from what it does report:
+// no focus move (`workspace.changed`) for a while, and nothing in the focused workspace working or
+// asking. It can still jump while you read or type in a plain shell or editor tab; Orca can't see that.
+
+/** No `workspace.changed` for this long before an idle pickup. */
+export const IDLE_QUIET_MS = 20_000
+/** No idle pickup within this long of the last jump (manual, auto or idle). */
+export const IDLE_COOLDOWN_MS = 60_000
+/** The new pane must still wait this long after it started: skips flickers and forms auto-form answers. */
+export const IDLE_DEBOUNCE_MS = 2_000
+
+export const isAsking = (state: AgentState): boolean => ASKING.has(state)
+
+export type IdleInput = {
+  readonly on: boolean
+  readonly whenIdle: boolean
+  readonly armed: Armed | null
+  readonly now: number
+  readonly lastJumpAt: number
+  /** The last `workspace.changed`. */
+  readonly lastFocusAt: number
+  /** Each pane's state in the workspace you have in front of you (the main window's). */
+  readonly focusedStates: readonly AgentState[]
+  /** The new pane is still in line, asking and not snoozed. */
+  readonly stillWaiting: boolean
+}
+
+export type IdlePickup = { kind: 'go'; quietMs: number } | { kind: 'skip'; reason: string }
+
+const seconds = (ms: number): number => Math.round(ms / 1000)
+
+export const decideIdlePickup = (input: IdleInput): IdlePickup => {
+  const { now } = input
+  const skip = (reason: string): IdlePickup => ({ kind: 'skip', reason })
+  if (!input.on) return skip('auto jump is off')
+  if (!input.whenIdle) return skip('idle pickup is off')
+  // A stale armed pane is as good as let go; the jump arms the new one.
+  if (input.armed !== null && !isStale(input.armed, now)) return skip(`${input.armed.key} is armed`)
+  if (!input.stillWaiting) return skip('it no longer waits')
+  const quietMs = now - input.lastFocusAt
+  if (quietMs < IDLE_QUIET_MS) return skip(`you moved ${seconds(quietMs)} s ago`)
+  const sinceJump = now - input.lastJumpAt
+  if (sinceJump < IDLE_COOLDOWN_MS) return skip(`last jump ${seconds(sinceJump)} s ago`)
+  if (input.focusedStates.includes('working')) return skip('a pane in front of you is working')
+  if (input.focusedStates.some(isAsking)) return skip('a pane in front of you is asking')
+  return { kind: 'go', quietMs }
+}

@@ -1,5 +1,6 @@
-// The jump log: one JSON line per jump in `~/.orca-next-agent/jumps.jsonl`, so a jump can be traced
-// to what asked for it long after `orca plugin logs` (about 200 lines) has dropped it.
+// The jump log: one JSON line per jump (and per auto jump or auto-form toggle) in
+// `~/.orca-next-agent/jumps.jsonl`, so a jump or a toggle can be traced to what asked for it long
+// after `orca plugin logs` (about 200 lines) has dropped it.
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +11,7 @@ import { CONFIG_DIR_NAME } from './config-files'
  * What asked for a jump. `palette` is the `next` command, which the palette and the needs-you
  * status bar item share (Orca runs the same command for both, so they can't be told apart).
  */
-export type JumpSource = 'key' | 'palette' | 'panel-next' | 'panel-jump' | 'auto'
+export type JumpSource = 'key' | 'palette' | 'panel-next' | 'panel-jump' | 'auto' | 'idle'
 
 /** Presses of "jump to next" closer together than this are one press seen twice. */
 export const DUPLICATE_PRESS_MS = 400
@@ -32,6 +33,23 @@ export type JumpRecord = {
   readonly previous?: JumpSource
 }
 
+/**
+ * What turned auto jump or auto-form on or off. `palette` covers the status bar item too: Orca runs
+ * the same command for both and tells the handler nothing about where the click came from.
+ * `settings`: the switch in Orca Settings (any change the plugin did not make itself).
+ */
+export type ToggleSource = 'key' | 'palette' | 'settings'
+
+export type ToggleRecord = {
+  readonly ts: number
+  readonly event: 'toggle'
+  readonly feature: 'auto-jump' | 'auto-form'
+  readonly on: boolean
+  readonly source: ToggleSource
+}
+
+export type LogRecord = JumpRecord | ToggleRecord
+
 export type LastPress = { readonly at: number; readonly source: JumpSource }
 
 /**
@@ -45,7 +63,7 @@ export const isDuplicatePress = (last: LastPress | null, now: number, windowMs: 
 export type JumpLog = {
   readonly describe: string
   /** Appends one line; answers the error text, or null. Never throws: a log that can't be written must not stop a jump. */
-  append: (record: JumpRecord) => string | null
+  append: (record: LogRecord) => string | null
 }
 
 const FILE = 'jumps.jsonl'
@@ -80,7 +98,7 @@ export const nodeJumpLog = (dir: string = join(homedir(), CONFIG_DIR_NAME)): Jum
 
 /** An in-memory log for tests. */
 export const memoryJumpLog = () => {
-  const records: JumpRecord[] = []
+  const records: LogRecord[] = []
   const log: JumpLog = { describe: 'memory', append: (record) => (records.push(record), null) }
   return { log, records }
 }

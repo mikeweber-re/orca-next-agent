@@ -25,7 +25,7 @@ import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab
 import type { AutoApprovedRow, HoldAction, PanelLine, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
-import { arm, decideFire, DEBOUNCE_MS, isArmedLocal, isStale, onFocus, step, type Armed } from './auto'
+import { arm, decideFire, decideIdlePickup, DEBOUNCE_MS, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, type Armed } from './auto'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, patchConfigText, type Config } from './config'
 import { hasMiss, namesFor, needsProjectList, toNames, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
@@ -37,7 +37,7 @@ import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } f
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 import { countRest, statusItems } from './statusbar'
-import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress } from './jumplog'
+import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type RateState } from './autoform'
 
@@ -116,6 +116,12 @@ const readIncludeDone = async (orca: OrcaWorkerApi): Promise<boolean> =>
 
 const readAutoNext = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoNext === true
 
+/** Idle pickup (src/auto.ts): off unless turned on, and only while auto jump is on. */
+const readIdlePickup = async (orca: OrcaWorkerApi): Promise<{ on: boolean; whenIdle: boolean }> => {
+  const settings = await orca.settings.get()
+  return { on: settings.autoNext === true, whenIdle: settings.autoJumpWhenIdle === true }
+}
+
 /** Off unless turned on (src/autoform.ts). */
 const readAutoForm = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoForm === true
 
@@ -123,6 +129,12 @@ const readAutoForm = async (orca: OrcaWorkerApi): Promise<boolean> => (await orc
 export const shortcutsOn = (settings: Readonly<Record<string, unknown>>): boolean => settings.shortcuts !== false
 
 const readShortcuts = async (orca: OrcaWorkerApi): Promise<boolean> => shortcutsOn(await orca.settings.get())
+
+const TOGGLE_SOURCE_TEXT: Readonly<Record<ToggleSource, string>> = {
+  key: 'key',
+  palette: 'palette or status bar',
+  settings: 'Orca Settings'
+}
 
 /** Runs `fn` once after `ms`; the returned function cancels it. */
 export type Schedule = (fn: () => void, ms: number) => () => void
@@ -171,6 +183,12 @@ export const makeWorker = (deps: Deps): Worker => {
     let armed: Armed | null = null
     let cancelTimer: (() => void) | null = null
     let lastJumpAt = Number.NEGATIVE_INFINITY
+    /** Idle pickup: when the main window last reported a focus move, and the 2 s checks pending per queue key. */
+    let lastFocusAt = Number.NEGATIVE_INFINITY
+    let idleChecks: ReadonlyMap<string, () => void> = new Map()
+    let idling: Promise<void> = Promise.resolve()
+    /** Auto jump and auto-form as the plugin last saw them, so a change made in Orca Settings can be told from its own toggles. */
+    let seenToggles: { 'auto-jump': boolean | null; 'auto-form': boolean | null } = { 'auto-jump': null, 'auto-form': null }
     /** The last "jump to next" press, to drop a second one that follows within 400 ms. */
     let lastPress: LastPress | null = null
     /** Every local pane's last state (working and idle included), for the status bar counts. */
@@ -768,8 +786,62 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const setAutoNext = async (on: boolean): Promise<void> => {
-      if (!on) disarm('auto jump turned off')
+      if (!on) {
+        disarm('auto jump turned off')
+        stopIdleChecks()
+      }
       await refreshAutoItem(on)
+    }
+
+    const stopIdleChecks = (): void => {
+      idleChecks.forEach((cancel) => cancel())
+      idleChecks = new Map()
+    }
+
+    /** The states of the panes in the workspace the main window shows; none when it shows none. */
+    const focusedStates = (): AgentState[] =>
+      focusedWorkspace === null
+        ? []
+        : [...states.values()].filter((s) => s.workspaceId !== null && (listIds.get(s.workspaceId) ?? s.workspaceId) === focusedWorkspace).map((s) => s.state)
+
+    /** A pane just joined the line asking: check again in 2 s whether you look idle, and jump to it if so. */
+    const watchIdle = async (key: string): Promise<void> => {
+      const { on, whenIdle } = await readIdlePickup(orca)
+      if (!on || !whenIdle) return
+      idleChecks.get(key)?.()
+      const cancel = schedule(() => {
+        idleChecks = new Map([...idleChecks].filter(([k]) => k !== key))
+        // One at a time: two agents that start waiting together must not both jump.
+        idling = idling.then(() => idlePickup(key)).catch((error: unknown) => orca.log(`auto: idle pickup failed (${errorText(error)})`))
+      }, IDLE_DEBOUNCE_MS)
+      idleChecks = new Map([...idleChecks, [key, cancel]])
+    }
+
+    const idlePickup = async (key: string): Promise<void> => {
+      const settings = await readIdlePickup(orca)
+      const decide = (): ReturnType<typeof decideIdlePickup> => {
+        const target = line().get(key)
+        return decideIdlePickup({
+          ...settings,
+          armed,
+          now: deps.now(),
+          lastJumpAt,
+          lastFocusAt,
+          focusedStates: focusedStates(),
+          stillWaiting: target !== undefined && isAsking(target.state)
+        })
+      }
+      const first = decide()
+      if (first.kind === 'skip') return orca.log(`auto: no idle pickup for ${key} (${first.reason})`)
+      await prepareQueue()
+      // The line and your focus may have moved while the paired hosts were read.
+      const decision = decide()
+      const target = line().get(key)
+      if (decision.kind === 'skip' || !target) return orca.log(`auto: no idle pickup for ${key} (${decision.kind === 'skip' ? decision.reason : 'it left the line'})`)
+      const quiet = Number.isFinite(decision.quietMs) ? `quiet ${Math.round(decision.quietMs / 1000)} s` : 'no focus move seen yet'
+      orca.log(`auto: idle pickup ${key} (focused idle, ${quiet})`)
+      await jumpTo(target, 'idle')
+      await refreshAutoItem(true)
     }
 
     orca.events.on('agent.status.changed', async (event) => {
@@ -781,7 +853,9 @@ export const makeWorker = (deps: Deps): Worker => {
       // A pane that leaves the line for working got its answer: its pending call is no longer waiting.
       // Only that switch counts; a working event while it was not in line may come right after `agent.tool.before`.
       const wasInLine = event.terminalId !== undefined && queue.has(event.terminalId)
+      const lineBefore = new Set(line().keys())
       setQueue(applyEvent(queue, event, await readIncludeDone(orca)))
+      const joined = [...line()].filter(([key, w]) => !lineBefore.has(key) && isAsking(w.state)).map(([key]) => key)
       noteState(event.terminalId ?? event.paneKey, effectiveState(event).state, event.workspaceId ?? null)
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)
       // Status events come from this machine's agents only; paired hosts are polled.
@@ -798,6 +872,7 @@ export const makeWorker = (deps: Deps): Worker => {
         `status ${event.state} main=${event.mainAgent?.state ?? '-'} -> ${effectiveState(event).state} pane=${event.paneKey} terminal=${event.terminalId ?? '-'} queue=${queue.size}`
       )
       if (armed && isArmedLocal(armed, event)) onArmedState(effectiveState(event).state)
+      for (const key of joined) await watchIdle(key)
       await refreshStatusBar()
     })
 
@@ -814,6 +889,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     orca.events.on('workspace.changed', ({ context }) => {
       focusedWorkspace = context?.workspaceId ?? null
+      lastFocusAt = deps.now()
       // A rename or a new branch shows up here.
       void refreshNames()
       if (armed === null) return
@@ -862,11 +938,25 @@ export const makeWorker = (deps: Deps): Worker => {
       return { ok: true, message }
     }
 
-    const runToggleAuto = async (): Promise<string> => {
+    /** Logs a toggle and writes it to the jump log. Called before the setting is written, so the change it causes reads as the plugin's own. */
+    const noteToggle = (feature: ToggleRecord['feature'], on: boolean, source: ToggleSource): void => {
+      seenToggles = { ...seenToggles, [feature]: on }
+      orca.log(`${feature === 'auto-jump' ? 'auto' : 'auto-form'}: turned ${on ? 'on' : 'off'} (${TOGGLE_SOURCE_TEXT[source]})`)
+      writeJump({ ts: deps.now(), event: 'toggle', feature, on, source })
+    }
+
+    /** A setting read at start or after a change: a value the plugin did not set itself came from Orca Settings. */
+    const seeToggle = (feature: ToggleRecord['feature'], on: boolean): void => {
+      const seen = seenToggles[feature]
+      if (seen === null) seenToggles = { ...seenToggles, [feature]: on }
+      else if (seen !== on) noteToggle(feature, on, 'settings')
+    }
+
+    const runToggleAuto = async (source: ToggleSource): Promise<string> => {
       const on = !(await readAutoNext(orca))
+      noteToggle('auto-jump', on, source)
       await orca.settings.set('autoNext', on)
       await setAutoNext(on)
-      orca.log(`auto: turned ${on ? 'on' : 'off'}`)
       return on ? 'Auto jump on: after you answer the agent in front of you, Orca moves to the next one' : 'Auto jump off'
     }
 
@@ -1152,11 +1242,11 @@ export const makeWorker = (deps: Deps): Worker => {
       await refreshAutoFormItem()
     }
 
-    const runToggleAutoForm = async (): Promise<string> => {
+    const runToggleAutoForm = async (source: ToggleSource): Promise<string> => {
       const on = !(await readAutoForm(orca))
+      noteToggle('auto-form', on, source)
       await orca.settings.set('autoForm', on)
       await setAutoForm(on)
-      orca.log(`auto-form: turned ${on ? 'on' : 'off'}`)
       if (!on) return 'Auto-form off'
       return config.autoForm.workspaces.length === 0
         ? 'Auto-form on, but autoForm.workspaces in config.json lists no workspace, so it answers nothing yet'
@@ -1164,15 +1254,17 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.commands.register('next', () => runNext('palette'))
-    orca.commands.register('toggle-auto-form', runToggleAutoForm)
-    orca.commands.register('toggle-auto', runToggleAuto)
+    // Orca runs the same command for a palette pick and a status bar click, so both log as `palette`.
+    orca.commands.register('toggle-auto-form', () => runToggleAutoForm('palette'))
+    orca.commands.register('toggle-auto', () => runToggleAuto('palette'))
     orca.commands.register('next-key', keyOnly('next-key', () => runNext('key')))
-    orca.commands.register('toggle-auto-key', keyOnly('toggle-auto-key', runToggleAuto))
+    orca.commands.register('toggle-auto-key', keyOnly('toggle-auto-key', () => runToggleAuto('key')))
 
     // Also hears the switch in Orca Settings.
     orca.settings.onDidChange(({ key }) => {
-      if (key === 'autoNext') void readAutoNext(orca).then(setAutoNext)
-      if (key === 'autoForm') void readAutoForm(orca).then(setAutoForm)
+      if (key === 'autoNext') void readAutoNext(orca).then((on) => (seeToggle('auto-jump', on), setAutoNext(on)))
+      if (key === 'autoForm') void readAutoForm(orca).then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
+      if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (whenIdle ? undefined : stopIdleChecks()))
       // Tooltips name the keys only while they work.
       if (key === 'shortcuts') {
         void readAutoNext(orca)
@@ -1191,10 +1283,10 @@ export const makeWorker = (deps: Deps): Worker => {
     })
 
     void readAutoNext(orca)
-      .then((on) => refreshAutoItem(on))
+      .then((on) => (seeToggle('auto-jump', on), refreshAutoItem(on)))
       .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
     void readAutoForm(orca)
-      .then(setAutoForm)
+      .then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
       .catch((error: unknown) => orca.log(`auto-form item failed (${errorText(error)})`))
     void refreshStatusBar()
       .then(seedFromHost)
@@ -1217,6 +1309,7 @@ export const makeWorker = (deps: Deps): Worker => {
     stop = () => {
       stopPolls()
       stopTimer()
+      stopIdleChecks()
       stopWatch()
       cancelNotify?.()
       cancelNotify = null

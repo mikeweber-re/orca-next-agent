@@ -215,6 +215,17 @@ goes from asking (`blocked` or `waiting`) to `working` and stays working for 1.5
 jumps to the next agent in line. That switch is the sign you answered it: the plugin API has no
 keystroke or focused-pane event.
 
+### When idle (since 0.7.1)
+
+Off by default: the `autoJumpWhenIdle` switch ("When idle") in Orca Settings, under Auto jump. With
+nothing armed, a new waiting agent only raised the badge. With When idle on (and Auto jump on), an
+agent that starts asking is jumped to if, 2 s later, it still waits and you look idle: no workspace
+switch for 20 s, no pane in the focused workspace working or asking, and no jump in the last 60 s.
+The jump arms it like any other, so the normal chain goes on from there. It logs
+`auto: idle pickup <key> (...)` or `auto: no idle pickup for <key> (<reason>)`, and the jump log
+names it `source: "idle"`. Orca can't see typing or reading in a plain shell or editor tab, or a
+switch in a popped-out window, so it can jump while you do that.
+
 It does nothing when:
 
 - the pane flips back to resting within 1.5 s (a flicker; it stays armed for your real answer);
@@ -512,7 +523,10 @@ Every jump writes one JSON line to `~/.orca-next-agent/jumps.jsonl` (next to con
 share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or `auto`. A second
 "jump to next" press within 400 ms of the last one, from any source, is ignored and written as
 `event: "duplicate"` with `afterMs` and the `previous` source; a card's Jump and auto jumps never
-count as duplicates. The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
+count as duplicates. `idle` is a When idle pickup. Turning auto jump or auto-form on or off also
+writes a line, `{ts, event: "toggle", feature: "auto-jump" | "auto-form", on, source}`, with `source`
+`key`, `palette` (the palette or the status bar item; Orca runs the same command for both and does
+not say which) or `settings` (the switch in Orca Settings). The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
 `jump: <source> <from> -> <to>` line, but keeps only about 200 lines.
 
 ## Develop

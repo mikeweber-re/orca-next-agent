@@ -878,7 +878,7 @@ test('jump log: every jump names its source; a second press of "next" inside 400
   assert.ok(worker.logs.includes('jump: panel-jump term_old -> term_live'))
 
   assert.deepEqual(
-    jumps.records.map((r) => [r.event, r.source, r.from, r.to]),
+    jumps.records.flatMap((r) => (r.event === 'toggle' ? [] : [[r.event, r.source, r.from, r.to]])),
     [
       ['jump', 'key', null, 'term_old'],
       ['duplicate', 'key', 'term_old', null],
