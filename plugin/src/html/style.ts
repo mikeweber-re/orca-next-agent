@@ -71,8 +71,11 @@ p { margin: 0; }
 .na-switch-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--na-line); transition: background 0.15s; }
 .na-switch.is-on { border-color: var(--na-accent); color: var(--na-accent); }
 .na-switch.is-on .na-switch-knob { background: var(--na-accent); }
-@media (max-width: 300px) { .na-brand { display: none; } }
-@media (max-width: 250px) { .na-badge { display: none; } }
+/* Queue bar: title row (brand, gear floats right), then the controls row. Jump to next takes the right edge. */
+.na-bar--stack { flex-direction: column; align-items: stretch; gap: 6px; }
+.na-bar-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.na-bar-controls .na-next { margin-left: auto; }
+@media (max-width: 250px) { .na-bar-controls .na-badge { display: none; } }
 
 .na-note {
   display: flex; gap: 6px; align-items: start; padding: 6px 8px; border-radius: var(--na-radius);

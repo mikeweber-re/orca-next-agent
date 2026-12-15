@@ -46,8 +46,8 @@ Needs you header and waiting dots. The accent and, optionally, every grey come f
 `panel.theme` in config.json (since 0.9.4; see Panel theme); Orca's own theme is untouched. One
 list, top to bottom:
 
-- A bar: the brand, a "N need you" badge, the Auto switch, "Jump to next" (filled with the accent), and a
-  gear that opens the settings view. Narrow sidebars drop the brand, then the badge.
+- A bar in two rows: the brand with the settings gear at the right, then a "N need you" badge, the Auto
+  switch and "Jump to next" (filled with the accent). Narrow sidebars drop the badge.
 - A warning box when the last action did not work, with Dismiss.
 - A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
 - Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker

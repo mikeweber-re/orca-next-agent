@@ -54,19 +54,23 @@ type KeyEvent = InputEvent & { readonly key: string; readonly isComposing?: bool
 // --- Top bar, note, stalled ---
 
 const TopBar = ({ count, auto, keys, on }: { count: number | null; auto: boolean; keys: KeyHints | null; on: On }): VNode => html`
-  <header class="na-bar">
-    <span class="na-brand">Next Agent</span>
-    ${count !== null && html`<span class=${`na-badge${count > 0 ? ' na-badge--hot' : ''}`} title=${needYou(count)}>${needYou(count)}</span>`}
-    <button
-      class=${`na-switch${auto ? ' is-on' : ''}`}
-      role="switch"
-      aria-checked=${auto ? 'true' : 'false'}
-      aria-label="Auto jump"
-      title=${withKey('Auto jump', keys?.toggleAuto)}
-      onClick=${() => on.act({ kind: 'auto', on: !auto })}
-    ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
-    <button class="na-next" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
-    ${Gear({ on })}
+  <header class="na-bar na-bar--stack">
+    <div class="na-bar-row na-bar-title">
+      <span class="na-brand">Next Agent</span>
+      ${Gear({ on })}
+    </div>
+    <div class="na-bar-row na-bar-controls">
+      ${count !== null && html`<span class=${`na-badge${count > 0 ? ' na-badge--hot' : ''}`} title=${needYou(count)}>${needYou(count)}</span>`}
+      <button
+        class=${`na-switch${auto ? ' is-on' : ''}`}
+        role="switch"
+        aria-checked=${auto ? 'true' : 'false'}
+        aria-label="Auto jump"
+        title=${withKey('Auto jump', keys?.toggleAuto)}
+        onClick=${() => on.act({ kind: 'auto', on: !auto })}
+      ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
+      <button class="na-next" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
+    </div>
   </header>
 `
 

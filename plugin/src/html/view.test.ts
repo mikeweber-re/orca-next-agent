@@ -63,6 +63,19 @@ test('top bar: Jump to next with the shortcut hint, "N need you" badge, Auto swi
   assert.equal(one(draw([]).tree, hasClass('na-next')).props.title, 'Jump to next')
 })
 
+test('top bar: title row holds the brand and gear; badge, Auto and Jump to next sit on the row below', () => {
+  const { tree } = draw([])
+  const title = one(tree, hasClass('na-bar-title'))
+  assert.equal(textOf(one(title.children, hasClass('na-brand'))), 'Next Agent')
+  assert.equal(findAll(title.children, byLabel('Settings')).length, 1)
+  assert.equal(findAll(title.children, hasClass('na-next')).length, 0)
+  const controls = one(tree, hasClass('na-bar-controls'))
+  assert.equal(findAll(controls.children, hasClass('na-badge')).length, 1)
+  assert.equal(findAll(controls.children, byLabel('Auto jump')).length, 1)
+  assert.equal(findAll(controls.children, hasClass('na-next')).length, 1)
+  assert.ok(PANEL_CSS.includes('.na-bar--stack { flex-direction: column'))
+})
+
 test('empty line: "No agent needs you" and a disabled Jump to next', () => {
   const { tree } = draw([{ type: 'line', line: { rows: [], snoozed: [] } }])
   assert.ok(textOf(tree).includes('No agent needs you'))
