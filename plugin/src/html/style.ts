@@ -71,10 +71,19 @@ p { margin: 0; }
 .na-switch-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--na-line); transition: background 0.15s; }
 .na-switch.is-on { border-color: var(--na-accent); color: var(--na-accent); }
 .na-switch.is-on .na-switch-knob { background: var(--na-accent); }
-/* Queue bar: title row (brand, gear floats right), then the controls row. Jump to next takes the right edge. */
+/* Queue bar: title row (brand, gear floats right), the controls row (badge, Auto), then the actions row:
+   Jump to next and Enter, half the width each. Enter is the outlined twin of the filled Jump to next. */
 .na-bar--stack { flex-direction: column; align-items: stretch; gap: 6px; }
 .na-bar-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.na-bar-controls .na-next { margin-left: auto; }
+.na-bar-actions { gap: 8px; }
+.na-big { flex: 1 1 0; min-width: 0; height: 36px; justify-content: center; gap: 6px; font-size: 13px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; }
+.na-big .na-icon { width: 15px; height: 15px; }
+.na-enter {
+  display: inline-flex; align-items: center; background: transparent; color: var(--na-accent);
+  border: 1.5px solid var(--na-accent); border-radius: var(--na-radius); font-weight: 600;
+}
+.na-enter:hover:not(:disabled) { background: color-mix(in srgb, var(--na-accent) 14%, transparent); }
+.na-enter:disabled { border-color: var(--na-line); color: var(--na-muted); }
 @media (max-width: 250px) { .na-bar-controls .na-badge { display: none; } }
 
 .na-note {
@@ -337,6 +346,9 @@ p { margin: 0; }
 .na-tp-brand { flex: 1; font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
 .na-tpreview.is-full .na-tp-brand { color: var(--p-accent); }
 .na-tp-btn { background: var(--p-accent); color: #ffffff; border-radius: 4px; padding: 1px 7px; font-size: 10px; font-weight: 600; }
+.na-tp-actions { display: flex; gap: 6px; margin-bottom: 4px; }
+.na-tp-actions > span { flex: 1 1 0; text-align: center; padding: 4px 7px; }
+.na-tp-outline { border: 1px solid var(--p-accent); color: var(--p-accent); border-radius: 4px; font-size: 10px; font-weight: 600; }
 .na-tp-ghost { border: 1px solid var(--p-line-strong); border-radius: 4px; padding: 0 6px; font-size: 10px; color: var(--p-muted); }
 .na-tpreview.is-full .na-tp-ghost { border-color: var(--p-accent); color: var(--p-accent); }
 .na-tp-sec { font-size: 9px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--p-accent); border-bottom: 1px solid var(--p-accent); margin: 4px 0 2px; padding-bottom: 2px; }

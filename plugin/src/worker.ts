@@ -36,6 +36,7 @@ import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 import { answerTarget } from './answer'
+import { ENTER, enterState, type EnterState, type JumpTarget } from './enter'
 import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
 import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
@@ -234,6 +235,10 @@ export const makeWorker = (deps: Deps): Worker => {
   const activate = (orca: OrcaWorkerApi): void => {
     let queue: Queue = new Map()
     let lastKey: string | null = null
+    /** The pane the most recent jump opened, from any source: the panel's Enter button presses Enter there. */
+    let lastTarget: JumpTarget | null = null
+    /** The Enter button's state as last posted to the panels. */
+    let postedEnter = ''
     let hosts: ReadonlyMap<string, HostPoll> = new Map()
     let discoveredAt = Number.NEGATIVE_INFINITY
     let lastHostError: string | null = null
@@ -555,6 +560,21 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.panels.post('stalled.changed', { stalled: rows })
     }
 
+    /** Whether a local terminal is still open: Orca still reports its pane, in line or working or idle. */
+    const terminalLive = (terminalId: string): boolean => states.has(terminalId) || [...queue.values()].some((w) => w.terminalId === terminalId)
+
+    const enterNow = (): EnterState => enterState(lastTarget, terminalLive)
+
+    /** Posts the Enter button's state to open panels when it changed (a new jump, or its terminal closed). */
+    const postEnter = (): void => {
+      if (!config.panel.enabled) return
+      const state = enterNow()
+      const sent = JSON.stringify(state)
+      if (sent === postedEnter) return
+      postedEnter = sent
+      orca.panels.post('enter.changed', state)
+    }
+
     /** The newest lines of a pane's terminal, or null when it has none Orca can read. */
     const readTerminal = async (target: Waiting, maxLines: number): Promise<readonly string[] | null> => {
       if (target.remote) return deps.remote.readTail(target.remote, maxLines)
@@ -616,6 +636,7 @@ export const makeWorker = (deps: Deps): Worker => {
       pruneHolds()
       postRows()
       postStalled()
+      postEnter()
       await checkNotify()
       await refreshItems(await readAutoNext(orca))
     }
@@ -929,6 +950,8 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.log(`jump: ${source} ${from ?? '-'} -> ${key}`)
       writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, queue: line().size })
       lastKey = key
+      lastTarget = { terminalId: target.remote ? null : (target.terminalId ?? null), title: target.title ?? target.paneKey, remote: Boolean(target.remote) }
+      postEnter()
       lastJumpAt = deps.now()
       if (source === 'auto' || source === 'idle') lastAuto = { at: lastJumpAt, source, key, label: target.title ?? target.paneKey }
       stopTimer()
@@ -1345,6 +1368,8 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return { message: 'That agent is no longer working or idle' }
       const label = pane.title ?? key
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
+      lastTarget = { terminalId: key, title: label, remote: false }
+      postEnter()
       const revealed = await deps.revealTab(key)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
       if (revealed.ok) {
@@ -1652,6 +1677,53 @@ export const makeWorker = (deps: Deps): Worker => {
       const sent = await orcaCli(terminalId, text, enter)
       return sent.ok ? null : sent.error
     }
+
+    /**
+     * Presses Enter alone in a pane, the way `typeInto` types: a raw "\r" with `enter` false, as Esc is
+     * sent, since both the host call's schema and the CLI refuse empty text. The host call for a pane in
+     * the focused workspace, else Orca's CLI. Answers null, or why it could not.
+     */
+    const pressEnter = async (terminalId: string): Promise<string | null> => {
+      if (await inFocusedWorkspace(terminalId)) {
+        try {
+          const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text: ENTER, enter: false })
+          return accepted ? null : 'Orca did not take the Enter'
+        } catch (error) {
+          orca.log(`enter: terminal.sendText ${terminalId} failed (${errorText(error)}); trying the orca CLI`)
+        }
+      }
+      const sent = await orcaCli(terminalId, ENTER, false)
+      return sent.ok ? null : sent.error
+    }
+
+    // The panel's Enter button: Enter in the pane the last jump opened, wherever focus is now.
+    orca.panels.handle('enter.get', () => {
+      const state = enterNow()
+      postedEnter = JSON.stringify(state)
+      return state
+    })
+    orca.panels.handle('enter.send', async () => {
+      const state = enterNow()
+      const terminalId = lastTarget?.terminalId
+      if (!state.ok || !terminalId) {
+        const why = state.ok ? 'Orca named no terminal for that pane' : state.why
+        orca.log(`enter: refused (${why})`)
+        postEnter()
+        return { ok: false, message: why }
+      }
+      const blocked = sendBlocked()
+      if (blocked) {
+        orca.log(`enter: refused (${blocked})`)
+        return { ok: false, message: blocked }
+      }
+      const failed = await pressEnter(terminalId)
+      if (failed) {
+        orca.log(`enter: ${state.title} failed (${failed})`)
+        return { ok: false, message: `Could not press Enter in ${state.title} (${failed})` }
+      }
+      orca.log(`enter: sent to ${state.title}`)
+      return { ok: true, message: `Pressed Enter in ${state.title}` }
+    })
 
     const readScreen = async (terminalId: string): Promise<InputBox | null> => {
       try {

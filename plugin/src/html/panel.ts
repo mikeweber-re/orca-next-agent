@@ -86,6 +86,7 @@ const loadAll = (send: (msg: Msg) => void): void => {
     orca.plugin.request('config.get').then((config): Msg => ({ type: 'config', config })),
     orca.plugin.request('feed.get').then((feed): Msg => ({ type: 'feed', feed })),
     orca.plugin.request('keys.get').then(({ keys }): Msg => ({ type: 'keys', keys })),
+    orca.plugin.request('enter.get').then((enter): Msg => ({ type: 'enter', enter })),
     loadSettings(),
     loadToday()
   ]
@@ -102,6 +103,7 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('config.changed', (config) => send({ type: 'config', config })),
   orca.plugin.on('feed.changed', (feed) => send({ type: 'feed', feed })),
   orca.plugin.on('keys.changed', ({ keys }) => send({ type: 'keys', keys })),
+  orca.plugin.on('enter.changed', (enter) => send({ type: 'enter', enter })),
   orca.plugin.on('panel.focusSection', ({ section }) => send({ type: 'focus-section', section })),
   orca.settings.onDidChange((_change: DataChange) => void loadSettings().then(send)),
   orca.storage.onDidChange(({ key }: DataChange) => void (key === storageKey(Date.now()) && loadToday().then(send)))

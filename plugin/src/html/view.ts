@@ -1,6 +1,7 @@
 // The HTML panel's components. Each is a plain function of its props (no hooks, no DOM), so node
 // tests expand them (src/html/testing.ts). src/html/panel.ts renders `Panel` and wires the handlers.
 import { GROUP_BY, type Config } from '../config'
+import { enterTitle, type EnterState } from '../enter'
 import type { FeedItem } from '../feed'
 import { groupRows } from '../grouping'
 import { withKey, type KeyHints } from '../keys'
@@ -53,7 +54,10 @@ type KeyEvent = InputEvent & { readonly key: string; readonly isComposing?: bool
 
 // --- Top bar, note, stalled ---
 
-const TopBar = ({ count, auto, keys, on }: { count: number | null; auto: boolean; keys: KeyHints | null; on: On }): VNode => html`
+type TopBarProps = { readonly count: number | null; readonly auto: boolean; readonly enter: EnterState; readonly keys: KeyHints | null; readonly on: On }
+
+/** Three rows: brand and gear; the badge and Auto; then the two big buttons, Jump to next and Enter. */
+const TopBar = ({ count, auto, enter, keys, on }: TopBarProps): VNode => html`
   <header class="na-bar na-bar--stack">
     <div class="na-bar-row na-bar-title">
       <span class="na-brand">Next Agent</span>
@@ -69,7 +73,10 @@ const TopBar = ({ count, auto, keys, on }: { count: number | null; auto: boolean
         title=${withKey('Auto jump', keys?.toggleAuto)}
         onClick=${() => on.act({ kind: 'auto', on: !auto })}
       ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
-      <button class="na-next" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
+    </div>
+    <div class="na-bar-row na-bar-actions">
+      <button class="na-next na-big" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
+      <button class="na-enter na-big" disabled=${!enter.ok} title=${enterTitle(enter)} aria-label=${enterTitle(enter)} onClick=${() => on.act({ kind: 'enter' })}>${icon('enter')}Enter</button>
     </div>
   </header>
 `
@@ -429,7 +436,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
     Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   return html`<div class="na-root">
-    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, keys: state.keys, on })}
+    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, enter: state.enter, keys: state.keys, on })}
     ${Note({ note: state.note, on })}
     ${Stalled({ lost: state.stalled, now, on })}
     ${Line({ state, on })}

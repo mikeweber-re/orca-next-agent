@@ -1,6 +1,7 @@
 // The HTML panel's state and how each message changes it. Pure: src/html/panel.ts holds the state in
 // a reducer and feeds it the worker's posts, the person's presses and a clock tick.
 import { DEFAULT_CONFIG, type Config } from '../config'
+import { NO_TARGET, type EnterState } from '../enter'
 import type { Feed } from '../feed'
 import type { KeyHints } from '../keys'
 import { NO_PANES, type PaneLists } from '../panes'
@@ -27,6 +28,8 @@ export type PanelState = {
   readonly keys: KeyHints | null
   /** The `autoNext` setting. */
   readonly auto: boolean
+  /** Where the Enter button presses Enter (the last jump's pane), or why it cannot. */
+  readonly enter: EnterState
   /** Today's waits, summed; null until read. */
   readonly today: DayStats | null
   /** What the last action said when it did not simply work. */
@@ -89,6 +92,7 @@ export const initialState = (now: number): PanelState => ({
   config: DEFAULT_CONFIG,
   keys: null,
   auto: false,
+  enter: NO_TARGET,
   today: null,
   note: null,
   open: null,
@@ -121,6 +125,7 @@ export type Msg =
   | { readonly type: 'config'; readonly config: Config }
   | { readonly type: 'keys'; readonly keys: KeyHints | null }
   | { readonly type: 'auto'; readonly on: boolean }
+  | { readonly type: 'enter'; readonly enter: EnterState }
   | { readonly type: 'today'; readonly today: DayStats }
   | { readonly type: 'note'; readonly note: string | null }
   | { readonly type: 'toggle-card'; readonly key: string }
@@ -187,6 +192,8 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, keys: msg.keys }
     case 'auto':
       return { ...state, auto: msg.on, orcaSettings: { ...state.orcaSettings, autoNext: msg.on } }
+    case 'enter':
+      return { ...state, enter: msg.enter }
     case 'today':
       return { ...state, today: msg.today }
     case 'note':

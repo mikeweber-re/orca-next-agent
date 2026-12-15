@@ -26,6 +26,14 @@ test('jumps and next: a jump that worked clears the note; anything else shows', 
   assert.deepEqual(calls, [['queue.next', undefined], ['queue.jump', { key: 'a' }], ['panes.jump', { key: 'w' }]])
 })
 
+test('enter: asks the worker; a press that worked clears the note, a refusal shows', async () => {
+  const worked = fake({ 'enter.send': { ok: true, message: 'Pressed Enter in api' } })
+  assert.deepEqual(await runAction({ kind: 'enter' }, worked.bridge), [{ type: 'note', note: null }])
+  assert.deepEqual(worked.calls, [['enter.send', undefined]])
+  const refused = fake({ 'enter.send': { ok: false, message: 'api is gone (its terminal closed)' } })
+  assert.deepEqual(await runAction({ kind: 'enter' }, refused.bridge), [{ type: 'note', note: 'api is gone (its terminal closed)' }])
+})
+
 test('answers and replies type into the pane; Approve and replies say how; an empty reply sends nothing', async () => {
   const { bridge, calls } = fake({ 'queue.answer': { ok: true, message: 'Sent' } })
   await runAction({ kind: 'answer', key: 'a', answer: { text: '1', enter: false }, as: 'approved' }, bridge)

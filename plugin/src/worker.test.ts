@@ -113,7 +113,7 @@ const fakeReveal = (answer: RevealResult) => {
   return { calls, main }
 }
 
-const liveHost = (storage: Record<string, never[]> = {}) =>
+const liveHost = (storage: Record<string, never[]> = {}, extra: Record<string, unknown> = {}) =>
   mockHost({
     storage,
     results: {
@@ -126,7 +126,8 @@ const liveHost = (storage: Record<string, never[]> = {}) =>
       'terminal.focus': { focused: true },
       'terminal.sendText': { accepted: true },
       'workspace.open': { opened: true },
-      'terminal.read': ({ terminalId }: { terminalId: string }) => ({ lines: [`\u001b[1m${terminalId} asks\u001b[0m`, ''], truncated: false })
+      'terminal.read': ({ terminalId }: { terminalId: string }) => ({ lines: [`\u001b[1m${terminalId} asks\u001b[0m`, ''], truncated: false }),
+      ...extra
     }
   })
 
@@ -1451,6 +1452,60 @@ const hoursWithout = (now: number) => {
 }
 
 const BLOCKED_SEND = 'Typing into terminals is turned off (allowTerminalSend in config.json)'
+
+test('enter.send presses Enter in the last jump target: refused before a jump, follows each new jump, refused once its terminal is gone', async () => {
+  const cli = memoryOrcaCli()
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, duplicatePressMs: 0, orcaCli: cli.cli })
+  // Only term_old is in the focused workspace: the host call takes it, the CLI takes the rest.
+  const host = liveHost(
+    {},
+    {
+      'workspace.readContext': { workspaceId: 'w', branch: 'b', displayName: 'w', terminals: [{ id: 'term_old' }] },
+      'terminal.list': { terminals: [{ id: 'term_old' }, { id: 'term_live' }, { id: 'term_busy' }], truncated: false }
+    }
+  )
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await new Promise((r) => setTimeout(r, 30))
+  const sends = (): unknown[] => worker.host.callsOf('terminal.sendText')
+  const enterPosts = () => worker.posts.filter((p) => p.event === 'enter.changed').map((p) => p.payload)
+
+  const none = { ok: false, why: 'Jump to an agent first; Enter goes to the last one you jumped to' }
+  assert.deepEqual(await worker.request('enter.get'), none)
+  assert.deepEqual(await worker.request('enter.send'), { ok: false, message: none.why })
+  assert.ok(worker.logs.includes(`enter: refused (${none.why})`))
+  assert.deepEqual(sends(), [])
+
+  // A jump from the panel's Jump to next: Enter goes to old, through the host call (focused workspace).
+  assert.deepEqual(await worker.request('queue.next'), { message: 'Jumped to old (waiting)' })
+  assert.deepEqual(await worker.request('enter.get'), { ok: true, title: 'old' })
+  assert.deepEqual(enterPosts().at(-1), { ok: true, title: 'old' })
+  assert.deepEqual(await worker.request('enter.send'), { ok: true, message: 'Pressed Enter in old' })
+  assert.deepEqual(sends(), [{ terminalId: 'term_old', text: '\r', enter: false }])
+  assert.ok(worker.logs.includes('enter: sent to old'), worker.logs.filter((l) => l.startsWith('enter')).join(' | '))
+  assert.deepEqual(cli.sends, [], worker.logs.filter((l) => l.startsWith('enter')).join(' | '))
+
+  // A card's Jump moves the target; live is outside the focused workspace, so the CLI sends a raw "\r".
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
+  assert.deepEqual(await worker.request('queue.jump', { key: 'term_live' }), { message: 'Jumped to live (blocked)' })
+  assert.deepEqual(enterPosts().at(-1), { ok: true, title: 'live' })
+  assert.deepEqual(await worker.request('enter.send'), { ok: true, message: 'Pressed Enter in live' })
+  assert.deepEqual(cli.sends, [{ terminalId: 'term_live', text: '\r', enter: false }])
+  assert.equal(sends().length, 1)
+
+  // A working pane's Jump counts too.
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'busy', state: 'working', receivedAt: 5 })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_busy' }), { message: 'Jumped to busy' })
+  assert.deepEqual(await worker.request('enter.get'), { ok: true, title: 'busy' })
+
+  // Its workspace goes away: the button turns off and a press is refused.
+  await worker.emit('workspace.removed', { workspaceId: 'w', kind: 'worktree', path: '/w' })
+  const gone = { ok: false, why: 'busy is gone (its terminal closed)' }
+  assert.deepEqual(enterPosts().at(-1), gone)
+  assert.deepEqual(await worker.request('enter.send'), { ok: false, message: gone.why })
+  assert.equal(cli.sends.length, 1)
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
 
 test('allowTerminalSend false: queue.answer and approve rules type nothing', async () => {
   const { worker, sends } = await knobWorker({ allowTerminalSend: false, rules: { enabled: true, list: [{ action: 'approve', tool: 'Bash' }] } })

@@ -46,8 +46,12 @@ Needs you header and waiting dots. The accent and, optionally, every grey come f
 `panel.theme` in config.json (since 0.9.4; see Panel theme); Orca's own theme is untouched. One
 list, top to bottom:
 
-- A bar in two rows: the brand with the settings gear at the right, then a "N need you" badge, the Auto
-  switch and "Jump to next" (filled with the accent). Narrow sidebars drop the badge.
+- A bar in three rows: the brand with the settings gear at the right; a "N need you" badge and the
+  Auto switch; then two large buttons side by side, "Jump to next" (filled with the accent) and "Enter"
+  (outlined). Enter presses Enter in the pane your last jump opened (Jump to next, a card's Jump, the
+  shortcut, auto or idle pickup), wherever focus is now; its tooltip names that pane. It is disabled
+  before your first jump, when the pane is on a paired host, or once its terminal closed (since 0.9.11).
+  Narrow sidebars drop the badge.
 - A warning box when the last action did not work, with Dismiss.
 - A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
 - Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker

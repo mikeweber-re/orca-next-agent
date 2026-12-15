@@ -63,7 +63,7 @@ test('top bar: Jump to next with the shortcut hint, "N need you" badge, Auto swi
   assert.equal(one(draw([]).tree, hasClass('na-next')).props.title, 'Jump to next')
 })
 
-test('top bar: title row holds the brand and gear; badge, Auto and Jump to next sit on the row below', () => {
+test('top bar: three rows: brand and gear; badge and Auto; then Jump to next and Enter on their own row', () => {
   const { tree } = draw([])
   const title = one(tree, hasClass('na-bar-title'))
   assert.equal(textOf(one(title.children, hasClass('na-brand'))), 'Next Agent')
@@ -72,8 +72,32 @@ test('top bar: title row holds the brand and gear; badge, Auto and Jump to next 
   const controls = one(tree, hasClass('na-bar-controls'))
   assert.equal(findAll(controls.children, hasClass('na-badge')).length, 1)
   assert.equal(findAll(controls.children, byLabel('Auto jump')).length, 1)
-  assert.equal(findAll(controls.children, hasClass('na-next')).length, 1)
+  assert.equal(findAll(controls.children, hasClass('na-next')).length, 0)
+  assert.equal(findAll(controls.children, hasClass('na-enter')).length, 0)
+  const actions = one(tree, hasClass('na-bar-actions'))
+  const buttons = findAll(actions.children, hasClass('na-big'))
+  assert.deepEqual(buttons.map((b) => textOf(b)), ['Jump to next', 'Enter'])
+  assert.ok(hasClass('na-next')(buttons[0]!) && hasClass('na-enter')(buttons[1]!))
+  assert.equal(findAll(tree, hasClass('na-bar-row')).length, 3)
   assert.ok(PANEL_CSS.includes('.na-bar--stack { flex-direction: column'))
+  assert.ok(PANEL_CSS.includes('.na-big { flex: 1 1 0;'))
+  assert.ok(PANEL_CSS.includes('height: 36px'))
+})
+
+test('top bar: Enter is disabled until a jump, then names the pane and asks the worker to press Enter', () => {
+  const before = draw([])
+  const off = one(before.tree, hasClass('na-enter'))
+  assert.equal(off.props.disabled, true)
+  assert.equal(off.props.title, 'Jump to an agent first; Enter goes to the last one you jumped to')
+  const gone = one(draw([{ type: 'enter', enter: { ok: false, why: 'api is gone (its terminal closed)' } }]).tree, hasClass('na-enter'))
+  assert.equal(gone.props.disabled, true)
+  assert.equal(gone.props.title, 'api is gone (its terminal closed)')
+  const { tree, acts } = draw([{ type: 'enter', enter: { ok: true, title: 'api' } }])
+  const on = one(tree, hasClass('na-enter'))
+  assert.equal(on.props.disabled, false)
+  assert.equal(on.props.title, 'Press Enter in api')
+  press(on)
+  assert.deepEqual(acts, [{ kind: 'enter' }])
 })
 
 test('empty line: "No agent needs you" and a disabled Jump to next', () => {

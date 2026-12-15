@@ -1,6 +1,7 @@
 // The panel <-> worker contract, declared once: src/html/ (the panel) and src/worker.ts both read it.
 import type { Controls } from './categories'
 import type { Config, ConfigPatch } from './config'
+import type { EnterState } from './enter'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
@@ -100,6 +101,10 @@ declare module 'orca' {
     'queue.jump': { input: { key: string }; output: { message: string } }
     /** Same as the `next` command. */
     'queue.next': { output: { message: string } }
+    /** Where the Enter button presses Enter: the pane the last jump opened (src/enter.ts). */
+    'enter.get': { output: EnterState }
+    /** Presses Enter in the pane the last jump opened; answers what happened. */
+    'enter.send': { output: { ok: boolean; message: string } }
     /** Snoozes, unsnoozes, pins or unpins the agent with this key; answers what happened. */
     'queue.hold': { input: { key: string; action: HoldAction }; output: { ok: boolean; message: string } }
     /**
@@ -178,6 +183,8 @@ declare module 'orca' {
     'panes.changed': PaneLists
     /** Posted to every open panel when the `shortcuts` setting or a key in Orca's keybindings changes. */
     'keys.changed': KeyHintsPayload
+    /** Posted to every open panel when the Enter button's target, or whether it can take Enter, changes. */
+    'enter.changed': EnterState
     /** Posted to every open panel when the Working or Idle status bar item is clicked: open or scroll to that section. */
     'panel.focusSection': { section: PanelSection }
   }

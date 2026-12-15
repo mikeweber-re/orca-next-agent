@@ -220,7 +220,8 @@ const Preview = ({ ui, set }: Ed): VNode => html`<div class="na-theme-preview-wr
     ><span class="na-switch-knob" aria-hidden="true"></span></button>
   </div>
   <div class=${`na-tpreview${ui.theme.accentUsage === 'full' ? ' is-full' : ''}`} data-preview-mode=${ui.mode} style=${previewVars(ui.theme, ui.mode)} aria-hidden="true">
-    <div class="na-tp-head"><span class="na-tp-brand">Next Agent</span><span class="na-tp-btn">Jump to next</span></div>
+    <div class="na-tp-head"><span class="na-tp-brand">Next Agent</span></div>
+    <div class="na-tp-actions"><span class="na-tp-btn">Jump to next</span><span class="na-tp-outline">Enter</span></div>
     <div class="na-tp-sec">Needs you · 2</div>
     <div class="na-tp-row is-hover"><span class="na-tp-dot"></span><b>api-review</b><small>waiting 3m</small><span class="na-tp-btn">Jump</span></div>
     <div class="na-tp-row"><span class="na-tp-dot"></span><b>feature-login</b><small>waiting 1m</small><span class="na-tp-ghost">Jump</span></div>

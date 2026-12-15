@@ -13,6 +13,7 @@ export const html = htm.bind(h) as (strings: TemplateStringsArray, ...values: re
 const ICONS = {
   chevron: '<polyline points="6 9 12 15 18 9"/>',
   next: '<polyline points="9 18 15 12 9 6"/>',
+  enter: '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
   pause: '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
   play: '<polygon points="5 3 19 12 5 21 5 3"/>',

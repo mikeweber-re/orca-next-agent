@@ -10,6 +10,8 @@ import type { Msg } from './state'
 
 export type Action =
   | { readonly kind: 'next' }
+  /** Enter in the pane the last jump opened. */
+  | { readonly kind: 'enter' }
   | { readonly kind: 'jump-line'; readonly key: string }
   | { readonly kind: 'jump-pane'; readonly key: string }
   | { readonly kind: 'answer'; readonly key: string; readonly answer: TypedAnswer; readonly as?: PanelAnswerKind }
@@ -59,6 +61,8 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
   switch (action.kind) {
     case 'next':
       return [noteOf((await request('queue.next')).message)]
+    case 'enter':
+      return [okNote(await request('enter.send'))]
     case 'jump-line':
       return [noteOf((await request('queue.jump', { key: action.key })).message)]
     case 'jump-pane':
