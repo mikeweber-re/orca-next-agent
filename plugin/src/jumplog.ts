@@ -19,7 +19,7 @@ export const DUPLICATE_PRESS_MS = 400
 export type JumpRecord = {
   readonly ts: number
   readonly source: JumpSource
-  /** `jump`: a jump ran; `duplicate`: a press inside `DUPLICATE_PRESS_MS` was ignored. */
+  /** `jump`: a jump ran; `duplicate`: a press inside `DUPLICATE_PRESS_MS`, or inside `AUTO_PRESS_GUARD_MS` of an auto or idle jump, was ignored. */
   readonly event: 'jump' | 'duplicate'
   /** The pane the plugin last put in front of you, if any. */
   readonly from: string | null
@@ -28,7 +28,7 @@ export type JumpRecord = {
   readonly state?: string
   /** How many agents were in line. */
   readonly queue: number
-  /** For `duplicate`: ms since the press it repeats, and that press's source. */
+  /** For `duplicate`: ms since the press (or auto or idle jump) it repeats, and that one's source. Negative when the jump landed while the press was in flight. */
   readonly afterMs?: number
   readonly previous?: JumpSource
 }
@@ -59,6 +59,19 @@ export type LastPress = { readonly at: number; readonly source: JumpSource }
  */
 export const isDuplicatePress = (last: LastPress | null, now: number, windowMs: number = DUPLICATE_PRESS_MS): boolean =>
   last !== null && now - last.at >= 0 && now - last.at < windowMs
+
+/**
+ * A "jump to next" press this soon after an auto or idle jump raced it: you meant "show me who is
+ * next", and the auto jump just did. Running it would move past the pane auto just showed (T236).
+ */
+export const AUTO_PRESS_GUARD_MS = 1_000
+
+/**
+ * Whether a press made at `pressedAt` raced the last auto or idle jump: that jump landed less than
+ * `windowMs` before the press, or after it (while the press was still reading the line).
+ */
+export const pressRacedAuto = (auto: LastPress | null, pressedAt: number, windowMs: number = AUTO_PRESS_GUARD_MS): boolean =>
+  auto !== null && auto.at > pressedAt - windowMs
 
 export type JumpLog = {
   readonly describe: string

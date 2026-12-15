@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
 import { arm, COOLDOWN_MS, decideFire, decideIdlePickup, DEBOUNCE_MS, DEFAULT_TIMING, timingOf, IDLE_COOLDOWN_MS, IDLE_DEBOUNCE_MS, IDLE_QUIET_MS, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
 import { DEFAULT_CONFIG } from './config'
-import { memoryJumpLog } from './jumplog'
+import { AUTO_PRESS_GUARD_MS, memoryJumpLog } from './jumplog'
 import type { Waiting, RuntimeAgent } from './queue'
 import type { RemoteHosts } from './reveal'
 import { makeWorker, type Schedule } from './worker'
@@ -114,7 +114,7 @@ const localSetup = (opts: { autoNext?: boolean; focused?: string; whenIdle?: boo
     settings: { autoNext: opts.autoNext ?? true, autoJumpWhenIdle: opts.whenIdle ?? false },
     results: {
       'workspace.list': { workspaces: [], truncated: false },
-      'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }], truncated: false },
+      'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }, { id: 'term_c' }], truncated: false },
       'workspace.readContext': () => ({ workspaceId: opts.focused ?? 'w', branch: 'b', displayName: 'w', terminals: [{ id: 'term_a' }, { id: 'term_b' }] })
     }
   })
@@ -519,4 +519,58 @@ test('pauseAll and session types: paused skips both; a type with idlePickup off 
   const idle = { on: true, whenIdle: true, armed: null, now: 40_000, lastJumpAt: -100_000, lastFocusAt: 0, focusedStates: [] as const, stillWaiting: true }
   assert.deepEqual(decideIdlePickup({ ...idle, paused: true }), { kind: 'skip', reason: 'paused (pauseAll)' })
   assert.deepEqual(decideIdlePickup({ ...idle, typeAllows: false }), { kind: 'skip', reason: 'its session type has idlePickup off' })
+})
+
+// T236: the 12-14 log showed "auto: jump from A to B", "Jumped to B", then 195-680 ms later "Jumped to C"
+// with no auto line. jumps.jsonl names that second jump `key`: your Next press, racing the auto jump.
+// It ran from the pane auto just showed and moved past it (or, with one agent in line, back onto it).
+
+/** Three waiting (a oldest); the command jumps to a, you answer a, and the debounce fires the auto jump to b. */
+const autoLanded = async (setup: ReturnType<typeof localSetup>): Promise<Mounted> => {
+  const worker = await twoWaiting(setup)
+  await status(worker, 'c', 'waiting', 25)
+  await status(worker, 'a', 'working', 30)
+  setup.clock.now += 5_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  return worker
+}
+
+test('a Next press 196 ms after an auto jump lands is ignored, not a second jump past it', async () => {
+  const setup = localSetup()
+  const worker = await autoLanded(setup)
+  setup.clock.now += 196
+  assert.equal(await worker.command('next-key'), 'Auto jump just moved to b; press ignored')
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  assert.ok(worker.logs.includes('next: press ignored (key, 196 ms after the auto jump to term_b)'))
+  assert.deepEqual(setup.jumps.records.at(-1), { ts: setup.clock.now, source: 'key', event: 'duplicate', from: 'term_b', to: null, queue: 2, afterMs: 196, previous: 'auto' })
+  // Past the guard, a press moves on as usual.
+  setup.clock.now += AUTO_PRESS_GUARD_MS
+  assert.equal(await worker.command('next-key'), 'Jumped to c (waiting)')
+  await worker.deactivate()
+})
+
+test('a Next press and an auto jump that start together make one jump, whichever lands first', async () => {
+  for (const order of ['press first', 'auto first'] as const) {
+    const setup = localSetup()
+    const worker = await twoWaiting(setup)
+    await status(worker, 'c', 'waiting', 25)
+    await status(worker, 'a', 'working', 30)
+    setup.clock.now += 5_000
+    const [press] =
+      order === 'press first'
+        ? await Promise.all([worker.command('next-key'), setup.timers.fire()])
+        : await Promise.all([setup.timers.fire().then(() => null), worker.command('next-key')]).then(([, p]) => [p])
+    assert.ok(press === 'Jumped to b (waiting)' || press === 'Auto jump just moved to b; press ignored', `${order}: ${press}`)
+    assert.deepEqual(setup.reveals, ['term_a', 'term_b'], order)
+    await worker.deactivate()
+  }
+})
+
+test('every jump log line names its source', async () => {
+  const setup = localSetup()
+  const worker = await autoLanded(setup)
+  assert.ok(worker.logs.includes('Jumped to a (waiting) via palette'))
+  assert.ok(worker.logs.includes('Jumped to b (waiting) via auto'))
+  await worker.deactivate()
 })

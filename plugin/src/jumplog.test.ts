@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 
-import { DUPLICATE_PRESS_MS, isDuplicatePress, nodeJumpLog, ROTATE_BYTES, type JumpRecord } from './jumplog'
+import { AUTO_PRESS_GUARD_MS, DUPLICATE_PRESS_MS, isDuplicatePress, pressRacedAuto, nodeJumpLog, ROTATE_BYTES, type JumpRecord } from './jumplog'
 
 const jump = (to: string): JumpRecord => ({ ts: 1, source: 'key', event: 'jump', from: null, to, queue: 1 })
 
@@ -16,6 +16,16 @@ test('a press inside 400 ms of the last one is a duplicate, from any source; lat
   // A clock that went back is not a duplicate.
   assert.equal(isDuplicatePress({ at: 1_000, source: 'key' }, 900), false)
   assert.equal(isDuplicatePress({ at: 1_000, source: 'key' }, 1_001, 0), false)
+})
+
+test('a press races an auto jump that landed under 1 s before it, or after it started', () => {
+  assert.equal(AUTO_PRESS_GUARD_MS, 1_000)
+  assert.equal(pressRacedAuto(null, 5_000), false)
+  assert.equal(pressRacedAuto({ at: 5_000, source: 'auto' }, 5_196), true)
+  assert.equal(pressRacedAuto({ at: 5_000, source: 'idle' }, 5_999), true)
+  assert.equal(pressRacedAuto({ at: 5_000, source: 'auto' }, 6_000), false)
+  // The auto jump landed while the press was still reading the line.
+  assert.equal(pressRacedAuto({ at: 5_050, source: 'auto' }, 5_000), true)
 })
 
 test('the file log appends one JSON line per record and rolls over to .1 at 1 MB', () => {

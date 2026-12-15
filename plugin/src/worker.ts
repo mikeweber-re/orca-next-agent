@@ -45,7 +45,7 @@ import { panelShown, reportVisible, type Seen } from './sidebar'
 import { keyHints, keyPlatform, orcaPlatform, parseKeyOverrides, type KeyHints } from './keys'
 import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from './keybindings-file'
 import { mergePaneState, toPaneLists, type PaneLists, type PaneState } from './panes'
-import { isDuplicatePress, memoryJumpLog, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
+import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
@@ -250,6 +250,8 @@ export const makeWorker = (deps: Deps): Worker => {
     let seenToggles: Record<ToggleRecord['feature'], boolean | null> = { 'auto-jump': null, 'auto-form': null, 'pause-all': null }
     /** The last "jump to next" press, to drop a second one that follows within 400 ms. */
     let lastPress: LastPress | null = null
+    /** The last auto or idle jump and the pane it showed, so a Next press racing it is dropped (T236). */
+    let lastAuto: (LastPress & { readonly key: string; readonly label: string }) | null = null
     /** Every local pane's last state (working and idle included), for the status bar counts. */
     let states: ReadonlyMap<string, PaneState> = new Map()
     /** What open panels last heard of the working and idle panes. */
@@ -928,10 +930,13 @@ export const makeWorker = (deps: Deps): Worker => {
       writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, queue: line().size })
       lastKey = key
       lastJumpAt = deps.now()
+      if (source === 'auto' || source === 'idle') lastAuto = { at: lastJumpAt, source, key, label: target.title ?? target.paneKey }
       stopTimer()
+      // Let go of the old pane before the await: an auto jump already reading the line checks `armed` and must see it moved (T236).
+      armed = null
       armed = (await readAutoNext(orca)) && !pausedOn ? arm(target, key, lastJumpAt) : null
       const message = await jump(target)
-      orca.log(message)
+      orca.log(`${message} via ${source}`)
       return message
     }
 
@@ -1121,7 +1126,19 @@ export const makeWorker = (deps: Deps): Worker => {
         return `Second press within ${afterMs} ms ignored`
       }
       lastPress = { at: pressedAt, source }
+      /** An auto or idle jump that landed just before this press, or while it read the line, already showed who is next. */
+      const racedAuto = (): string | null => {
+        if (!lastAuto || !pressRacedAuto(lastAuto, pressedAt)) return null
+        const afterMs = pressedAt - lastAuto.at
+        orca.log(`next: press ignored (${source}, ${afterMs} ms after the ${lastAuto.source} jump to ${lastAuto.key})`)
+        writeJump({ ts: pressedAt, source, event: 'duplicate', from: lastKey, to: null, queue: line().size, afterMs, previous: lastAuto.source })
+        return `Auto jump just moved to ${lastAuto.label}; press ignored`
+      }
+      const before = racedAuto()
+      if (before) return before
       await prepareQueue()
+      const during = racedAuto()
+      if (during) return during
       const now = Date.now()
       orca.log(
         `queue: ${ordered(line(), holds.pinned, priorityOf).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
@@ -1330,7 +1347,10 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
       const revealed = await deps.revealTab(key)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
-      if (revealed.ok) return { message: `Jumped to ${label}` }
+      if (revealed.ok) {
+        orca.log(`Jumped to ${label} via panel-pane`)
+        return { message: `Jumped to ${label}` }
+      }
       const listId = pane.workspaceId ? (listIds.get(pane.workspaceId) ?? pane.workspaceId) : null
       const opened = listId ? await openWorkspace(listId) : false
       const focused = await focusPane(key)

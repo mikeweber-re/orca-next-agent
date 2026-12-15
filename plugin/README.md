@@ -757,11 +757,14 @@ Every jump writes one JSON line to `~/.orca-next-agent/jumps.jsonl` (next to con
 share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or `auto`. A second
 "jump to next" press within 400 ms of the last one, from any source, is ignored and written as
 `event: "duplicate"` with `afterMs` and the `previous` source; a card's Jump and auto jumps never
-count as duplicates. `idle` is a When idle pickup. Turning auto jump or auto-form on or off also
+count as duplicates. A "jump to next" press less than 1 s after an auto or idle jump landed (or
+while that jump landed) is ignored the same way, with `previous` `auto` or `idle`: the auto jump
+already showed who is next, and the press would move past it. `idle` is a When idle pickup. Turning auto jump or auto-form on or off also
 writes a line, `{ts, event: "toggle", feature: "auto-jump" | "auto-form", on, source}`, with `source`
 `key`, `palette` (the palette or the status bar item; Orca runs the same command for both and does
 not say which) or `settings` (the switch in Orca Settings). The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
-`jump: <source> <from> -> <to>` line, but keeps only about 200 lines.
+`jump: <source> <from> -> <to>` line and a `Jumped to <title> (<state>) via <source>` line, but keeps
+only about 200 lines.
 
 ## Develop
 
