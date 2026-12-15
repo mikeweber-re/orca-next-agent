@@ -22,7 +22,7 @@ import {
   type Queue,
   type Waiting
 } from './queue'
-import { preloadReveal, remoteHosts, revealTab, type RemoteHosts, type RevealTab } from './reveal'
+import { preloadReveal, remoteHosts, revealTab, sameTitleTerminal, type RemoteHosts, type RevealTab } from './reveal'
 import type { AutoApprovedRow, HoldAction, PanelLine, PanelSection, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
@@ -743,8 +743,9 @@ export const makeWorker = (deps: Deps): Worker => {
     /**
      * Drops panes whose terminal Orca no longer lists; with `resume` on, keeps the resumable ones as
      * stalled. A workspace Orca can't answer for keeps its panes. Answers whether anything was dropped.
+     * `also` names workspaces to check now even when the 30 s states timer is not due.
      */
-    const pruneClosed = async (): Promise<boolean> => {
+    const pruneClosed = async (also: readonly string[] = []): Promise<boolean> => {
       const was = queue
       const before = queue.size
       const statesBefore = states.size
@@ -753,7 +754,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const statesDue = deps.now() - statesPrunedAt >= PRUNE_STATES_EVERY_MS
       if (statesDue) statesPrunedAt = deps.now()
       const others = statesDue ? [...states.values()].flatMap((s) => (s.workspaceId && !inLine.has(s.workspaceId) ? [s.workspaceId] : [])) : []
-      const workspaceIds = [...new Set([...inLine, ...others])]
+      const workspaceIds = [...new Set([...inLine, ...others, ...also])]
       for (const workspaceId of workspaceIds) {
         try {
           const { terminals, truncated } = await orca.host.call('terminal.list', { workspaceId })
@@ -879,7 +880,27 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     /**
+     * After `failedId` would not reveal: reveals the one other live terminal in `workspaceId` with the
+     * pane's title, if exactly one exists. Answers whether it moved there.
+     */
+    const revealSameTitle = async (workspaceId: string | null | undefined, title: string | null | undefined, failedId: string): Promise<boolean> => {
+      if (!workspaceId || !title?.trim()) return false
+      try {
+        const { terminals } = await orca.host.call('terminal.list', { workspaceId })
+        const twin = sameTitleTerminal(terminals, title, failedId)
+        if (twin === null) return false
+        const revealed = await deps.revealTab(twin)
+        orca.log(`activate tab ${twin} (same title as ${failedId}) ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
+        return revealed.ok
+      } catch (error) {
+        orca.log(`same title: terminal.list ${workspaceId} failed (${errorText(error)})`)
+        return false
+      }
+    }
+
+    /**
      * 1. Activate the pane's tab (workspace, tab, pane) through Orca's runtime.
+     * 1b. Else, when its terminal will not reveal, the one live terminal with its title in its workspace.
      * 2. Else open its workspace, then focus the pane: right workspace, but Orca keeps that
      *    workspace's last tab on screen.
      * 3. Else focus the pane alone, or say what is missing.
@@ -898,6 +919,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const revealed = await deps.revealTab(target.terminalId)
         orca.log(`activate tab ${target.terminalId} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
         if (revealed.ok) return `Jumped to ${label} (${target.state})`
+        if (await revealSameTitle(target.workspaceId, target.title, target.terminalId)) return `Jumped to ${label} (${target.state}) in its live terminal`
       }
       const opened = target.workspaceId ? await openWorkspace(target.workspaceId) : false
       const focused = target.terminalId ? await focusPane(target.terminalId) : false
@@ -1295,13 +1317,20 @@ export const makeWorker = (deps: Deps): Worker => {
     })
     orca.panels.handle('panes.get', () => paneLists())
     orca.panels.handle('panes.jump', async ({ key }) => {
+      const gone = { message: 'That agent is no longer working or idle' }
+      const listed = states.get(key)
+      if (!listed || (listed.state !== 'working' && listed.state !== 'done')) return gone
+      // As queue.jump does: drop closed terminals first (this pane's workspace even when the states
+      // timer is not due), so a closed pane is never revealed.
+      if (await pruneClosed(listed.workspaceId ? [listed.workspaceId] : [])) await refreshStatusBar()
       const pane = states.get(key)
-      if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return { message: 'That agent is no longer working or idle' }
+      if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return gone
       const label = pane.title ?? key
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
       const revealed = await deps.revealTab(key)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
       if (revealed.ok) return { message: `Jumped to ${label}` }
+      if (await revealSameTitle(pane.workspaceId, pane.title, key)) return { message: `Jumped to ${label} in its live terminal` }
       const listId = pane.workspaceId ? (listIds.get(pane.workspaceId) ?? pane.workspaceId) : null
       const opened = listId ? await openWorkspace(listId) : false
       const focused = await focusPane(key)
