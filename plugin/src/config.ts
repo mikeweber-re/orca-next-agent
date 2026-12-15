@@ -283,6 +283,22 @@ export const intRanges = (): ReadonlyMap<string, { min: number; max: number }> =
   return new Map(walk(SPEC, ''))
 }
 
+/** Every leaf's dotted path, for src/settings-schema.ts to check its coverage against. */
+export const configLeafPaths = (): readonly string[] => {
+  const walk = (spec: Spec, prefix: string): string[] =>
+    Object.entries(spec).flatMap(([key, child]) => {
+      const path = prefix ? `${prefix}.${key}` : key
+      return isLeaf(child) ? [path] : walk(child, path)
+    })
+  return walk(SPEC, '')
+}
+
+/** Whether `path` names a leaf (or a whole object) the config knows. */
+const knownPath = (path: readonly string[]): boolean => {
+  const found = path.reduce<Leaf | Spec | undefined>((node, key) => (node && !isLeaf(node) ? node[key] : undefined), SPEC)
+  return path.length > 0 && found !== undefined
+}
+
 export type ParsedConfig = { readonly config: Config; readonly problems: readonly string[] }
 
 const isLeaf = (spec: Leaf | Spec): spec is Leaf => typeof spec.kind === 'string'
@@ -467,4 +483,35 @@ export const patchConfigText = (text: string | null, patch: ConfigPatch): PatchR
   }
   if (!isObject(raw)) return { ok: false, message: 'config.json is not a JSON object, so it was left alone' }
   return { ok: true, text: `${JSON.stringify(deepMerge(raw, patch), null, 2)}\n` }
+}
+
+/** `node` without the key at `path`; parents left empty by it are dropped too. */
+const withoutPath = (node: Readonly<Record<string, unknown>>, path: readonly string[]): Record<string, unknown> => {
+  const [key, ...rest] = path
+  if (key === undefined || !(key in node)) return { ...node }
+  if (rest.length === 0) return Object.fromEntries(Object.entries(node).filter(([k]) => k !== key))
+  const child = node[key]
+  if (!isObject(child)) return { ...node }
+  const inner = withoutPath(child, rest)
+  return Object.keys(inner).length === 0
+    ? Object.fromEntries(Object.entries(node).filter(([k]) => k !== key))
+    : { ...node, [key]: inner }
+}
+
+/**
+ * Removes the key at `path` from the file's text (worker request `config.unset`), so the default
+ * applies, now and after a later default change. Refuses an unknown path, `version`, and a file that
+ * is not a JSON object. A missing key is fine: the file comes back as it was.
+ */
+export const unsetConfigText = (text: string | null, path: readonly string[]): PatchResult => {
+  if (!knownPath(path) || path[0] === 'version') return { ok: false, message: `config.unset refused: ${path.join('.') || '(empty path)'} is not a config key` }
+  if (text === null) return { ok: true, text: defaultConfigText() }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (error) {
+    return { ok: false, message: `config.json is not valid JSON, so it was left alone (${error instanceof Error ? error.message : String(error)})` }
+  }
+  if (!isObject(raw)) return { ok: false, message: 'config.json is not a JSON object, so it was left alone' }
+  return { ok: true, text: `${JSON.stringify(withoutPath(raw, path), null, 2)}\n` }
 }

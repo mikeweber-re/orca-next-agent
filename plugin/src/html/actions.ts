@@ -1,7 +1,7 @@
 // What a press in the HTML panel asks the worker, and what the panel shows after. Pure apart from
 // the bridge it is handed: `orca.plugin` and `orca.settings` in the frame, fakes in the tests.
 import type { PluginBridgeApi } from 'orca'
-import type { ConfigPatch, TypedAnswer } from '../config'
+import type { Config, ConfigPatch, TypedAnswer } from '../config'
 import type { PanelAnswerKind } from '../feed'
 import type { HoldAction, PanelFile } from '../protocol'
 import { isGroupBy } from './model'
@@ -19,10 +19,12 @@ export type Action =
   | { readonly kind: 'dismiss-stalled'; readonly key: string }
   | { readonly kind: 'group-by'; readonly value: string }
   | { readonly kind: 'auto'; readonly on: boolean }
-  /** One of the plugin's Orca settings (all on/off). */
-  | { readonly kind: 'setting'; readonly key: string; readonly value: boolean }
-  /** Part of config.json, written by the worker. */
-  | { readonly kind: 'config'; readonly patch: ConfigPatch }
+  /** One of the plugin's Orca settings (all on/off). `field`: the settings row, which shows the result. */
+  | { readonly kind: 'setting'; readonly key: string; readonly value: boolean; readonly field?: string }
+  /** Part of config.json, written by the worker. `field`: the settings row, which shows the result. */
+  | { readonly kind: 'config'; readonly patch: ConfigPatch; readonly field?: string }
+  /** Removes one key from config.json so its default applies (a row's reset). */
+  | { readonly kind: 'unset'; readonly path: readonly string[]; readonly field: string }
   | { readonly kind: 'open-file'; readonly file: PanelFile }
 
 export type Bridge = {
@@ -41,6 +43,14 @@ const WORKED = /^(Jumped to|Resumed) /
 const noteOf = (message: string): Msg => ({ type: 'note', note: WORKED.test(message) ? null : message })
 
 const okNote = ({ ok, message }: { ok: boolean; message: string }): Msg => ({ type: 'note', note: ok ? null : message })
+
+type ConfigAnswer = { ok: true; config: Config } | { ok: false; message: string }
+
+/** A config write's result: on a settings row ("Saved", or the message under it), else as the top note. */
+const fieldAnswer = (answer: ConfigAnswer, field: string | undefined): readonly Msg[] => {
+  if (answer.ok) return [{ type: 'config', config: answer.config }, field ? { type: 'field-saved', id: field } : { type: 'note', note: null }]
+  return [field ? { type: 'field-error', id: field, message: answer.message } : { type: 'note', note: answer.message }]
+}
 
 const ask = async (action: Action, { request, setSetting }: Bridge): Promise<readonly Msg[]> => {
   switch (action.kind) {
@@ -76,13 +86,17 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
     case 'auto':
       await setSetting('autoNext', action.on)
       return [{ type: 'auto', on: action.on }]
-    case 'setting':
+    case 'setting': {
       await setSetting(action.key, action.value)
-      return [{ type: 'setting', key: action.key, value: action.value }]
+      const set: Msg = { type: 'setting', key: action.key, value: action.value }
+      return action.field ? [set, { type: 'field-saved', id: action.field }] : [set]
+    }
     case 'config': {
       const answer = await request('config.set', { patch: action.patch })
-      return answer.ok ? [{ type: 'config', config: answer.config }, { type: 'note', note: null }] : [{ type: 'note', note: answer.message }]
+      return fieldAnswer(answer, action.field)
     }
+    case 'unset':
+      return fieldAnswer(await request('config.unset', { path: [...action.path] }), action.field)
     case 'open-file': {
       const answer = await request('files.open', { file: action.file })
       return answer.ok ? [{ type: 'file', file: null }, { type: 'note', note: null }] : [{ type: 'file', file: { path: answer.path, message: answer.message } }]

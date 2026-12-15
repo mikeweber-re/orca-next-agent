@@ -20,6 +20,8 @@ import { Panel, type On } from './view'
 const TICK_MS = 15_000
 /** How often the frame checks whether it can be seen (src/sidebar.ts); it tells the worker on a change. */
 const VISIBLE_CHECK_MS = 2_000
+/** How long a settings row says "Saved". */
+const SAVED_MS = 1_500
 /** How long a focused section stays lit; matches the na-flash animation in src/html/style.ts. */
 const FLASH_MS = 1_600
 
@@ -195,6 +197,14 @@ const App = () => {
     const done = setTimeout(() => send({ type: 'flash-done' }), FLASH_MS)
     return () => clearTimeout(done)
   }, [state.flash?.n])
+
+  // A settings row that saved shows "Saved" for a moment.
+  useEffect(() => {
+    if (state.saved.length === 0) return
+    const ids = state.saved
+    const done = setTimeout(() => ids.forEach((id) => send({ type: 'saved-done', id })), SAVED_MS)
+    return () => clearTimeout(done)
+  }, [state.saved.join(' ')])
 
   // panel.theme: variables over the sheet, and the full-accent class.
   const theme = state.config.panel.theme

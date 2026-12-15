@@ -123,6 +123,11 @@ declare module 'orca' {
      * use, or why the file was left alone.
      */
     'config.set': { input: { patch: ConfigPatch }; output: { ok: true; config: Config } | { ok: false; message: string } }
+    /**
+     * Removes one key from `config.json` (a dotted path as a list, e.g. ["autoJump", "debounceMs"]), so
+     * its default applies; the settings view's reset. Answers the config now in use, or why not.
+     */
+    'config.unset': { input: { path: string[] }; output: { ok: true; config: Config } | { ok: false; message: string } }
     /** This machine's working and idle panes (not in line), for the HTML panel. */
     'panes.get': { output: PaneLists }
     /**

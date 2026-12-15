@@ -633,6 +633,20 @@ test('config.set writes the patch into config.json, keeps the rest, applies it, 
   await worker.deactivate()
 })
 
+test('config.unset removes a key from config.json, applies the default, and refuses unknown keys', async () => {
+  const file = memoryConfigFiles(JSON.stringify({ autoJump: { debounceMs: 2000 }, mine: true }))
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(await worker.request('config.unset', { path: ['autoJump', 'debounceMs'] }), { ok: true, config: DEFAULT_CONFIG })
+  assert.deepEqual(JSON.parse(file.text() ?? ''), { mine: true })
+  assert.deepEqual(worker.posts.filter((p) => p.event === 'config.changed').at(-1)?.payload, DEFAULT_CONFIG)
+  const refused = await worker.request('config.unset', { path: ['nope'] })
+  assert.deepEqual(refused, { ok: false, message: 'config.unset refused: nope is not a config key' })
+  assert.deepEqual(JSON.parse(file.text() ?? ''), { mine: true })
+  await worker.deactivate()
+})
+
 test('previews drop agent chrome, a done pane shows its last message, and preview.cleanup false re-reads the raw screen', async () => {
   const file = memoryConfigFiles()
   const screen = ['⏺ Reading files.', '⏺ All tests pass.', '✻ Worked for 6s · done 1:24 PM', '─'.repeat(30), '❯', '─'.repeat(30), '  ⏵⏵ auto mode on']

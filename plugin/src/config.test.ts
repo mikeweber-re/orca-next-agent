@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
-import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText, patchConfigText } from './config'
+import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText, patchConfigText, unsetConfigText } from './config'
 
 /** Drops `//` and `/* *\/` comments outside strings: enough JSONC for the example file. */
 const stripComments = (text: string): string =>
@@ -100,6 +100,24 @@ test('patchConfigText refuses a bad value and leaves a broken file alone', () =>
   assert.deepEqual(bad, { ok: false, message: 'config.set refused: panel.groupBy: expected one of "none", "workspace", "project", got "host"' })
   assert.equal(patchConfigText('{ nope', { panel: { groupBy: 'none' } }).ok, false)
   assert.equal(patchConfigText('[1]', { panel: { groupBy: 'none' } }).ok, false)
+})
+
+test('unsetConfigText removes one key so its default applies, drops emptied parents, and refuses unknown paths', () => {
+  const file = JSON.stringify({ autoJump: { debounceMs: 2000, cooldownMs: 10 }, jump: { duplicatePressMs: 100 }, note: 'mine' })
+  const one = unsetConfigText(file, ['autoJump', 'debounceMs'])
+  assert.deepEqual(JSON.parse(one.ok ? one.text : ''), { autoJump: { cooldownMs: 10 }, jump: { duplicatePressMs: 100 }, note: 'mine' })
+  const emptied = unsetConfigText(file, ['jump', 'duplicatePressMs'])
+  assert.deepEqual(JSON.parse(emptied.ok ? emptied.text : ''), { autoJump: { debounceMs: 2000, cooldownMs: 10 }, note: 'mine' })
+  const missing = unsetConfigText(file, ['notify', 'quietHours'])
+  assert.deepEqual(JSON.parse(missing.ok ? missing.text : ''), JSON.parse(file))
+  assert.deepEqual(parseConfigText(one.ok ? one.text : '').config.autoJump.debounceMs, DEFAULT_CONFIG.autoJump.debounceMs)
+  assert.deepEqual(unsetConfigText(file, ['autoJump', 'nope']), { ok: false, message: 'config.unset refused: autoJump.nope is not a config key' })
+  assert.equal(unsetConfigText(file, ['version']).ok, false)
+  assert.equal(unsetConfigText(file, []).ok, false)
+  assert.equal(unsetConfigText('{ nope', ['autoJump', 'debounceMs']).ok, false)
+  assert.equal(unsetConfigText('[1]', ['autoJump', 'debounceMs']).ok, false)
+  const fresh = unsetConfigText(null, ['autoJump', 'debounceMs'])
+  assert.equal(fresh.ok && fresh.text, defaultConfigText())
 })
 
 test('answers.buttons keeps the default list when it is not an array or an item is bad', () => {

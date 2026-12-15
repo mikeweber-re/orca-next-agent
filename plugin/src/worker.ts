@@ -30,7 +30,7 @@ import { arm, decideFire, decideIdlePickup, IDLE_DEBOUNCE_MS, isArmedLocal, isAs
 import { classify, effectiveCategories, type PaneFacts, type Resolved } from './categories'
 import { hoursText, inHours, msUntilEnd } from './hours'
 import { permissionsView } from './settings-schema'
-import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, patchConfigText, type Config } from './config'
+import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, patchConfigText, unsetConfigText, type Config } from './config'
 import { hasMiss, namesFor, needsProjectList, toNames, workspaceIdOf, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
@@ -1259,6 +1259,18 @@ export const makeWorker = (deps: Deps): Worker => {
       configFiles.write(result.text)
       orca.log(`config: set ${JSON.stringify(patch)}`)
       // The watcher reloads it too; applying now answers with the config in use.
+      loadConfig()
+      await applyConfig()
+      return { ok: true as const, config }
+    })
+    orca.panels.handle('config.unset', async ({ path }) => {
+      const result = unsetConfigText(configFiles.read(), path)
+      if (!result.ok) {
+        orca.log(result.message)
+        return result
+      }
+      configFiles.write(result.text)
+      orca.log(`config: unset ${path.join('.')}`)
       loadConfig()
       await applyConfig()
       return { ok: true as const, config }

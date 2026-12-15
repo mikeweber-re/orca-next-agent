@@ -41,8 +41,14 @@ export type PanelState = {
   readonly view: 'queue' | 'settings'
   /** The plugin's Orca settings (`orca.settings.get()`); empty until read. */
   readonly orcaSettings: Readonly<Record<string, unknown>>
-  /** Open groups in the settings view; all closed each time the view opens. */
+  /** Open groups in the settings view (and `<group>:advanced` folds); kept for the session. */
   readonly groups: readonly string[]
+  /** The settings view's search box. */
+  readonly search: string
+  /** Settings rows mid-edit: the text in the box, and why it is not saved (null: fine so far). */
+  readonly edits: Readonly<Record<string, FieldEdit>>
+  /** Settings rows that just saved, showing "Saved" until `saved-done`. */
+  readonly saved: readonly string[]
   /** A file Orca would not open: its path, shown with Copy. */
   readonly file: { readonly path: string; readonly message: string } | null
   /** The row whose hover card opens upward (it sits near the frame's bottom). */
@@ -52,6 +58,9 @@ export type PanelState = {
   readonly flash: { readonly section: PanelSection; readonly n: number } | null
   readonly now: number
 }
+
+/** A settings row mid-edit: `raw` is what the box shows instead of the saved value. */
+export type FieldEdit = { readonly raw: string; readonly error: string | null }
 
 export const initialState = (now: number): PanelState => ({
   line: null,
@@ -70,6 +79,9 @@ export const initialState = (now: number): PanelState => ({
   view: 'queue',
   orcaSettings: {},
   groups: [],
+  search: '',
+  edits: {},
+  saved: [],
   file: null,
   flipUp: null,
   flash: null,
@@ -95,10 +107,22 @@ export type Msg =
   | { readonly type: 'settings'; readonly values: Readonly<Record<string, unknown>> }
   | { readonly type: 'setting'; readonly key: string; readonly value: unknown }
   | { readonly type: 'toggle-group'; readonly id: string }
+  | { readonly type: 'search'; readonly text: string }
+  /** A settings box's text, and why it cannot be saved yet (null: it can). */
+  | { readonly type: 'field-edit'; readonly id: string; readonly raw: string; readonly error: string | null }
+  /** Puts the saved value back in a box (Escape). */
+  | { readonly type: 'field-clear'; readonly id: string }
+  | { readonly type: 'field-saved'; readonly id: string }
+  /** The worker refused a row's write: the message shows under that row. */
+  | { readonly type: 'field-error'; readonly id: string; readonly message: string }
+  | { readonly type: 'saved-done'; readonly id: string }
   | { readonly type: 'file'; readonly file: { readonly path: string; readonly message: string } | null }
   | { readonly type: 'focus-section'; readonly section: PanelSection }
   | { readonly type: 'flash-done' }
   | { readonly type: 'tick'; readonly now: number }
+
+const without = <T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> =>
+  Object.fromEntries(Object.entries(record).filter(([k]) => k !== key))
 
 const toggle = <T>(list: readonly T[], item: T): readonly T[] => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
 
@@ -133,13 +157,26 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
     case 'flip':
       return state.flipUp === msg.key ? state : { ...state, flipUp: msg.key }
     case 'view':
-      return { ...state, view: msg.view, groups: [], file: null }
+      // Open groups stay open for the session; edits and the search start fresh on each visit.
+      return { ...state, view: msg.view, search: '', edits: {}, saved: [], file: null }
     case 'settings':
       return { ...state, orcaSettings: msg.values, auto: msg.values.autoNext === true }
     case 'setting':
       return { ...state, orcaSettings: { ...state.orcaSettings, [msg.key]: msg.value }, ...(msg.key === 'autoNext' ? { auto: msg.value === true } : {}) }
     case 'toggle-group':
       return { ...state, groups: toggle(state.groups, msg.id) }
+    case 'search':
+      return { ...state, search: msg.text }
+    case 'field-edit':
+      return { ...state, edits: { ...state.edits, [msg.id]: { raw: msg.raw, error: msg.error } }, saved: state.saved.filter((id) => id !== msg.id) }
+    case 'field-clear':
+      return { ...state, edits: without(state.edits, msg.id) }
+    case 'field-saved':
+      return { ...state, edits: without(state.edits, msg.id), saved: [...state.saved.filter((id) => id !== msg.id), msg.id] }
+    case 'field-error':
+      return { ...state, edits: { ...state.edits, [msg.id]: { raw: state.edits[msg.id]?.raw ?? '', error: msg.message } }, saved: state.saved.filter((id) => id !== msg.id) }
+    case 'saved-done':
+      return state.saved.includes(msg.id) ? { ...state, saved: state.saved.filter((id) => id !== msg.id) } : state
     case 'file':
       return { ...state, file: msg.file }
     case 'focus-section':
@@ -147,7 +184,9 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return {
         ...state,
         view: 'queue',
-        groups: [],
+        search: '',
+        edits: {},
+        saved: [],
         file: null,
         sections: msg.section === 'needs' || state.sections.includes(msg.section) ? state.sections : [...state.sections, msg.section],
         flash: { section: msg.section, n: (state.flash?.n ?? 0) + 1 }

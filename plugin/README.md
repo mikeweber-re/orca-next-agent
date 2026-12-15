@@ -74,11 +74,29 @@ three shortcut keys in use (see Shortcuts) itself while it has focus.
 
 ### Settings view (since 0.9.0)
 
-The gear opens settings inside the panel; the back arrow returns to the line. Groups (all closed
-when the view opens): Jumping, Auto-form, Notifications, Panel, Status bar, Shortcuts, Files. Orca
-settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`) are written with
-`orca.settings.set`; config.json options go through the worker's `config.set`, which keeps the rest
-of the file. Answer buttons and rules stay in config.json. Shortcuts lists the key each command uses
+The gear opens settings inside the panel; the back arrow returns to the line. Since 0.9.5 one
+schema (`SETTINGS_SCHEMA` in `src/settings-schema.ts`) draws every knob, so each config.json value
+has an input except the file-only ones (`FILE_ONLY`: answer buttons, the rule list, feed answers,
+the log path, `categoryDefaults`). Sections, in order: Safety, Jumping, Auto-form, Notifications,
+Session types, Panel, Status bar, Theme, Shortcuts, Files. Each has a one-line intro; the open ones
+stay open until the panel reloads. A search box filters rows by label, help and config key.
+
+Each row: the label and its control, then a help line with the default and range ("Default 20 s,
+5 to 600."). Number boxes have - and + buttons and the unit inside the box; time windows use two
+time pickers with a read-back ("22:00 to 07:00 (9 h), runs past midnight."); agents are chips with
+a pick list; deny words are chips you can add to (built-in words stay); 2 or 3 options are a
+segmented control. A changed value gets an accent bar and a reset button; reset removes the key
+from config.json (worker request `config.unset`) so the default applies, or sets an Orca setting
+back to its manifest default. Rows under a switch that is off are dimmed and disabled and say which
+switch to turn on. Switches, chips and choices save at once; boxes save on Enter or leaving the box.
+A bad value is never written: the row turns red with the reason under it, and Escape puts the saved
+value back. A saved row says "Saved" for a moment; a refused write shows the worker's message under
+that row. Pure parts: `src/html/fields.ts` (values, checks, default lines). The session types grid
+and the theme editor plug in through `SECTION_BLOCKS` in `src/html/settings-view.ts`.
+
+Orca settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`, `pauseAll`)
+are written with `orca.settings.set`; config.json options go through the worker's `config.set`,
+which keeps the rest of the file. Shortcuts lists the key each command uses
 now; Orca has no action a plugin can run to open its settings, so it names Orca Settings >
 Shortcuts. Files opens config.json, the jump log and the auto-form log in Orca's editor
 (`files.open` in the worker). `editor.open` takes only a path inside the workspace, so since 0.9.4
