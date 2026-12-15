@@ -278,7 +278,8 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
   {
     id: 'theme',
     label: 'Theme',
-    intro: 'Panel colors over the built-in look.',
+    intro: 'Pick a preset or make your own. Nothing changes until you Apply.',
+    block: 'theme',
     fields: [
       {
         id: 'panel.theme.accentUsage',
@@ -350,6 +351,9 @@ export const FILE_ONLY: readonly string[] = [
   'autoForm.log.path',
   'categoryDefaults'
 ]
+
+/** config.json leaves a custom section block draws instead of schema rows (the theme editor's saved themes). */
+export const BLOCK_ONLY: readonly string[] = ['panel.themes', 'panel.themeName']
 
 
 const at = (value: unknown, path: readonly string[]): unknown =>

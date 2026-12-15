@@ -11,6 +11,7 @@ import { chordMatches, flipsUp, moveFocus, rowKeyIntent } from './model'
 import { initialState, reduce, type Msg, type PanelState } from './state'
 import { PANEL_CSS } from './style'
 import { FULL_CLASS, themeCss } from './theme'
+import { shownTheme } from './themes'
 import { html } from './ui'
 import { useEffect, useReducer, useRef } from './vendor/hooks.mjs'
 import { render } from './vendor/preact.mjs'
@@ -206,8 +207,8 @@ const App = () => {
     return () => clearTimeout(done)
   }, [state.saved.join(' ')])
 
-  // panel.theme: variables over the sheet, and the full-accent class.
-  const theme = state.config.panel.theme
+  // panel.theme (or the theme editor's draft while it previews on the whole panel): variables over the sheet, and the full-accent class.
+  const theme = shownTheme(state)
   useEffect(() => {
     themeStyle.textContent = themeCss(theme)
     document.documentElement.classList.toggle(FULL_CLASS, theme.accentUsage === 'full')

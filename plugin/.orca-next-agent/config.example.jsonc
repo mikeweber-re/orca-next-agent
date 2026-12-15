@@ -55,7 +55,19 @@
       "accentUsage": "sparse",
       "dark": { "accent": null, "bg": null, "surface": null, "raise": null, "line": null, "lineStrong": null, "text": null, "muted": null },
       "light": { "accent": null, "bg": null, "surface": null, "raise": null, "line": null, "lineStrong": null, "text": null, "muted": null }
-    }
+    },
+
+    // array of { name, accentUsage?, dark?, light? }. Default: [].
+    // Themes kept by name, so the gear's Theme section can switch between them (it writes this list
+    // with Save as and Delete). Same color rules as "theme"; colors left out are null. Names are 1 to
+    // 40 characters and unique (case does not matter); at most 30 themes. Applying one copies it
+    // into "theme", which is what the panel draws.
+    "themes": [],
+
+    // string or null. Default: null.
+    // The preset or saved theme "theme" was last applied from, so the gear can show it as in use.
+    // null: none, or "theme" was edited by hand. Only a label: the colors always come from "theme".
+    "themeName": null
   },
 
   "pendingTool": {

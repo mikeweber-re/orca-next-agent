@@ -6,6 +6,7 @@ import type { KeyHints } from '../keys'
 import { NO_PANES, type PaneLists } from '../panes'
 import type { PanelLine, PanelSection, StalledRow } from '../protocol'
 import type { DayStats } from '../stats'
+import type { ThemeUi } from './themes'
 
 /** The folding sections under the line. Each starts closed every time the panel opens. */
 export const SECTIONS = ['working', 'idle', 'snoozed', 'resolved', 'more'] as const
@@ -56,6 +57,8 @@ export type PanelState = {
   /** The section a Working or Idle status bar click asked for (`panel.focusSection`), lit orange for a moment. */
   /** `n` counts the clicks, so a second click on the same section scrolls and lights it again. */
   readonly flash: { readonly section: PanelSection; readonly n: number } | null
+  /** The theme editor's draft and boxes (src/html/themes.ts); null until it is touched, and after each visit. */
+  readonly themeUi: ThemeUi | null
   readonly now: number
 }
 
@@ -85,6 +88,7 @@ export const initialState = (now: number): PanelState => ({
   file: null,
   flipUp: null,
   flash: null,
+  themeUi: null,
   now
 })
 
@@ -119,6 +123,8 @@ export type Msg =
   | { readonly type: 'file'; readonly file: { readonly path: string; readonly message: string } | null }
   | { readonly type: 'focus-section'; readonly section: PanelSection }
   | { readonly type: 'flash-done' }
+  /** The theme editor's next state (src/html/themes.ts works it out); null drops the draft. */
+  | { readonly type: 'theme-ui'; readonly ui: ThemeUi | null }
   | { readonly type: 'tick'; readonly now: number }
 
 const without = <T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> =>
@@ -158,7 +164,7 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return state.flipUp === msg.key ? state : { ...state, flipUp: msg.key }
     case 'view':
       // Open groups stay open for the session; edits and the search start fresh on each visit.
-      return { ...state, view: msg.view, search: '', edits: {}, saved: [], file: null }
+      return { ...state, view: msg.view, search: '', edits: {}, saved: [], file: null, themeUi: null }
     case 'settings':
       return { ...state, orcaSettings: msg.values, auto: msg.values.autoNext === true }
     case 'setting':
@@ -188,11 +194,14 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
         edits: {},
         saved: [],
         file: null,
+        themeUi: null,
         sections: msg.section === 'needs' || state.sections.includes(msg.section) ? state.sections : [...state.sections, msg.section],
         flash: { section: msg.section, n: (state.flash?.n ?? 0) + 1 }
       }
     case 'flash-done':
       return state.flash === null ? state : { ...state, flash: null }
+    case 'theme-ui':
+      return { ...state, themeUi: msg.ui }
     case 'tick':
       return { ...state, now: msg.now }
   }

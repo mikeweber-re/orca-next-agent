@@ -47,7 +47,63 @@ export type PanelTheme = {
   readonly light: ThemeColors
 }
 
-const NO_COLORS: ThemeColors = { accent: null, bg: null, surface: null, raise: null, line: null, lineStrong: null, text: null, muted: null }
+export const NO_COLORS: ThemeColors = { accent: null, bg: null, surface: null, raise: null, line: null, lineStrong: null, text: null, muted: null }
+
+/** A theme kept under a name in `panel.themes`, so the gear can switch back to it. */
+export type SavedTheme = PanelTheme & { readonly name: string }
+
+/** Limits on `panel.themes`. */
+export const THEME_NAME_MAX = 40
+export const THEMES_MAX = 30
+
+/** The color keys every theme mode has, in the order the gear lists them. */
+export const THEME_KEYS = ['accent', 'bg', 'surface', 'raise', 'line', 'lineStrong', 'text', 'muted'] as const satisfies readonly (keyof ThemeColors)[]
+
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
+
+/** Why `value` is not a theme color ("#rgb", "#rrggbb" or null), else null. */
+export const colorProblem = (value: unknown): string | null =>
+  value === null || (typeof value === 'string' && HEX.test(value)) ? null : `expected "#rgb" or "#rrggbb", or null, got ${JSON.stringify(value)}`
+
+/** Why `value` is not a theme name (1 to 40 characters, not only spaces), else null. */
+export const themeNameProblem = (value: unknown): string | null => {
+  if (typeof value !== 'string') return `expected a name, got ${value === null ? 'null' : typeof value}`
+  if (value.trim() === '') return 'the name is empty'
+  return value.length > THEME_NAME_MAX ? `the name is longer than ${THEME_NAME_MAX} characters` : null
+}
+
+/** One mode's colors from a partial object: keys left out are null. Problems name the path. */
+const checkColors = (value: unknown, path: string): { colors: ThemeColors | null; problems: string[] } => {
+  if (value === undefined) return { colors: NO_COLORS, problems: [] }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { colors: null, problems: [`${path}: expected an object of colors`] }
+  const entries = Object.entries(value as Record<string, unknown>)
+  const problems = entries.flatMap(([key, v]) => {
+    if (!(THEME_KEYS as readonly string[]).includes(key)) return [`${path}.${key}: unknown color (use ${THEME_KEYS.join(', ')})`]
+    const why = colorProblem(v)
+    return why ? [`${path}.${key}: ${why}`] : []
+  })
+  return problems.length > 0 ? { colors: null, problems } : { colors: { ...NO_COLORS, ...(value as Partial<ThemeColors>) }, problems: [] }
+}
+
+/**
+ * A theme object (`{ name?, accentUsage?, dark?, light? }`) checked with the config's own rules:
+ * colors are hex or null, missing ones are null, `accentUsage` defaults to sparse. `needName`: the
+ * name must be there (saved themes); otherwise it may be left out. Used for `panel.themes` and the
+ * gear's JSON import.
+ */
+export const checkTheme = (value: unknown, path: string, needName: boolean): { theme: SavedTheme | null; problems: string[] } => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { theme: null, problems: [`${path}: expected an object like { "name": ..., "dark": { "accent": "#ff4f00" } }`] }
+  const raw = value as Record<string, unknown>
+  const unknown = Object.keys(raw).filter((k) => !['name', 'accentUsage', 'dark', 'light'].includes(k)).map((k) => `${path}.${k}: unknown key (use name, accentUsage, dark, light)`)
+  const nameWhy = raw.name === undefined && !needName ? null : themeNameProblem(raw.name)
+  const usage = raw.accentUsage === undefined ? 'sparse' : raw.accentUsage
+  const usageWhy = (ACCENT_USAGE as readonly unknown[]).includes(usage) ? null : `${path}.accentUsage: expected "sparse" or "full", got ${JSON.stringify(raw.accentUsage)}`
+  const dark = checkColors(raw.dark, `${path}.dark`)
+  const light = checkColors(raw.light, `${path}.light`)
+  const problems = [...unknown, ...(nameWhy ? [`${path}.name: ${nameWhy}`] : []), ...(usageWhy ? [usageWhy] : []), ...dark.problems, ...light.problems]
+  if (problems.length > 0 || !dark.colors || !light.colors) return { theme: null, problems }
+  return { theme: { name: typeof raw.name === 'string' ? raw.name.trim() : '', accentUsage: usage as AccentUsage, dark: dark.colors, light: light.colors }, problems: [] }
+}
 
 export type Config = {
   /** Shape version, so a later shape can migrate an older file. */
@@ -69,6 +125,10 @@ export type Config = {
     readonly groupBy: GroupBy
     /** Colors over the built-in look (src/html/theme.ts). */
     readonly theme: PanelTheme
+    /** Themes kept by name (the gear's Save as); applying one copies it into `theme`. */
+    readonly themes: readonly SavedTheme[]
+    /** The preset or saved theme `theme` was applied from; null: none (edited by hand, or before 0.9.7). */
+    readonly themeName: string | null
   }
   readonly pendingTool: {
     /** Show the tool call each agent is waiting to run on its panel row. */
@@ -170,7 +230,7 @@ export type Config = {
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true, working: true, idle: true },
-  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS } },
+  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS }, themes: [], themeName: null },
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false, quietHours: null },
   snooze: { enabled: true, minutes: 10 },
@@ -221,6 +281,8 @@ type Leaf =
   | { readonly kind: 'intOrNull'; readonly min: number; readonly max: number }
   | { readonly kind: 'categories' }
   | { readonly kind: 'controls' }
+  | { readonly kind: 'themes' }
+  | { readonly kind: 'themeName' }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -232,7 +294,7 @@ const COLORS: Spec = { accent: color, bg: color, surface: color, raise: color, l
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool, working: bool, idle: bool },
-  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS } },
+  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS }, themes: { kind: 'themes' }, themeName: { kind: 'themeName' } },
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool, quietHours: { kind: 'hours' } },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
@@ -331,8 +393,25 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
   }
   if (leaf.kind === 'color') {
     // Hex only: the panel writes these into a style sheet, so nothing else may reach it.
+    const why = colorProblem(value)
+    return why ? { problem: `${path}: ${why}` } : { value }
+  }
+  if (leaf.kind === 'themeName') {
     if (value === null) return { value: null }
-    return typeof value === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? { value } : { problem: `${path}: expected "#rgb" or "#rrggbb", or null, got ${JSON.stringify(value)}` }
+    const why = themeNameProblem(value)
+    return why ? { problem: `${path}: ${why}` } : { value }
+  }
+  if (leaf.kind === 'themes') {
+    // Like categories: bad themes are skipped one problem each, a repeated name keeps the first, at most THEMES_MAX.
+    if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
+    const checked = value.map((item, index) => checkTheme(item, `${path}[${index}]`, true))
+    const good = checked.flatMap(({ theme }) => (theme ? [theme] : []))
+    const key = (t: SavedTheme): string => t.name.toLowerCase()
+    const unique = good.filter((t, i) => good.findIndex((u) => key(u) === key(t)) === i)
+    const dupes = good.filter((t, i) => good.findIndex((u) => key(u) === key(t)) !== i).map((t) => `${path}: "${t.name}" is listed twice; the first wins`)
+    const over = unique.length > THEMES_MAX ? [`${path}: more than ${THEMES_MAX} themes; the rest are skipped`] : []
+    const problems = [...checked.flatMap(({ problems }) => problems), ...dupes, ...over]
+    return { value: unique.slice(0, THEMES_MAX), ...(problems.length > 0 ? { problem: problems } : {}) }
   }
   if (leaf.kind === 'intOrNull') return value === null ? { value: null } : clampInt(leaf, value, path)
   if (leaf.kind === 'categories') {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 import { configLeafPaths, DEFAULT_CONFIG, type Config } from '../config'
 import { keyHints } from '../keys'
-import { FILE_ONLY, ORCA_KEYS, SCHEMA_FIELDS, SETTINGS_SCHEMA } from '../settings-schema'
+import { BLOCK_ONLY, FILE_ONLY, ORCA_KEYS, SCHEMA_FIELDS, SETTINGS_SCHEMA } from '../settings-schema'
 import type { Action } from './actions'
 import { runAction, type Bridge } from './actions'
 import { SHORTCUTS_PATH } from './settings-view'
@@ -36,7 +36,7 @@ test('every Orca setting the manifest declares has a field, and no field names o
 
 test('every config.json leaf has a field or is on the file-only list, and nothing is on both', () => {
   const drawn = new Set(SCHEMA_FIELDS.flatMap((f) => (f.source.kind === 'config' && f.kind !== 'rule' ? [f.source.path.join('.')] : [])))
-  const missing = configLeafPaths().filter((p) => !drawn.has(p) && !FILE_ONLY.includes(p))
+  const missing = configLeafPaths().filter((p) => !drawn.has(p) && !FILE_ONLY.includes(p) && !BLOCK_ONLY.includes(p))
   assert.deepEqual(missing, [])
   assert.deepEqual(FILE_ONLY.filter((p) => drawn.has(p)), [])
   assert.deepEqual(FILE_ONLY.filter((p) => !configLeafPaths().includes(p)), [])
@@ -252,20 +252,6 @@ test('selects of 2 or 3 options are segmented; rules are lock lines; Pause all i
   assert.equal(findAll(row(tree, 'autoForm.recommendedOnly'), (el) => el.tag === 'button' || el.tag === 'input').length, 0)
   const pause = row(tree, 'pauseAll')
   assert.ok(classes(pause).includes('na-field--banner') && classes(pause).includes('is-danger'))
-})
-
-test('colors: a hex box with a picker; bad hex errors under the row; empty means built-in', () => {
-  const { tree, acts, sent } = draw([settings, open('theme')])
-  const r = row(tree, 'panel.theme.dark.accent')
-  fire(one(r, byLabel('Dark accent')), 'onChange', { currentTarget: { value: 'red' } })
-  fire(one(r, byLabel('Dark accent')), 'onChange', { currentTarget: { value: '#FF4F00' } })
-  fire(one(r, byLabel('Dark accent: pick')), 'onChange', { currentTarget: { value: '#00ff00' } })
-  assert.deepEqual(sent[0], { type: 'field-edit', id: 'panel.theme.dark.accent', raw: 'red', error: 'Needs "#rgb" or "#rrggbb", or empty for built-in.' })
-  assert.deepEqual(acts, [
-    { kind: 'config', patch: { panel: { theme: { dark: { accent: '#ff4f00' } } } }, field: 'panel.theme.dark.accent' },
-    { kind: 'config', patch: { panel: { theme: { dark: { accent: '#00ff00' } } } }, field: 'panel.theme.dark.accent' }
-  ])
-  assert.ok(classes(one(r, hasClass('na-swatch'))).includes('is-builtin'))
 })
 
 test('a refused write shows under its row; a saved one says Saved; unset asks the worker', async () => {

@@ -92,7 +92,8 @@ switch to turn on. Switches, chips and choices save at once; boxes save on Enter
 A bad value is never written: the row turns red with the reason under it, and Escape puts the saved
 value back. A saved row says "Saved" for a moment; a refused write shows the worker's message under
 that row. Pure parts: `src/html/fields.ts` (values, checks, default lines). The session types grid
-and the theme editor plug in through `SECTION_BLOCKS` in `src/html/settings-view.ts`.
+and the theme editor (see Theme editor and saved themes) plug in through `SECTION_BLOCKS` in
+`src/html/settings-view.ts`; `BLOCK_ONLY` lists the config keys a block draws instead of a row.
 
 Orca settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`, `pauseAll`)
 are written with `orca.settings.set`; config.json options go through the worker's `config.set`,
@@ -590,6 +591,35 @@ the Needs you header, waiting dots) or `"full"` (also the brand, waiting state l
 `lineStrong`, `text` and `muted` as `#rrggbb`. A grey left out (or `null`) follows Orca's theme.
 Only `accent` has a built-in default: `#7c5cff` dark, `#6941e0` light. Hover shades are mixed
 from the accent. `src/html/theme.ts` holds the rules.
+
+### Theme editor and saved themes (since 0.9.7)
+
+The gear's Theme section edits a draft; nothing changes until you press Apply.
+
+- A strip of cards: the presets Default (fixed built-in greys), Follow Orca (every color null, so
+  the greys come from Orca's theme) and Ember (orange `#ff4f00` accent, sparse), then your saved
+  themes, and Import. Clicking a card loads it into the draft. The card in use has a dot; a
+  `panel.theme` that matches no card shows as "Custom (not saved)". A file from before 0.9.7 keeps
+  working as it is: its `panel.theme` is still what the panel draws.
+- Editor: a Dark / Light tab, the accent, Accent use (Sparse / Full), and the seven greys under
+  "Advanced greys". Each color is a swatch plus a hex box; empty means built-in. A bad hex turns
+  the row red and stays out of the draft. A changed color shows a reset back to the card's value.
+- Live preview: a small panel drawn with the draft. "Whole panel" paints the real panel with the
+  draft too, until you leave the gear; nothing is written.
+- Bar: Discard, Save as (a name, 1 to 40 characters, not a preset's; an existing saved name is
+  replaced) and Apply. Apply writes `panel.theme` and `panel.themeName` in one `config.set`.
+- Copy JSON puts `{ name, accentUsage, dark, light }` on the clipboard (only set colors). Import
+  takes the same shape, checks it with the config's own rules, shows the first problem, and loads
+  it into the draft. Delete (saved themes only) asks first.
+- Back with a draft nobody applied asks "Leave and drop them?".
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `panel.themes` | array of `{ name, accentUsage?, dark?, light? }`, at most 30, names unique | `[]` | Themes kept by name. Colors left out are null. A bad theme is skipped and logged. |
+| `panel.themeName` | string or `null` | `null` | Which preset or saved theme `panel.theme` came from. A label only; colors always come from `panel.theme`. |
+
+Pure parts: `src/html/themes.ts` (presets, matching, import and export, the draft); the view is
+`src/html/theme-editor.ts`, plugged in as `SECTION_BLOCKS.theme`.
 
 ## Client config (since 0.5.0)
 

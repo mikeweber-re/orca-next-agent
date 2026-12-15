@@ -195,3 +195,68 @@ test('migration: old autoForm.workspaces/blockWorkspaces become categories once,
   assert.deepEqual(both.config.categories, [])
   assert.deepEqual(both.problems, ['autoForm.workspaces/blockWorkspaces: ignored, categories is set (move them into a category)'])
 })
+
+// --- Saved themes (panel.themes, panel.themeName) ---
+
+const LIVE_EMBER = {
+  panel: {
+    enabled: true,
+    groupBy: 'workspace',
+    theme: { accentUsage: 'sparse', dark: { accent: '#ff4f00', muted: '#a1a1a1' }, light: { accent: '#ff4f00', muted: '#6a7282', raise: '#ffede5' } }
+  }
+}
+
+test('a file from before saved themes (partial panel.theme, no themes keys) parses clean and keeps its colors', () => {
+  const { config, problems } = parseConfig(LIVE_EMBER)
+  assert.deepEqual(problems, [])
+  assert.deepEqual(config.panel.themes, [])
+  assert.equal(config.panel.themeName, null)
+  assert.equal(config.panel.theme.dark.accent, '#ff4f00')
+  assert.equal(config.panel.theme.light.raise, '#ffede5')
+  assert.equal(config.panel.theme.dark.bg, null)
+})
+
+test('saved themes: partial colors fill with null; bad ones are skipped one problem each; a repeated name keeps the first', () => {
+  const { config, problems } = parseConfig({
+    panel: {
+      themes: [
+        { name: 'Dusk', dark: { accent: '#9b7bff' } },
+        { name: 'dusk', accentUsage: 'full' },
+        { name: '', dark: {} },
+        { name: 'Bad', dark: { accent: 'red' } },
+        { name: 'Odd', glow: true },
+        'x'
+      ],
+      themeName: 'Dusk'
+    }
+  })
+  assert.deepEqual(config.panel.themes.map((t) => t.name), ['Dusk'])
+  assert.deepEqual(config.panel.themes[0], { name: 'Dusk', accentUsage: 'sparse', dark: { ...DEFAULT_CONFIG.panel.theme.dark, accent: '#9b7bff' }, light: DEFAULT_CONFIG.panel.theme.light })
+  assert.equal(config.panel.themeName, 'Dusk')
+  assert.deepEqual(problems, [
+    'panel.themes[2].name: the name is empty',
+    'panel.themes[3].dark.accent: expected "#rgb" or "#rrggbb", or null, got "red"',
+    'panel.themes[4].glow: unknown key (use name, accentUsage, dark, light)',
+    'panel.themes[5]: expected an object like { "name": ..., "dark": { "accent": "#ff4f00" } }',
+    'panel.themes: "dusk" is listed twice; the first wins'
+  ])
+})
+
+test('saved themes: names are 1 to 40 characters and at most 30 themes are kept', () => {
+  const long = parseConfig({ panel: { themes: [{ name: 'x'.repeat(41) }], themeName: 'y'.repeat(41) } })
+  assert.deepEqual(long.config.panel.themes, [])
+  assert.equal(long.config.panel.themeName, null)
+  assert.equal(long.problems.length, 2)
+  const many = parseConfig({ panel: { themes: Array.from({ length: 31 }, (_, i) => ({ name: `T${i}` })) } })
+  assert.equal(many.config.panel.themes.length, 30)
+  assert.deepEqual(many.problems, ['panel.themes: more than 30 themes; the rest are skipped'])
+})
+
+test('config.set refuses a bad saved theme and writes a good one, leaving the rest of the file', () => {
+  assert.equal(patchConfigText('{}', { panel: { themes: [{ name: 'A', accentUsage: 'sparse', dark: { accent: 'nope' } }] } } as never).ok, false)
+  const ok = patchConfigText(JSON.stringify(LIVE_EMBER), { panel: { themes: [{ name: 'A', accentUsage: 'full' }], themeName: 'A' } } as never)
+  assert.ok(ok.ok)
+  const written = JSON.parse(ok.ok ? ok.text : '')
+  assert.deepEqual(written.panel.theme, LIVE_EMBER.panel.theme)
+  assert.deepEqual(written.panel.themes, [{ name: 'A', accentUsage: 'full' }])
+})

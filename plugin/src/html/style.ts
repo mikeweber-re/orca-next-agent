@@ -305,6 +305,54 @@ p { margin: 0; }
 .na-path-row { display: flex; gap: 4px; min-width: 0; }
 .na-path-row .na-input { flex: 1; font-family: var(--na-mono); font-size: 11px; }
 
+/* Theme editor (src/html/theme-editor.ts). The preview draws from --p-* variables set inline. */
+.na-theme { display: flex; flex-direction: column; gap: 8px; }
+.na-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.na-preset { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 6px; text-align: left; border: 1px solid var(--na-line); border-radius: var(--na-radius); background: var(--na-surface); min-width: 0; }
+.na-preset:hover { border-color: var(--na-line-strong); }
+.na-preset.is-on { border-color: var(--na-accent); }
+.na-preset.is-add { display: grid; place-items: center; color: var(--na-muted); border-style: dashed; background: none; min-height: 52px; }
+.na-sw3 { display: flex; height: 16px; border-radius: 4px; overflow: hidden; border: 1px solid var(--na-line); }
+.na-sw3 i { flex: 1; }
+.na-preset-name { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
+.na-preset-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--na-accent); flex: none; }
+.na-preset-note { color: var(--na-muted); font-size: 10px; }
+.na-theme-tools { display: flex; flex-direction: column; gap: 4px; }
+.na-theme-btns { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.na-btn--danger { color: var(--na-red); }
+.na-btn--primary { background: var(--na-accent); border-color: var(--na-accent); color: var(--na-on-accent); font-weight: 600; }
+.na-btn--primary:hover:not(:disabled) { background: var(--na-accent-soft); border-color: var(--na-accent-soft); color: var(--na-on-accent); }
+.na-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--na-line-strong); border-radius: var(--na-radius); font-size: 11px; }
+.na-confirm span { flex: 1 1 160px; }
+.na-import { display: flex; flex-direction: column; gap: 4px; }
+.na-import-box { font: 10.5px var(--na-mono); resize: vertical; min-height: 64px; }
+.na-theme-editor { display: flex; flex-direction: column; gap: 4px; }
+.na-theme-mode { padding: 0 2px; }
+.na-theme-preview-wrap { display: flex; flex-direction: column; gap: 4px; }
+.na-tpreview { border: 1px solid var(--p-line); border-radius: var(--na-radius); padding: 8px; background: var(--p-bg); color: var(--p-text); display: flex; flex-direction: column; gap: 2px; }
+.na-tp-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.na-tp-brand { flex: 1; font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+.na-tpreview.is-full .na-tp-brand { color: var(--p-accent); }
+.na-tp-btn { background: var(--p-accent); color: #ffffff; border-radius: 4px; padding: 1px 7px; font-size: 10px; font-weight: 600; }
+.na-tp-ghost { border: 1px solid var(--p-line-strong); border-radius: 4px; padding: 0 6px; font-size: 10px; color: var(--p-muted); }
+.na-tpreview.is-full .na-tp-ghost { border-color: var(--p-accent); color: var(--p-accent); }
+.na-tp-sec { font-size: 9px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--p-accent); border-bottom: 1px solid var(--p-accent); margin: 4px 0 2px; padding-bottom: 2px; }
+.na-tp-sec.is-muted { color: var(--p-muted); border-color: var(--p-line); }
+.na-tp-row { display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 4px; background: var(--p-surface); font-size: 11px; min-width: 0; }
+.na-tp-row.is-hover { background: var(--p-raise); }
+.na-tp-row b { flex: 1; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.na-tp-row small { color: var(--p-muted); font-size: 10px; }
+.na-tp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--p-accent); flex: none; }
+.na-tp-dot.is-work { background: var(--na-amber); }
+.na-tp-switch { width: 22px; height: 12px; border-radius: 999px; background: var(--p-accent); display: inline-flex; justify-content: flex-end; padding: 1px; }
+.na-tp-switch i { width: 10px; height: 10px; border-radius: 50%; background: #ffffff; }
+.na-savebar { position: sticky; bottom: 0; z-index: 1; display: flex; flex-direction: column; gap: 4px; padding: 8px; margin: 0 -8px -8px; background: color-mix(in srgb, var(--na-bg) 92%, transparent); border-top: 1px solid var(--na-line); backdrop-filter: blur(4px); }
+.na-savebar .na-field-line { flex-wrap: wrap; }
+.na-savebar-text { flex: 1 1 120px; color: var(--na-muted); font-size: 11px; display: inline-flex; align-items: center; gap: 6px; }
+.na-savebar-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--na-accent); display: inline-block; }
+.na-savebar-ask { display: flex; flex-direction: column; gap: 4px; }
+.na-theme-name { flex: 1 1 140px; }
+
 /* accentUsage "full": the accent also on brand text, waiting states, borders and hovers. */
 html.na-accent-full .na-brand, html.na-accent-full .na-item--waiting .na-state, html.na-accent-full .na-card-label, html.na-accent-full .na-kbd { color: var(--na-accent); }
 html.na-accent-full .na-note, html.na-accent-full .na-card { border-color: var(--na-accent); }

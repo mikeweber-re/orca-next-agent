@@ -10,6 +10,7 @@ import { SETTINGS_SCHEMA, type SchemaField, type SchemaGroup } from '../settings
 import type { Action } from './actions'
 import { addChips, checkInput, defaultText, hoursText, isDefault, matches, offMaster, patchAt, removeChip, stepped, valueOf } from './fields'
 import type { Msg, PanelState } from './state'
+import { leave, LeaveNote, ThemeBlock } from './theme-editor'
 import { html, icon, type VNode } from './ui'
 
 /** What the settings view calls; src/html/panel.ts supplies them. */
@@ -382,7 +383,8 @@ export type SectionBlock = { readonly draw: (ctx: SettingsCtx) => VNode; readonl
 export const SECTION_BLOCKS: Readonly<Partial<Record<NonNullable<SchemaGroup['block']>, SectionBlock>>> = {
   categories: { draw: CategoriesBlock, replacesRows: true },
   shortcuts: { draw: ShortcutsBlock, after: true },
-  files: { draw: FilesBlock, after: true }
+  files: { draw: FilesBlock, after: true },
+  theme: { draw: ThemeBlock, replacesRows: true }
 }
 
 const countText = (basic: number, advanced: number): string => (advanced > 0 ? `${basic} + ${advanced} advanced` : basic > 0 ? String(basic) : '')
@@ -393,7 +395,9 @@ const Section = (group: SchemaGroup, ctx: SettingsCtx): VNode | null => {
   const groupHit = query !== '' && [group.label, group.intro].some((t) => t.toLowerCase().includes(query.toLowerCase()))
   const block = group.block ? SECTION_BLOCKS[group.block] : undefined
   const fields = block?.replacesRows ? [] : group.fields.filter((f) => groupHit || matches(f, query))
-  if (query !== '' && fields.length === 0 && !groupHit) return null
+  // A block that replaces its rows still answers a search for the fields it draws.
+  const blockHit = block?.replacesRows === true && query !== '' && group.fields.some((f) => matches(f, query))
+  if (query !== '' && fields.length === 0 && !groupHit && !blockHit) return null
   const open = query !== '' || state.groups.includes(group.id)
   const basic = fields.filter((f) => !f.advanced)
   const advanced = fields.filter((f) => f.advanced)
@@ -422,9 +426,10 @@ export const SettingsView = ({ state, on, note }: { state: PanelState; on: Setti
   const none = state.search.trim() !== '' && sections.every((s) => s === null)
   return html`<div class="na-root na-settings">
     <header class="na-bar">
-      <button class="na-icon-btn" aria-label="Back to the queue" title="Back" onClick=${() => on.msg({ type: 'view', view: 'queue' })}>${icon('back')}</button>
+      <button class="na-icon-btn" aria-label="Back to the queue" title="Back" onClick=${() => leave(ctx)}>${icon('back')}</button>
       <span class="na-brand">Settings</span>
     </header>
+    ${LeaveNote(ctx)}
     <input
       class="na-input na-search"
       type="search"
