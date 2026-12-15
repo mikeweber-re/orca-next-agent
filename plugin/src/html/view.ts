@@ -27,6 +27,10 @@ import {
 } from './model'
 import { openKey, type Msg, type PanelState, type Section } from './state'
 import { SettingsView } from './settings-view'
+import { ArrowRow, ButtonGrid, TargetLine } from './grid-view'
+import type { ButtonTarget } from '../focus'
+import type { PanelButton } from '../buttons'
+import type { PanelShow } from '../config'
 import { html, icon, type VNode } from './ui'
 
 /** What the components call; src/html/panel.ts supplies them. */
@@ -54,13 +58,29 @@ type KeyEvent = InputEvent & { readonly key: string; readonly isComposing?: bool
 
 // --- Top bar, note, stalled ---
 
-type TopBarProps = { readonly count: number | null; readonly auto: boolean; readonly enter: EnterState; readonly keys: KeyHints | null; readonly on: On }
+type TopBarProps = {
+  readonly count: number | null
+  readonly auto: boolean
+  readonly enter: EnterState
+  readonly keys: KeyHints | null
+  readonly buttons: readonly PanelButton[]
+  readonly target: ButtonTarget
+  readonly page: number
+  readonly show: PanelShow
+  readonly on: On
+}
 
-/** Three rows: brand and gear; the badge and Auto; then the two big buttons, Jump to next and Enter. */
-const TopBar = ({ count, auto, enter, keys, on }: TopBarProps): VNode => html`
+/**
+ * Three rows: brand and gear; the badge and Auto; then the two big buttons, Jump to next and Enter (Jump to next
+ * alone, full width, when `panel.show.enter` is off). Under them the arrow row, the target line and the grid,
+ * each switched by `panel.show`.
+ */
+const TopBar = ({ count, auto, enter, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
+  const grid = show.buttons && buttons.length > 0
+  return html`
   <header class="na-bar na-bar--stack">
     <div class="na-bar-row na-bar-title">
-      <span class="na-brand">Next Agent</span>
+      <span class="na-brand">Orca Next Agent</span>
       ${Gear({ on })}
     </div>
     <div class="na-bar-row na-bar-controls">
@@ -74,12 +94,16 @@ const TopBar = ({ count, auto, enter, keys, on }: TopBarProps): VNode => html`
         onClick=${() => on.act({ kind: 'auto', on: !auto })}
       ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
     </div>
-    <div class="na-bar-row na-bar-actions">
+    <div class=${`na-bar-row na-bar-actions${show.enter ? '' : ' is-solo'}`}>
       <button class="na-next na-big" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
-      <button class="na-enter na-big" disabled=${!enter.ok} title=${enterTitle(enter)} aria-label=${enterTitle(enter)} onClick=${() => on.act({ kind: 'enter' })}>${icon('enter')}Enter</button>
+      ${show.enter && html`<button class="na-enter na-big" disabled=${!enter.ok} title=${enterTitle(enter)} aria-label=${enterTitle(enter)} onClick=${() => on.act({ kind: 'enter' })}>${icon('enter')}Enter</button>`}
     </div>
+    ${show.arrows && ArrowRow({ target, on })}
+    ${show.target && (show.arrows || grid) && TargetLine({ target })}
+    ${grid && ButtonGrid({ buttons, target, page, on })}
   </header>
 `
+}
 
 const Gear = ({ on }: { on: On }): VNode =>
   html`<button class="na-icon-btn na-gear" aria-label="Settings" title="Settings" onClick=${() => on.msg({ type: 'view', view: 'settings' })}>${icon('gear')}</button>`
@@ -436,7 +460,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
     Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   return html`<div class="na-root">
-    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, enter: state.enter, keys: state.keys, on })}
+    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
     ${Note({ note: state.note, on })}
     ${Stalled({ lost: state.stalled, now, on })}
     ${Line({ state, on })}

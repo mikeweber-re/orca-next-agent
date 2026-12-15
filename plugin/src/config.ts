@@ -14,6 +14,7 @@ import { ruleProblem, type Rule } from './rules'
 import { DEFAULT_AUTO_FORM, type AutoFormConfig } from './autoform'
 import { checkCategory, checkControls, DEFAULT_CONTROLS, migrateAutoFormScope, type Category, type Controls } from './categories'
 import { hoursProblem, type Hours } from './hours'
+import { checkButtons, type PanelButton } from './buttons'
 
 /** A quick-answer button: `text` is typed into the agent's terminal, then Enter when `enter`. */
 export type AnswerButton = { readonly label: string; readonly text: string; readonly enter: boolean }
@@ -129,6 +130,10 @@ export type Config = {
     readonly themes: readonly SavedTheme[]
     /** The preset or saved theme `theme` was applied from; null: none (edited by hand, or before 0.9.7). */
     readonly themeName: string | null
+    /** The button grid under Jump to next and Enter (src/buttons.ts), in order; empty: no grid. */
+    readonly buttons: readonly PanelButton[]
+    /** Which pieces of the bar to draw: Enter, the arrow row, the custom grid, the target line. */
+    readonly show: PanelShow
   }
   readonly pendingTool: {
     /** Show the tool call each agent is waiting to run on its panel row. */
@@ -227,10 +232,22 @@ export type Config = {
   readonly categoryDefaults: Controls
 }
 
+/** `panel.show`: each piece of the bar under Jump to next, on or off. */
+export type PanelShow = {
+  /** The Enter button beside Jump to next; off: Jump to next takes the whole row. */
+  readonly enter: boolean
+  /** The arrow row (← ↑ ↓ →). */
+  readonly arrows: boolean
+  /** The custom button grid (hidden anyway while `panel.buttons` is empty). */
+  readonly buttons: boolean
+  /** The line naming where Enter, the arrows and the grid type. */
+  readonly target: boolean
+}
+
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true, working: true, idle: true },
-  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS }, themes: [], themeName: null },
+  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS }, themes: [], themeName: null, buttons: [], show: { enter: true, arrows: true, buttons: true, target: true } },
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false, quietHours: null },
   snooze: { enabled: true, minutes: 10 },
@@ -283,6 +300,7 @@ type Leaf =
   | { readonly kind: 'controls' }
   | { readonly kind: 'themes' }
   | { readonly kind: 'themeName' }
+  | { readonly kind: 'panelButtons' }
 type Spec = { readonly [key: string]: Leaf | Spec }
 
 const bool: Leaf = { kind: 'boolean' }
@@ -294,7 +312,7 @@ const COLORS: Spec = { accent: color, bg: color, surface: color, raise: color, l
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool, working: bool, idle: bool },
-  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS }, themes: { kind: 'themes' }, themeName: { kind: 'themeName' } },
+  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS }, themes: { kind: 'themes' }, themeName: { kind: 'themeName' }, buttons: { kind: 'panelButtons' }, show: { enter: bool, arrows: bool, buttons: bool, target: bool } },
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool, quietHours: { kind: 'hours' } },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },
@@ -412,6 +430,12 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
     const over = unique.length > THEMES_MAX ? [`${path}: more than ${THEMES_MAX} themes; the rest are skipped`] : []
     const problems = [...checked.flatMap(({ problems }) => problems), ...dupes, ...over]
     return { value: unique.slice(0, THEMES_MAX), ...(problems.length > 0 ? { problem: problems } : {}) }
+  }
+  if (leaf.kind === 'panelButtons') {
+    // Like categories: bad buttons are left out one problem each, the good ones keep their order.
+    const { buttons, problems } = checkButtons(value, path)
+    if (buttons === null) return { problem: problems }
+    return { value: buttons, ...(problems.length > 0 ? { problem: problems } : {}) }
   }
   if (leaf.kind === 'intOrNull') return value === null ? { value: null } : clampInt(leaf, value, path)
   if (leaf.kind === 'categories') {

@@ -2,7 +2,7 @@
 // search box. Each row: label and control, a help line with the default and range, a reset when the
 // value differs, its own error and "Saved". Plain functions of props, like src/html/view.ts; the
 // per-row edit state lives in src/html/state.ts. Custom sections (shortcuts, files, the session types
-// grid in src/html/types-view.ts, and the theme editor) plug in through SECTION_BLOCKS.
+// grid in src/html/types-view.ts, the Buttons list in src/html/buttons-view.ts, and the theme editor) plug in through SECTION_BLOCKS.
 import type { KeyHints } from '../keys'
 import type { Hours } from '../hours'
 import type { PanelFile } from '../protocol'
@@ -11,6 +11,7 @@ import type { Action } from './actions'
 import { addChips, checkInput, defaultText, hoursText, isDefault, matches, offMaster, patchAt, removeChip, stepped, valueOf } from './fields'
 import type { Msg, PanelState } from './state'
 import { leave, LeaveNote, ThemeBlock } from './theme-editor'
+import { ButtonsBar, ButtonsBlock } from './buttons-view'
 import { TypesBar, TypesBlock } from './types-view'
 import { html, icon, type VNode } from './ui'
 
@@ -379,7 +380,8 @@ export const SECTION_BLOCKS: Readonly<Partial<Record<NonNullable<SchemaGroup['bl
   categories: { draw: TypesBlock, replacesRows: true },
   shortcuts: { draw: ShortcutsBlock, after: true },
   files: { draw: FilesBlock, after: true },
-  theme: { draw: ThemeBlock, replacesRows: true }
+  theme: { draw: ThemeBlock, replacesRows: true },
+  buttons: { draw: ButtonsBlock, replacesRows: true }
 }
 
 const countText = (basic: number, advanced: number): string => (advanced > 0 ? `${basic} + ${advanced} advanced` : basic > 0 ? String(basic) : '')
@@ -438,5 +440,6 @@ export const SettingsView = ({ state, on, note }: { state: PanelState; on: Setti
     ${sections}
     ${none && html`<p class="na-muted na-no-hit">${`No setting matches "${state.search.trim()}".`}</p>`}
     ${TypesBar(ctx)}
+    ${ButtonsBar(ctx)}
   </div>`
 }

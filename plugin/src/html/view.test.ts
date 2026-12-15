@@ -66,7 +66,7 @@ test('top bar: Jump to next with the shortcut hint, "N need you" badge, Auto swi
 test('top bar: three rows: brand and gear; badge and Auto; then Jump to next and Enter on their own row', () => {
   const { tree } = draw([])
   const title = one(tree, hasClass('na-bar-title'))
-  assert.equal(textOf(one(title.children, hasClass('na-brand'))), 'Next Agent')
+  assert.equal(textOf(one(title.children, hasClass('na-brand'))), 'Orca Next Agent')
   assert.equal(findAll(title.children, byLabel('Settings')).length, 1)
   assert.equal(findAll(title.children, hasClass('na-next')).length, 0)
   const controls = one(tree, hasClass('na-bar-controls'))
@@ -88,7 +88,7 @@ test('top bar: Enter is disabled until a jump, then names the pane and asks the 
   const before = draw([])
   const off = one(before.tree, hasClass('na-enter'))
   assert.equal(off.props.disabled, true)
-  assert.equal(off.props.title, 'Jump to an agent first; Enter goes to the last one you jumped to')
+  assert.equal(off.props.title, 'Jump to a pane first')
   const gone = one(draw([{ type: 'enter', enter: { ok: false, why: 'api is gone (its terminal closed)' } }]).tree, hasClass('na-enter'))
   assert.equal(gone.props.disabled, true)
   assert.equal(gone.props.title, 'api is gone (its terminal closed)')

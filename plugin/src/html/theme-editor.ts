@@ -4,7 +4,7 @@
 // props; the draft lives in PanelState.themeUi and every step is worked out in src/html/themes.ts.
 import type { SavedTheme } from '../config'
 import type { SettingsCtx } from './settings-view'
-import { typesDirty } from './state'
+import { buttonsDirty, typesDirty } from './state'
 import {
   activeName,
   allThemes,
@@ -220,7 +220,7 @@ const Preview = ({ ui, set }: Ed): VNode => html`<div class="na-theme-preview-wr
     ><span class="na-switch-knob" aria-hidden="true"></span></button>
   </div>
   <div class=${`na-tpreview${ui.theme.accentUsage === 'full' ? ' is-full' : ''}`} data-preview-mode=${ui.mode} style=${previewVars(ui.theme, ui.mode)} aria-hidden="true">
-    <div class="na-tp-head"><span class="na-tp-brand">Next Agent</span></div>
+    <div class="na-tp-head"><span class="na-tp-brand">Orca Next Agent</span></div>
     <div class="na-tp-actions"><span class="na-tp-btn">Jump to next</span><span class="na-tp-outline">Enter</span></div>
     <div class="na-tp-sec">Needs you · 2</div>
     <div class="na-tp-row is-hover"><span class="na-tp-dot"></span><b>api-review</b><small>waiting 3m</small><span class="na-tp-btn">Jump</span></div>
@@ -330,5 +330,6 @@ export const leave = (ctx: SettingsCtx): void => {
   const ui = ctx.state.themeUi
   if (ui && !ui.leaving && isDirty(ui, ctx.state.config)) ctx.on.msg({ type: 'theme-ui', ui: { ...ui, leaving: true } })
   else if (typesDirty(ctx.state) > 0) ctx.on.msg({ type: 'cat-confirm', confirm: { kind: 'leave' } })
+  else if (buttonsDirty(ctx.state) > 0) ctx.on.msg({ type: 'btn-confirm', confirm: { kind: 'leave' } })
   else ctx.on.msg({ type: 'view', view: 'queue' })
 }

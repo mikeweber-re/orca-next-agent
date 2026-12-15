@@ -67,7 +67,28 @@
     // string or null. Default: null.
     // The preset or saved theme "theme" was last applied from, so the gear can show it as in use.
     // null: none, or "theme" was edited by hand. Only a label: the colors always come from "theme".
-    "themeName": null
+    "themeName": null,
+
+    // array of { label, type, value, enter?, color? }. Default: [] (no grid).
+    // The button grid under Jump to next and Enter. Each press types into the terminal pane that
+    // has focus in Orca (the line above the grid names it), never into the panel. 3x3 per page;
+    // more than 9 buttons page with the side arrows, the dots, or Left/Right while the grid has
+    // focus. The gear's Buttons section edits this list.
+    //   type "key": value is a combo such as "Esc", "Ctrl+C", "Shift+Tab", "Up", "Enter", "F5",
+    //     sent as the terminal's raw bytes. Combos a terminal has no code for (Cmd+..., Ctrl+Shift+C,
+    //     Ctrl+1) are refused.
+    //   type "skill": value is text such as "/ship ", typed in. enter defaults to false.
+    //   type "prompt": value is free text, typed in. enter defaults to true.
+    // label: 1 to 24 characters. color: "#rgb" or "#rrggbb" for the button's accent. At most 63.
+    // Bad entries are left out, one problem each. Respects allowTerminalSend.
+    "buttons": [],
+
+    // object of booleans. Default: all true.
+    // Which pieces of the bar to draw. enter: the Enter button (off: Jump to next takes the whole
+    // row). arrows: the row of ← ↑ ↓ → buttons. buttons: the grid above (hidden anyway while it is
+    // empty). target: the line naming the pane Enter, the arrows and the grid type into. Enter, the
+    // arrows and the grid are on only while the pane your last jump opened has focus.
+    "show": { "enter": true, "arrows": true, "buttons": true, "target": true }
   },
 
   "pendingTool": {

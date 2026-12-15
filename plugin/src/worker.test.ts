@@ -1453,60 +1453,6 @@ const hoursWithout = (now: number) => {
 
 const BLOCKED_SEND = 'Typing into terminals is turned off (allowTerminalSend in config.json)'
 
-test('enter.send presses Enter in the last jump target: refused before a jump, follows each new jump, refused once its terminal is gone', async () => {
-  const cli = memoryOrcaCli()
-  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, duplicatePressMs: 0, orcaCli: cli.cli })
-  // Only term_old is in the focused workspace: the host call takes it, the CLI takes the rest.
-  const host = liveHost(
-    {},
-    {
-      'workspace.readContext': { workspaceId: 'w', branch: 'b', displayName: 'w', terminals: [{ id: 'term_old' }] },
-      'terminal.list': { terminals: [{ id: 'term_old' }, { id: 'term_live' }, { id: 'term_busy' }], truncated: false }
-    }
-  )
-  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
-  await new Promise((r) => setTimeout(r, 30))
-  const sends = (): unknown[] => worker.host.callsOf('terminal.sendText')
-  const enterPosts = () => worker.posts.filter((p) => p.event === 'enter.changed').map((p) => p.payload)
-
-  const none = { ok: false, why: 'Jump to an agent first; Enter goes to the last one you jumped to' }
-  assert.deepEqual(await worker.request('enter.get'), none)
-  assert.deepEqual(await worker.request('enter.send'), { ok: false, message: none.why })
-  assert.ok(worker.logs.includes(`enter: refused (${none.why})`))
-  assert.deepEqual(sends(), [])
-
-  // A jump from the panel's Jump to next: Enter goes to old, through the host call (focused workspace).
-  assert.deepEqual(await worker.request('queue.next'), { message: 'Jumped to old (waiting)' })
-  assert.deepEqual(await worker.request('enter.get'), { ok: true, title: 'old' })
-  assert.deepEqual(enterPosts().at(-1), { ok: true, title: 'old' })
-  assert.deepEqual(await worker.request('enter.send'), { ok: true, message: 'Pressed Enter in old' })
-  assert.deepEqual(sends(), [{ terminalId: 'term_old', text: '\r', enter: false }])
-  assert.ok(worker.logs.includes('enter: sent to old'), worker.logs.filter((l) => l.startsWith('enter')).join(' | '))
-  assert.deepEqual(cli.sends, [], worker.logs.filter((l) => l.startsWith('enter')).join(' | '))
-
-  // A card's Jump moves the target; live is outside the focused workspace, so the CLI sends a raw "\r".
-  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
-  assert.deepEqual(await worker.request('queue.jump', { key: 'term_live' }), { message: 'Jumped to live (blocked)' })
-  assert.deepEqual(enterPosts().at(-1), { ok: true, title: 'live' })
-  assert.deepEqual(await worker.request('enter.send'), { ok: true, message: 'Pressed Enter in live' })
-  assert.deepEqual(cli.sends, [{ terminalId: 'term_live', text: '\r', enter: false }])
-  assert.equal(sends().length, 1)
-
-  // A working pane's Jump counts too.
-  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'busy', state: 'working', receivedAt: 5 })
-  assert.deepEqual(await worker.request('panes.jump', { key: 'term_busy' }), { message: 'Jumped to busy' })
-  assert.deepEqual(await worker.request('enter.get'), { ok: true, title: 'busy' })
-
-  // Its workspace goes away: the button turns off and a press is refused.
-  await worker.emit('workspace.removed', { workspaceId: 'w', kind: 'worktree', path: '/w' })
-  const gone = { ok: false, why: 'busy is gone (its terminal closed)' }
-  assert.deepEqual(enterPosts().at(-1), gone)
-  assert.deepEqual(await worker.request('enter.send'), { ok: false, message: gone.why })
-  assert.equal(cli.sends.length, 1)
-  assert.deepEqual(worker.host.refusals, [])
-  await worker.deactivate()
-})
-
 test('allowTerminalSend false: queue.answer and approve rules type nothing', async () => {
   const { worker, sends } = await knobWorker({ allowTerminalSend: false, rules: { enabled: true, list: [{ action: 'approve', tool: 'Bash' }] } })
   assert.deepEqual(await worker.request('queue.answer', { key: 'term_old', text: '1', enter: false }), { ok: false, message: BLOCKED_SEND })
@@ -1706,4 +1652,184 @@ test('categories.preview: sorts the panes it knows under a draft, says which one
   assert.deepEqual(empty.panes.find((p) => p.key === 'term_old'), { key: 'term_old', title: 'old', id: 'other', label: 'Everything else', was: { id: 'olds', label: 'olds' } })
   assert.equal(file.text(), before)
   await worker.deactivate()
+})
+
+// Enter and the button grid (0.9.12): on only while the last jump's pane is the focused terminal, read
+// from the CLI's layouts. The fake reveal moves Orca's focus to the pane it opens, like Orca does.
+
+const gridButtons = [
+  { label: 'Stop', type: 'key', value: 'Ctrl+C' },
+  { label: 'Ship', type: 'skill', value: '/ship ' },
+  { label: 'Go on', type: 'prompt', value: 'keep going' }
+]
+
+/** Leaf ids of the two panes in workspace w's one tab. */
+const LEAF: Readonly<Record<string, string>> = { term_old: 'leaf-old', term_live: 'leaf-live' }
+
+/**
+ * A worker with `panel.buttons`, focused workspace w (term_old waiting, term_live blocked, side by side
+ * in one tab) and a layouts read whose active leaf a test moves. Focus starts on live.
+ */
+const gridWorker = async (top: Record<string, unknown> = {}, layoutsRead: 'ok' | 'fail' = 'ok') => {
+  const file = memoryConfigFiles()
+  file.change(JSON.stringify({ panel: { buttons: gridButtons }, ...top }))
+  const cli = memoryOrcaCli()
+  const focus = { leaf: 'leaf-live' }
+  let reads = 0
+  const tree = () => ({
+    type: 'group',
+    activeTabId: 'tab-1',
+    tabs: [{ tabId: 'tab-1', title: 'agents', activeLeafId: focus.leaf, panes: { type: 'pane-split', first: { type: 'terminal', handle: 'term_old', leafId: 'leaf-old', title: 'old' }, second: { type: 'terminal', handle: 'term_live', leafId: 'leaf-live', title: 'live' } } }]
+  })
+  const main = makeWorker({
+    revealTab: async (terminalId: string) => {
+      focus.leaf = LEAF[terminalId] ?? focus.leaf
+      return { ok: true }
+    },
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    focusPollMs: 0,
+    now: Date.now,
+    duplicatePressMs: 0,
+    configFiles: file.files,
+    orcaCli: cli.cli,
+    orcaLayouts: async () => {
+      reads += 1
+      return layoutsRead === 'fail' ? { ok: false, why: 'orca CLI not found (orca)' } : { ok: true, layouts: [{ worktreeId: 'w', root: tree() }] }
+    }
+  })
+  const context = { workspaceId: 'w', branch: 'b', displayName: 'REN-1', terminals: [{ id: 'term_old' }, { id: 'term_live' }] }
+  const host = liveHost({}, { 'workspace.readContext': context, 'terminal.list': { terminals: [{ id: 'term_old' }, { id: 'term_live' }], truncated: false } })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
+  await worker.emit('workspace.changed', { context })
+  await new Promise((r) => setTimeout(r, 10))
+  return {
+    worker,
+    cli,
+    focus,
+    reads: () => reads,
+    sends: (): unknown[] => worker.host.callsOf('terminal.sendText'),
+    gridPosts: () => worker.posts.filter((p) => p.event === 'buttons.changed').map((p) => p.payload),
+    enterPosts: () => worker.posts.filter((p) => p.event === 'enter.changed').map((p) => p.payload)
+  }
+}
+
+const onTarget = (terminalId: string, title: string) => ({ ok: true, target: { terminalId, title, workspace: 'REN-1' } })
+
+test('gate: Enter and the grid are off before a jump, on after one while its pane has focus, off when focus moves, on again when it comes back', async () => {
+  const g = await gridWorker()
+  const first = { ok: false, why: 'Jump to a pane first' }
+  assert.deepEqual(await g.worker.request('buttons.get'), first)
+  assert.deepEqual(await g.worker.request('enter.get'), first)
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 0, label: 'Stop' }), { ok: false, message: first.why })
+  assert.deepEqual(await g.worker.request('enter.send'), { ok: false, message: first.why })
+  assert.ok(g.worker.logs.includes(`button: Stop refused (${first.why})`))
+  assert.ok(g.worker.logs.includes(`enter: refused (${first.why})`))
+  assert.deepEqual(g.sends(), [])
+
+  // Jump to next opens old and focuses it: both turn on, and the target is old.
+  assert.deepEqual(await g.worker.request('queue.next'), { message: 'Jumped to old (waiting)' })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(await g.worker.request('buttons.get'), onTarget('term_old', 'old'))
+  assert.deepEqual(await g.worker.request('enter.get'), { ok: true, title: 'old' })
+  assert.deepEqual(g.gridPosts().at(-1), onTarget('term_old', 'old'))
+  assert.deepEqual(g.enterPosts().at(-1), { ok: true, title: 'old' })
+
+  // Key bytes alone, skill text without Enter, prompt text with it; Enter is a raw "\r". All to old, through the host call.
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 0, label: 'Stop' }), { ok: true, message: 'Stop -> old' })
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 1, label: 'Ship' }), { ok: true, message: 'Ship -> old' })
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 2, label: 'Go on' }), { ok: true, message: 'Go on -> old' })
+  assert.deepEqual(await g.worker.request('enter.send'), { ok: true, message: 'Pressed Enter in old' })
+  assert.deepEqual(g.sends(), [
+    { terminalId: 'term_old', text: '\u0003', enter: false },
+    { terminalId: 'term_old', text: '/ship ', enter: false },
+    { terminalId: 'term_old', text: 'keep going', enter: true },
+    { terminalId: 'term_old', text: '\r', enter: false }
+  ])
+  assert.ok(g.worker.logs.includes('button: Stop -> old'))
+  assert.ok(g.worker.logs.includes('enter: sent to old'))
+  assert.deepEqual(g.cli.sends, [])
+
+  // Focus moves to live (a click in Orca): off, with why. The press re-reads focus, so the worker refuses even with no poll.
+  g.focus.leaf = 'leaf-live'
+  const moved = 'Focus moved to live; jump or click back to enable'
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 0, label: 'Stop' }), { ok: false, message: moved })
+  assert.deepEqual(await g.worker.request('enter.send'), { ok: false, message: moved })
+  assert.deepEqual(g.gridPosts().at(-1), { ok: false, why: moved })
+  assert.deepEqual(g.enterPosts().at(-1), { ok: false, why: moved })
+  assert.equal(g.sends().length, 4)
+
+  // Focus comes back to old: on again.
+  g.focus.leaf = 'leaf-old'
+  assert.deepEqual(await g.worker.request('buttons.get'), onTarget('term_old', 'old'))
+  assert.deepEqual(await g.worker.request('enter.send'), { ok: true, message: 'Pressed Enter in old' })
+
+  // A card's Jump to live moves the target with focus.
+  assert.deepEqual(await g.worker.request('queue.jump', { key: 'term_live' }), { message: 'Jumped to live (blocked)' })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 0, label: 'Stop' }), { ok: true, message: 'Stop -> live' })
+  assert.deepEqual(g.sends().at(-1), { terminalId: 'term_live', text: '\u0003', enter: false })
+  assert.deepEqual(g.worker.host.refusals, [])
+  await g.worker.deactivate()
+})
+
+test('gate: refused when the list changed under the press, typing is off, or focus cannot be read', async () => {
+  const g = await gridWorker()
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 0, label: 'Ship' }), { ok: false, message: 'The buttons changed; press again' })
+  assert.deepEqual(await g.worker.request('buttons.press', { index: 7, label: 'Stop' }), { ok: false, message: 'The buttons changed; press again' })
+  assert.ok(g.worker.logs.includes('button: Ship refused (the buttons changed; press again)'))
+  assert.deepEqual(g.sends(), [])
+  await g.worker.deactivate()
+
+  const off = await gridWorker({ allowTerminalSend: false })
+  await off.worker.request('queue.next')
+  assert.deepEqual(await off.worker.request('buttons.press', { index: 0, label: 'Stop' }), { ok: false, message: BLOCKED_SEND })
+  assert.deepEqual(await off.worker.request('enter.send'), { ok: false, message: BLOCKED_SEND })
+  assert.ok(off.worker.logs.includes(`button: Stop refused (${BLOCKED_SEND})`))
+  assert.deepEqual(off.sends(), [])
+  await off.worker.deactivate()
+
+  const blind = await gridWorker({}, 'fail')
+  await blind.worker.request('queue.next')
+  const why = "Can't tell which pane has focus (orca CLI not found (orca))"
+  assert.deepEqual(await blind.worker.request('buttons.get'), { ok: false, why })
+  assert.deepEqual(await blind.worker.request('enter.send'), { ok: false, message: why })
+  assert.deepEqual(blind.sends(), [])
+  await blind.worker.deactivate()
+})
+
+test('gate: a closed target turns both off; no jump means no layout reads', async () => {
+  const g = await gridWorker()
+  await g.worker.request('queue.jump', { key: 'term_live' })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(await g.worker.request('enter.get'), { ok: true, title: 'live' })
+  await g.worker.emit('workspace.removed', { workspaceId: 'w', kind: 'worktree', path: '/w' })
+  const gone = { ok: false, why: 'live is gone (its terminal closed)' }
+  assert.deepEqual(g.enterPosts().at(-1), gone)
+  assert.deepEqual(await g.worker.request('enter.send'), { ok: false, message: gone.why })
+  await g.worker.deactivate()
+
+  const idle = await gridWorker()
+  await idle.worker.request('buttons.get')
+  await idle.worker.request('enter.get')
+  assert.equal(idle.reads(), 0)
+  await idle.worker.deactivate()
+})
+
+test('arrows: each sends its key bytes to the gated pane; refused before a jump and when focus moved', async () => {
+  const g = await gridWorker()
+  assert.deepEqual(await g.worker.request('arrows.press', { key: 'Up' }), { ok: false, message: 'Jump to a pane first' })
+  await g.worker.request('queue.next')
+  await new Promise((r) => setTimeout(r, 10))
+  for (const key of ['Left', 'Up', 'Down', 'Right'] as const) assert.deepEqual(await g.worker.request('arrows.press', { key }), { ok: true, message: `${key} -> old` })
+  assert.deepEqual(g.sends().map((x) => (x as { text: string }).text), ['\u001b[D', '\u001b[A', '\u001b[B', '\u001b[C'])
+  assert.ok(g.worker.logs.includes('arrow: Up -> old'))
+  g.focus.leaf = 'leaf-live'
+  assert.deepEqual(await g.worker.request('arrows.press', { key: 'Down' }), { ok: false, message: 'Focus moved to live; jump or click back to enable' })
+  assert.ok(g.worker.logs.includes('arrow: Down refused (Focus moved to live; jump or click back to enable)'))
+  assert.equal(g.sends().length, 4)
+  await g.worker.deactivate()
 })

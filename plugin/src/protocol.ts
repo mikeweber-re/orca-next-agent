@@ -2,6 +2,8 @@
 import type { Controls } from './categories'
 import type { Config, ConfigPatch } from './config'
 import type { EnterState } from './enter'
+import type { ButtonTarget } from './focus'
+import type { ArrowKey } from './buttons'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
@@ -105,6 +107,15 @@ declare module 'orca' {
     'enter.get': { output: EnterState }
     /** Presses Enter in the pane the last jump opened; answers what happened. */
     'enter.send': { output: { ok: boolean; message: string } }
+    /** Where the button grid types: the terminal pane that has focus in Orca (src/focus.ts), or why the grid is off. */
+    'buttons.get': { output: ButtonTarget }
+    /**
+     * Presses `panel.buttons[index]` in the focused pane; `label` must still match, so a press that
+     * raced an edit is refused. Answers what happened.
+     */
+    'buttons.press': { input: { index: number; label: string }; output: { ok: boolean; message: string } }
+    /** Sends one arrow key to the gated pane (the last jump's, while it has focus). */
+    'arrows.press': { input: { key: ArrowKey }; output: { ok: boolean; message: string } }
     /** Snoozes, unsnoozes, pins or unpins the agent with this key; answers what happened. */
     'queue.hold': { input: { key: string; action: HoldAction }; output: { ok: boolean; message: string } }
     /**
@@ -185,6 +196,8 @@ declare module 'orca' {
     'keys.changed': KeyHintsPayload
     /** Posted to every open panel when the Enter button's target, or whether it can take Enter, changes. */
     'enter.changed': EnterState
+    /** Posted to every open panel when the gate for the arrows and the grid (target, or why it is off) changes. */
+    'buttons.changed': ButtonTarget
     /** Posted to every open panel when the Working or Idle status bar item is clicked: open or scroll to that section. */
     'panel.focusSection': { section: PanelSection }
   }

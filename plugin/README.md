@@ -46,12 +46,14 @@ Needs you header and waiting dots. The accent and, optionally, every grey come f
 `panel.theme` in config.json (since 0.9.4; see Panel theme); Orca's own theme is untouched. One
 list, top to bottom:
 
-- A bar in three rows: the brand with the settings gear at the right; a "N need you" badge and the
-  Auto switch; then two large buttons side by side, "Jump to next" (filled with the accent) and "Enter"
-  (outlined). Enter presses Enter in the pane your last jump opened (Jump to next, a card's Jump, the
-  shortcut, auto or idle pickup), wherever focus is now; its tooltip names that pane. It is disabled
-  before your first jump, when the pane is on a paired host, or once its terminal closed (since 0.9.11).
-  Narrow sidebars drop the badge.
+- A bar in three rows: the brand ("ORCA NEXT AGENT" since 0.9.12) with the settings gear at the right;
+  a "N need you" badge and the Auto switch; then two large buttons side by side, "Jump to next" (filled
+  with the accent) and "Enter" (outlined). Enter presses Enter in the pane your last jump opened (Jump
+  to next, a card's Jump, the shortcut, auto or idle pickup); its tooltip names that pane. Since 0.9.12
+  it is on only while that pane is the focused terminal (see Arrow row and button grid). It is
+  disabled before your first jump, when the pane is on a paired host, or once its terminal closed.
+  `panel.show.enter` false hides it and Jump to next takes the whole row. Narrow sidebars drop the badge.
+- Under them (since 0.9.12): the arrow row, the target line and your own button grid.
 - A warning box when the last action did not work, with Dismiss.
 - A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
 - Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker
@@ -588,6 +590,64 @@ The old `autoForm.workspaces` and `autoForm.blockWorkspaces` keys are read as tw
 first) and logged, so an old file keeps working. `src/categories.ts` holds the rules (pure,
 unit-tested).
 
+## Arrow row and button grid (since 0.9.12)
+
+Under Jump to next and Enter, top to bottom:
+
+- **Arrow row**: four small buttons, ← ↑ ↓ →, that send the arrow keys' raw bytes (`ESC [D`, `ESC [A`,
+  `ESC [B`, `ESC [C`).
+- **Target line**: "→ susan · REN-1234" (pane title and workspace) when the buttons are on, or why
+  they are off: "Jump to a pane first", "Focus moved to cody; jump or click back to enable".
+- **Button grid**: your own buttons from `panel.buttons`, 3x3 per page. More than 9 page with the
+  side arrows (full-height tap zones), the dots under the grid, or Left/Right while the grid has
+  focus. Arrows and dots hide with one page; the grid hides with no buttons.
+
+**The gate.** Enter, the arrows and every grid button are on only while the pane your last jump
+opened (any source: Jump to next, a card's Jump, the shortcut, auto jump, idle pickup) is the
+focused terminal. Before any jump they are off. Click into another terminal and they turn off; jump
+again, or click back into that pane, and they turn on. Presses always go to that pane. Clicking the
+panel itself does not count as a focus move. The worker checks the gate again at each press and
+refuses with a note, so a stale panel cannot type into the wrong pane. `allowTerminalSend` false
+and a paired-host pane refuse as for Enter. Each press logs `button: <label> -> <title>`,
+`arrow: Up -> <title>` or the refusal.
+
+How focus is read: Orca's plugin API names the focused workspace and its terminals but not the
+focused pane, so the worker runs `orca terminal list --include-visual-layouts --json` (the same CLI
+the Enter fallback uses; no new permission) and takes the focused workspace's active tab, then that
+tab's active pane. It reads on each `workspace.changed`, right after each jump, at each press, and
+every 1.5 s while a panel is visible after a jump. Limits: the floating terminal is never the
+target, and with split tab groups the first group whose active pane is in the focused workspace wins.
+
+**Button types** (`panel.buttons`, edited in the gear's Buttons section with draft, Apply and Discard):
+
+| type | value | Enter after |
+| --- | --- | --- |
+| `key` | a combo: `Esc`, `Ctrl+C`, `Shift+Tab`, `Up`, `Enter`, `Tab`, `F5`, `Alt+B`... sent as raw bytes. Combos with no terminal code (`Cmd+...`, `Ctrl+Shift+C`, `Ctrl+1`) are refused, and the editor says why. The editor's Record button reads a key press. | never |
+| `skill` | text such as `/ship `, typed into the input | `enter`, default false |
+| `prompt` | free text, typed like an alias | `enter`, default true |
+
+Each button also has a `label` (1 to 24 characters) and an optional `color` (`#rgb` or `#rrggbb`).
+At most 63. Bad entries are left out, one problem each. A sample list:
+
+```jsonc
+"panel": {
+  "buttons": [
+    { "label": "Esc", "type": "key", "value": "Esc" },
+    { "label": "Stop", "type": "key", "value": "Ctrl+C", "color": "#e5484d" },
+    { "label": "Mode", "type": "key", "value": "Shift+Tab" },
+    { "label": "Yes", "type": "key", "value": "1" },
+    { "label": "Ship", "type": "skill", "value": "/ship " },
+    { "label": "Review", "type": "skill", "value": "/code-review", "enter": true },
+    { "label": "Go on", "type": "prompt", "value": "keep going" },
+    { "label": "Tests", "type": "prompt", "value": "run the tests and fix what fails" },
+    { "label": "Wrap up", "type": "prompt", "value": "/handoff-end", "enter": true }
+  ]
+}
+```
+
+`panel.show` switches each piece (all on by default; also in the gear's Panel section): `enter`,
+`arrows`, `buttons` (the grid) and `target` (the line; it shows only with the arrows or the grid).
+
 ## Pause all (since 0.9.4)
 
 One switch stops everything automatic: auto jump, When idle, auto-form and approve rules. Manual
@@ -674,6 +734,8 @@ default.
 | `statusBar.idle` | boolean | `true` | Show the check item (how many agents finished and sit idle). |
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
 | `panel.groupBy` | `"none"`, `"workspace"` or `"project"` | `"workspace"` | Group the panel's list by workspace, by project, or not at all. The panel's Group by menu writes this key. |
+| `panel.buttons` | array of `{ label, type, value, enter?, color? }`, at most 63 | `[]` | The button grid (see Arrow row and button grid). Bad entries are left out, one problem each. |
+| `panel.show` | `{ enter, arrows, buttons, target }`, booleans | all `true` | Which pieces of the bar to draw. Enter off: Jump to next takes the whole row. |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). |
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
 | `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |

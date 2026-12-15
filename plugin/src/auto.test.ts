@@ -6,6 +6,7 @@ import { AUTO_PRESS_GUARD_MS, memoryJumpLog } from './jumplog'
 import type { Waiting, RuntimeAgent } from './queue'
 import type { RemoteHosts } from './reveal'
 import { makeWorker, type Schedule } from './worker'
+import { memoryConfigFiles } from './config-files'
 
 // Pure rules
 
@@ -573,4 +574,64 @@ test('every jump log line names its source', async () => {
   assert.ok(worker.logs.includes('Jumped to a (waiting) via palette'))
   assert.ok(worker.logs.includes('Jumped to b (waiting) via auto'))
   await worker.deactivate()
+})
+
+test('an auto jump moves the Enter and grid gate: on for the pane it opened while that pane has focus', async () => {
+  const clock = { now: 1_000_000 }
+  const timers = manualTimers()
+  const focus = { leaf: 'none' }
+  const worker = makeWorker({
+    revealTab: async (terminalId) => ((focus.leaf = `leaf-${terminalId}`), { ok: true }),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    focusPollMs: 0,
+    now: () => clock.now,
+    schedule: timers.schedule,
+    configFiles: (() => {
+      const files = memoryConfigFiles()
+      files.change(JSON.stringify({ panel: { buttons: [{ label: 'Esc', type: 'key', value: 'Esc' }] } }))
+      return files.files
+    })(),
+    orcaLayouts: async () => ({
+      ok: true,
+      layouts: [
+        {
+          root: {
+            type: 'group',
+            activeTabId: 't',
+            tabs: [{ tabId: 't', activeLeafId: focus.leaf, panes: { type: 'pane-split', first: { type: 'terminal', handle: 'term_a', leafId: 'leaf-term_a', title: 'a' }, second: { type: 'terminal', handle: 'term_b', leafId: 'leaf-term_b', title: 'b' } } }]
+          }
+        }
+      ]
+    })
+  })
+  const context = { workspaceId: 'w', branch: 'b', displayName: 'w', terminals: [{ id: 'term_a' }, { id: 'term_b' }] }
+  const host = mockHost({
+    settings: { autoNext: true, autoJumpWhenIdle: false },
+    results: {
+      'workspace.list': { workspaces: [], truncated: false },
+      'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }], truncated: false },
+      'workspace.readContext': () => context,
+      'terminal.sendText': { accepted: true }
+    }
+  })
+  const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
+  await settle()
+  await mounted.emit('workspace.changed', { context })
+  await status(mounted, 'a', 'waiting', 10)
+  await status(mounted, 'b', 'waiting', 20)
+  assert.equal(await mounted.command('next'), 'Jumped to a (waiting)')
+  await settle()
+  assert.deepEqual(await mounted.request('enter.get'), { ok: true, title: 'a' })
+  // a answers; after the debounce the auto jump opens b, and the gate follows it.
+  await status(mounted, 'a', 'working', 30)
+  clock.now += 5_000
+  await timers.fire()
+  assert.ok(mounted.logs.includes('jump: auto term_a -> term_b'))
+  assert.deepEqual(await mounted.request('enter.get'), { ok: true, title: 'b' })
+  assert.deepEqual(await mounted.request('buttons.get'), { ok: true, target: { terminalId: 'term_b', title: 'b', workspace: 'w' } })
+  assert.deepEqual(await mounted.request('buttons.press', { index: 0, label: 'Esc' }), { ok: true, message: 'Esc -> b' })
+  assert.deepEqual(mounted.host.callsOf('terminal.sendText').at(-1), { terminalId: 'term_b', text: '\u001b', enter: false })
+  await mounted.deactivate()
 })

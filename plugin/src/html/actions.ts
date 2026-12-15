@@ -1,5 +1,6 @@
 // What a press in the HTML panel asks the worker, and what the panel shows after. Pure apart from
 // the bridge it is handed: `orca.plugin` and `orca.settings` in the frame, fakes in the tests.
+import type { ArrowKey } from '../buttons'
 import type { PluginBridgeApi } from 'orca'
 import type { Controls } from '../categories'
 import type { Config, ConfigPatch, TypedAnswer } from '../config'
@@ -12,6 +13,10 @@ export type Action =
   | { readonly kind: 'next' }
   /** Enter in the pane the last jump opened. */
   | { readonly kind: 'enter' }
+  /** A grid button: `panel.buttons[index]`, typed into the focused pane; `label` guards a press that raced an edit. */
+  | { readonly kind: 'button'; readonly index: number; readonly label: string }
+  /** An arrow row key, sent to the gated pane. */
+  | { readonly kind: 'arrow'; readonly key: ArrowKey }
   | { readonly kind: 'jump-line'; readonly key: string }
   | { readonly kind: 'jump-pane'; readonly key: string }
   | { readonly kind: 'answer'; readonly key: string; readonly answer: TypedAnswer; readonly as?: PanelAnswerKind }
@@ -63,6 +68,10 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
       return [noteOf((await request('queue.next')).message)]
     case 'enter':
       return [okNote(await request('enter.send'))]
+    case 'button':
+      return [okNote(await request('buttons.press', { index: action.index, label: action.label }))]
+    case 'arrow':
+      return [okNote(await request('arrows.press', { key: action.key }))]
     case 'jump-line':
       return [noteOf((await request('queue.jump', { key: action.key })).message)]
     case 'jump-pane':

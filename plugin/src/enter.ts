@@ -15,7 +15,7 @@ export type EnterState =
   | { readonly ok: true; readonly title: string }
   | { readonly ok: false; readonly why: string }
 
-export const NO_TARGET: EnterState = { ok: false, why: 'Jump to an agent first; Enter goes to the last one you jumped to' }
+export const NO_TARGET: EnterState = { ok: false, why: 'Jump to a pane first' }
 
 /** Whether Enter can go to `target`; `live` answers whether its terminal is still open. */
 export const enterState = (target: JumpTarget | null, live: (terminalId: string) => boolean): EnterState => {

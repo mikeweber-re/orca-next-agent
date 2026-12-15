@@ -93,7 +93,7 @@ export type SchemaGroup = {
   /** One line under the section head. */
   readonly intro: string
   readonly fields: readonly SchemaField[]
-  readonly block?: 'categories' | 'theme' | 'shortcuts' | 'files'
+  readonly block?: 'categories' | 'buttons' | 'theme' | 'shortcuts' | 'files'
 }
 
 const orca = (key: string): SchemaSource => ({ kind: 'orca', key })
@@ -232,11 +232,22 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
     ]
   },
   {
+    id: 'buttons',
+    label: 'Buttons',
+    intro: 'The grid under Jump to next and Enter. Presses type into the pane your last jump opened, while it has focus.',
+    block: 'buttons',
+    fields: []
+  },
+  {
     id: 'panel',
     label: 'Panel',
     intro: 'What the panel shows.',
     fields: [
       { id: 'panel.enabled', source: cfg('panel', 'enabled'), kind: 'bool', default: true, label: 'Show the panel', help: 'Off: the panel only says it is off, with this gear.' },
+      { id: 'panel.show.enter', source: cfg('panel', 'show', 'enter'), kind: 'bool', default: true, label: 'Enter button', help: 'Presses Enter in the pane your last jump opened. Off: Jump to next takes the whole row.' },
+      { id: 'panel.show.arrows', source: cfg('panel', 'show', 'arrows'), kind: 'bool', default: true, label: 'Arrow row', help: 'Four buttons (← ↑ ↓ →) that send arrow keys to the pane your last jump opened.' },
+      { id: 'panel.show.buttons', source: cfg('panel', 'show', 'buttons'), kind: 'bool', default: true, label: 'Button grid', help: 'Your own buttons (Buttons section). Hidden anyway while there are none.' },
+      { id: 'panel.show.target', source: cfg('panel', 'show', 'target'), kind: 'bool', default: true, label: 'Target line', help: 'The line above the grid naming the pane presses go to, or why they are off.' },
       {
         id: 'panel.groupBy',
         source: cfg('panel', 'groupBy'),
@@ -353,7 +364,7 @@ export const FILE_ONLY: readonly string[] = [
 ]
 
 /** config.json leaves a custom section block draws instead of schema rows (the theme editor's saved themes). */
-export const BLOCK_ONLY: readonly string[] = ['panel.themes', 'panel.themeName']
+export const BLOCK_ONLY: readonly string[] = ['panel.themes', 'panel.themeName', 'panel.buttons']
 
 
 const at = (value: unknown, path: readonly string[]): unknown =>
@@ -381,7 +392,7 @@ export const CAPABILITY_GATES: readonly { readonly capability: string; readonly 
   { capability: 'agent:launch', what: 'Resume an agent whose terminal closed', gates: ['config:resume.enabled'] },
   {
     capability: 'terminal:send',
-    what: 'Type answers, approvals and auto-form messages',
+    what: 'Type answers, approvals, auto-form messages, Enter and the button grid',
     gates: ['config:allowTerminalSend', 'config:answers.enabled', 'config:feed.enabled', 'config:rules.enabled', 'orca:autoForm', '!orca:pauseAll']
   },
   { capability: 'hooks', what: 'See tool calls (agent.tool.before/after)', gates: ['config:pendingTool.enabled', 'config:rules.enabled', 'orca:autoForm'] }

@@ -1,8 +1,10 @@
 // Orca's own CLI, for typing into a pane outside the focused workspace: the host call
 // `terminal.sendText` refuses those ("terminal is outside the active worktree"), while
-// `orca terminal send` takes any pane. Used only by delayed auto-form (src/worker.ts).
+// `orca terminal send` takes any pane. Used by delayed auto-form, Enter and the button grid, which
+// also reads the pane layouts here to learn which pane has focus (src/focus.ts).
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { layoutsOf } from './focus'
 
 export type CliResult = { readonly ok: true } | { readonly ok: false; readonly error: string }
 
@@ -46,4 +48,23 @@ export const memoryOrcaCli = (result: CliResult = { ok: true }) => {
   const sends: { terminalId: string; text: string; enter: boolean }[] = []
   const cli: OrcaCli = async (terminalId, text, enter) => (sends.push({ terminalId, text, enter }), result)
   return { cli, sends }
+}
+
+/** Reads Orca's tab and pane layouts (`orca terminal list --include-visual-layouts`), for the button grid's focused pane; never throws. */
+export type OrcaLayouts = () => Promise<{ readonly ok: true; readonly layouts: unknown } | { readonly ok: false; readonly why: string }>
+
+/** The arguments for that read, as an array (never a shell string). */
+export const LAYOUT_ARGS: readonly string[] = ['terminal', 'list', '--include-visual-layouts', '--json']
+
+export const nodeOrcaLayouts = (paths: readonly string[] = CLI_PATHS, exists: (path: string) => boolean = existsSync): OrcaLayouts => {
+  const bin = paths.find(exists) ?? 'orca'
+  return () =>
+    new Promise((resolve) => {
+      execFile(bin, [...LAYOUT_ARGS], { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+        if (error) {
+          const code = (error as { code?: unknown }).code
+          resolve({ ok: false, why: code === 'ENOENT' ? `orca CLI not found (${bin})` : `${String(stderr || error.message).trim().slice(0, 200)}` })
+        } else resolve(layoutsOf(String(stdout)))
+      })
+    })
 }

@@ -36,7 +36,7 @@ import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 import { answerTarget } from './answer'
-import { ENTER, enterState, type EnterState, type JumpTarget } from './enter'
+import { ENTER, type EnterState, type JumpTarget } from './enter'
 import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
 import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
@@ -50,12 +50,20 @@ import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type Jump
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
-import { nodeOrcaCli, type OrcaCli } from './orcacli'
+import { nodeOrcaCli, nodeOrcaLayouts, type OrcaCli, type OrcaLayouts } from './orcacli'
+import { isArrowKey, pressPayload } from './buttons'
+import { keyBytes } from './keybytes'
+import { activePane, allTerminals, enterFromGate, gateState, type ButtonTarget, type FocusTarget } from './focus'
 import { nodeFileLinker, noFileLinker, type FileLinker } from './filelink'
 import { expandHome, FIRST_ENABLE_KEY, firstEnableText, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, type FormDecision, type FormLogRecord, type FormLogWriter, type FormPath } from './formlog'
 
 /** Plugin storage key of the auto-form audit log (src/autoform.ts `appendAudit`). */
 export const AUTO_FORM_LOG_KEY = 'auto-form-log'
+/** How often the button grid reads which pane has focus while a panel shows it: Orca sends no event for a pane focus move. */
+const FOCUS_POLL_MS = 1_500
+/** A second focus read this long after a jump, for when Orca draws the pane late. */
+const FOCUS_SETTLE_MS = 400
+
 /** How often paired hosts are polled for their agents; they send no events. */
 const POLL_MS = 5_000
 /** How often the list of paired hosts is read again. */
@@ -181,6 +189,10 @@ export type Deps = {
   formLog?: FormLogWriter
   /** `orca terminal send`, for typing into a pane outside the focused workspace. Defaults to none (every such send fails). */
   orcaCli?: OrcaCli
+  /** Orca's pane layouts (`orca terminal list --include-visual-layouts`), for the button grid's focused pane. Defaults to none (the grid stays off). */
+  orcaLayouts?: OrcaLayouts
+  /** How often the focused pane is read while a panel shows the grid (ms). Defaults to FOCUS_POLL_MS; 0 reads only on focus events and presses. */
+  focusPollMs?: number
   /** A second "jump to next" press inside this many ms is ignored. Defaults to config.json `jump.duplicatePressMs` (400); tests that press back to back pass 0. */
   duplicatePressMs?: number
   /** `process.platform`, read once for the key names the hints show. Tests pass 'darwin' or 'linux'. */
@@ -211,6 +223,8 @@ export const makeWorker = (deps: Deps): Worker => {
   const jumpLog = deps.jumpLog ?? memoryJumpLog().log
   const formLog = deps.formLog ?? memoryFormLog().log
   const orcaCli: OrcaCli = deps.orcaCli ?? (async () => ({ ok: false, error: 'no orca CLI in this worker' }))
+  const orcaLayouts: OrcaLayouts = deps.orcaLayouts ?? (async () => ({ ok: false, why: 'no orca CLI in this worker' }))
+  const focusPollMs = deps.focusPollMs ?? FOCUS_POLL_MS
   const platform = deps.platform ?? process.platform
   const keybindingsFile = deps.keybindingsFile ?? memoryKeybindingsFile().file
   const fileLinker = deps.fileLinker ?? noFileLinker
@@ -504,6 +518,8 @@ export const makeWorker = (deps: Deps): Worker => {
     let closed: ReadonlySet<string> = new Set()
     /** The focused workspace's id, from `workspace.changed`. */
     let focusedWorkspace: string | null = null
+    /** The focused workspace's context as `workspace.changed` last said: the button grid looks for its focused pane there. */
+    let focusContext: { readonly workspaceId?: string; readonly displayName: string; readonly terminals: readonly { id: string; title?: string }[] } | null = null
     /** The queue as the feed last saw it, so a request that left still has its workspace. */
     let known: Queue = new Map()
 
@@ -563,7 +579,51 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Whether a local terminal is still open: Orca still reports its pane, in line or working or idle. */
     const terminalLive = (terminalId: string): boolean => states.has(terminalId) || [...queue.values()].some((w) => w.terminalId === terminalId)
 
-    const enterNow = (): EnterState => enterState(lastTarget, terminalLive)
+    // Enter and the button grid type into the last jump's pane, and only while it is the focused terminal (src/focus.ts gateState).
+    /** The focused terminal as last read; kept while focus sits outside a terminal (the panel, an editor tab). */
+    let focusTarget: FocusTarget | null = null
+    /** Why there is no target, when a read said (null: none tried yet). */
+    let focusWhy: string | null = null
+    /** Every terminal the last layout read listed, so a closed target turns the grid off. */
+    let layoutTerminals: ReadonlySet<string> = new Set()
+    /** The grid's state as last posted to the panels. */
+    let postedButtons = ''
+    /** The last read failure logged, so a poll does not log the same one every 1.5 s. */
+    let loggedFocusFail: string | null = null
+    let focusReading: Promise<void> | null = null
+
+    /** The focused terminal, when it is still open. */
+    const focusNow = (): { readonly focus: FocusTarget | null; readonly why: string | null } => {
+      if (!focusTarget) return { focus: null, why: focusWhy }
+      const id = focusTarget.terminalId
+      const open = layoutTerminals.has(id) || (focusContext?.terminals.some((t) => t.id === id) ?? false)
+      return open ? { focus: focusTarget, why: null } : { focus: null, why: `${focusTarget.title} is gone (its terminal closed); click into another pane` }
+    }
+
+    /** The gate for Enter and the grid: on while the last jump's pane is the focused terminal. */
+    const gateNow = (): ButtonTarget => {
+      const { focus, why } = focusNow()
+      return gateState(lastTarget, terminalLive, focus, why)
+    }
+
+    /** Whether the focused pane is worth reading: a jump opened a local terminal the gate can compare. */
+    const needsFocus = (): boolean => config.panel.enabled && lastTarget !== null && !lastTarget.remote && lastTarget.terminalId !== null
+
+    const enterNow = (): EnterState => enterFromGate(gateNow())
+
+    /** A jump moved focus: read it now and once more shortly after, when Orca has drawn the pane. */
+    // A plain timer, not deps.schedule: the auto jump tests count that one's timers.
+    let settleTimer: ReturnType<typeof setTimeout> | null = null
+    const afterJump = (): void => {
+      if (!needsFocus()) return
+      void readFocus()
+      if (settleTimer) clearTimeout(settleTimer)
+      settleTimer = setTimeout(() => {
+        settleTimer = null
+        void readFocus()
+      }, FOCUS_SETTLE_MS)
+      ;(settleTimer as unknown as { unref?: () => void }).unref?.()
+    }
 
     /** Posts the Enter button's state to open panels when it changed (a new jump, or its terminal closed). */
     const postEnter = (): void => {
@@ -960,6 +1020,7 @@ export const makeWorker = (deps: Deps): Worker => {
       armed = (await readAutoNext(orca)) && !pausedOn ? arm(target, key, lastJumpAt) : null
       const message = await jump(target)
       orca.log(`${message} via ${source}`)
+      afterJump()
       return message
     }
 
@@ -1128,7 +1189,10 @@ export const makeWorker = (deps: Deps): Worker => {
 
     orca.events.on('workspace.changed', ({ context }) => {
       focusedWorkspace = context?.workspaceId ?? null
+      focusContext = context
       lastFocusAt = deps.now()
+      // Orca may hand a new subscriber the context at once: read after activation has set everything up.
+      if (needsFocus()) queueMicrotask(() => void readFocus())
       // A rename or a new branch shows up here.
       void refreshNames()
       if (armed === null) return
@@ -1264,6 +1328,10 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const applyConfig = async (): Promise<void> => {
       orca.panels.post('config.changed', config)
+      // Buttons added (or changed): the panels need the grid's state too.
+      postedButtons = ''
+      if (needsFocus()) void readFocus()
+      else postButtons()
       await refreshAutoItem(await readAutoNext(orca))
       await refreshStatusBar()
     }
@@ -1372,6 +1440,7 @@ export const makeWorker = (deps: Deps): Worker => {
       postEnter()
       const revealed = await deps.revealTab(key)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
+      afterJump()
       if (revealed.ok) {
         orca.log(`Jumped to ${label} via panel-pane`)
         return { message: `Jumped to ${label}` }
@@ -1663,7 +1732,7 @@ export const makeWorker = (deps: Deps): Worker => {
      * CLI (`orca terminal send`) for any other pane or when the host call throws. Answers null, or why
      * it could not.
      */
-    const typeInto = async (terminalId: string, text: string, enter: boolean): Promise<string | null> => {
+    const typeInto = async (terminalId: string, text: string, enter: boolean, tag: string = 'auto-form'): Promise<string | null> => {
       const blocked = sendBlocked()
       if (blocked) return blocked
       if (await inFocusedWorkspace(terminalId)) {
@@ -1671,7 +1740,7 @@ export const makeWorker = (deps: Deps): Worker => {
           const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter })
           return accepted ? null : 'Orca did not take the input'
         } catch (error) {
-          orca.log(`auto-form: terminal.sendText ${terminalId} failed (${errorText(error)}); trying the orca CLI`)
+          orca.log(`${tag}: terminal.sendText ${terminalId} failed (${errorText(error)}); trying the orca CLI`)
         }
       }
       const sent = await orcaCli(terminalId, text, enter)
@@ -1696,13 +1765,16 @@ export const makeWorker = (deps: Deps): Worker => {
       return sent.ok ? null : sent.error
     }
 
-    // The panel's Enter button: Enter in the pane the last jump opened, wherever focus is now.
-    orca.panels.handle('enter.get', () => {
+    // The panel's Enter button: Enter in the pane the last jump opened, while it is the focused terminal.
+    orca.panels.handle('enter.get', async () => {
+      if (needsFocus()) await readFocus()
       const state = enterNow()
       postedEnter = JSON.stringify(state)
       return state
     })
     orca.panels.handle('enter.send', async () => {
+      // Read focus again: Enter is on only while the last jump's pane is the focused terminal (re-checked here, not only in the view).
+      if (needsFocus()) await readFocus()
       const state = enterNow()
       const terminalId = lastTarget?.terminalId
       if (!state.ok || !terminalId) {
@@ -1723,6 +1795,110 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       orca.log(`enter: sent to ${state.title}`)
       return { ok: true, message: `Pressed Enter in ${state.title}` }
+    })
+
+    const postButtons = (): void => {
+      if (!config.panel.enabled) return
+      const state = gateNow()
+      const sent = JSON.stringify(state)
+      if (sent === postedButtons) return
+      postedButtons = sent
+      orca.panels.post('buttons.changed', state)
+    }
+
+    /** Why the focused workspace has no pane in Orca's local layouts: a paired host, or Orca did not say. */
+    const noPaneWhy = async (name: string, workspaceId: string | undefined): Promise<string> => {
+      try {
+        const { workspaces } = await orca.host.call('workspace.list', {})
+        const row = workspaces.find((w) => w.id === workspaceId)
+        if (row?.hostId && row.hostId !== 'local') return `${name} is on a paired host; the buttons reach this machine's panes only`
+      } catch (error) {
+        orca.log(`buttons: workspace.list failed (${errorText(error)})`)
+      }
+      return `Orca did not say which pane has focus in ${name}`
+    }
+
+    /**
+     * Reads which pane has focus in the focused workspace and keeps it as the target. A workspace whose
+     * active tab is not a terminal (or no focused workspace) keeps the last target; one with no pane
+     * in the local layouts (a paired host) clears it. One read at a time.
+     */
+    const readFocus = (): Promise<void> =>
+      (focusReading ??= (async () => {
+        const context = focusContext
+        const ids = context?.terminals.map((t) => t.id) ?? []
+        if (!context || ids.length === 0) {
+          if (!focusTarget && context) focusWhy = `${context.displayName} has no terminal open`
+          return
+        }
+        const read = await orcaLayouts()
+        if (!read.ok) {
+          if (loggedFocusFail !== read.why) orca.log(`buttons: could not read the focused pane (${read.why})`)
+          loggedFocusFail = read.why
+          focusWhy = `Can't tell which pane has focus (${read.why})`
+          return
+        }
+        loggedFocusFail = null
+        layoutTerminals = new Set(allTerminals(read.layouts))
+        const pane = activePane(read.layouts, ids)
+        if (pane) {
+          const title = pane.title ?? context.terminals.find((t) => t.id === pane.terminalId)?.title ?? pane.terminalId
+          focusTarget = { terminalId: pane.terminalId, title, workspace: context.displayName }
+          focusWhy = null
+        } else if (!ids.some((id) => layoutTerminals.has(id))) {
+          focusTarget = null
+          focusWhy = await noPaneWhy(context.displayName, context.workspaceId)
+        }
+      })().finally(() => {
+        focusReading = null
+        postButtons()
+        postEnter()
+      }))
+
+    orca.panels.handle('buttons.get', async () => {
+      if (needsFocus()) await readFocus()
+      const state = gateNow()
+      postedButtons = JSON.stringify(state)
+      return state
+    })
+    /**
+     * One press from the arrow row or the grid: re-reads focus so the gate is checked against focus now
+     * (not where the last poll saw it), then types into the gated pane. Logs `<tag>: <label> -> <title>`
+     * or the refusal.
+     */
+    const pressGated = async (tag: string, label: string, payload: { ok: true; text: string; enter: boolean } | { ok: false; why: string }): Promise<{ ok: boolean; message: string }> => {
+      if (needsFocus()) await readFocus()
+      const state = gateNow()
+      const why = !state.ok ? state.why : sendBlocked() ?? (payload.ok ? null : payload.why)
+      if (why !== null || !state.ok || !payload.ok) {
+        orca.log(`${tag}: ${label} refused (${why})`)
+        return { ok: false, message: why ?? 'refused' }
+      }
+      const { title, terminalId } = state.target
+      const failed = await typeInto(terminalId, payload.text, payload.enter, tag)
+      if (failed) {
+        orca.log(`${tag}: ${label} -> ${title} failed (${failed})`)
+        return { ok: false, message: `${label}: could not type into ${title} (${failed})` }
+      }
+      orca.log(`${tag}: ${label} -> ${title}`)
+      return { ok: true, message: `${label} -> ${title}` }
+    }
+
+    orca.panels.handle('buttons.press', async ({ index, label }) => {
+      const button = config.panel.buttons[index]
+      if (!button || button.label !== label) {
+        orca.log(`button: ${label} refused (the buttons changed; press again)`)
+        return { ok: false, message: 'The buttons changed; press again' }
+      }
+      return pressGated('button', button.label, pressPayload(button))
+    })
+    orca.panels.handle('arrows.press', async ({ key }) => {
+      if (!isArrowKey(key)) {
+        orca.log(`arrow: ${String(key)} refused (not an arrow key)`)
+        return { ok: false, message: 'Not an arrow key' }
+      }
+      const bytes = keyBytes(key)
+      return pressGated('arrow', key, bytes.ok ? { ok: true, text: bytes.bytes, enter: false } : bytes)
     })
 
     const readScreen = async (terminalId: string): Promise<InputBox | null> => {
@@ -2028,8 +2204,19 @@ export const makeWorker = (deps: Deps): Worker => {
       ;(timer as unknown as { unref?: () => void }).unref?.()
       stop = () => clearInterval(timer)
     }
+    // The grid's target line follows focus: Orca sends no event when focus moves between panes of one
+    // workspace, so read it while a panel shows the grid (and on each workspace.changed and press).
+    const focusTimer =
+      focusPollMs > 0
+        ? setInterval(() => {
+            if (needsFocus() && panelShown(seenPanels, deps.now())) void readFocus()
+          }, focusPollMs)
+        : null
+    ;(focusTimer as unknown as { unref?: () => void } | null)?.unref?.()
     const stopPolls = stop
     stop = () => {
+      if (focusTimer) clearInterval(focusTimer)
+      if (settleTimer) clearTimeout(settleTimer)
       stopPolls()
       stopTimer()
       stopIdleChecks()
@@ -2062,6 +2249,7 @@ const worker = makeWorker({
   jumpLog: nodeJumpLog(),
   formLog: nodeFormLog(),
   orcaCli: nodeOrcaCli(),
+  orcaLayouts: nodeOrcaLayouts(),
   fileLinker: nodeFileLinker
 })
 

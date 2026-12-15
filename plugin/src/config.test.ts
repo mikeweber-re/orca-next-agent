@@ -260,3 +260,42 @@ test('config.set refuses a bad saved theme and writes a good one, leaving the re
   assert.deepEqual(written.panel.theme, LIVE_EMBER.panel.theme)
   assert.deepEqual(written.panel.themes, [{ name: 'A', accentUsage: 'full' }])
 })
+
+test('panel.buttons: empty by default; good entries kept in order and canonical; bad ones left out with a problem each', () => {
+  assert.deepEqual(DEFAULT_CONFIG.panel.buttons, [])
+  const { config, problems } = parseConfig({
+    panel: {
+      buttons: [
+        { label: 'Stop', type: 'key', value: 'ctrl+c' },
+        { label: 'Bad', type: 'key', value: 'Cmd+C' },
+        { label: 'Ship', type: 'skill', value: '/ship ' },
+        { label: 'Go', type: 'prompt', value: 'keep going', color: '#0a0' }
+      ]
+    }
+  })
+  assert.deepEqual(config.panel.buttons, [
+    { label: 'Stop', type: 'key', value: 'Ctrl+C', enter: false },
+    { label: 'Ship', type: 'skill', value: '/ship ', enter: false },
+    { label: 'Go', type: 'prompt', value: 'keep going', enter: true, color: '#0a0' }
+  ])
+  assert.equal(problems.length, 1)
+  assert.match(problems[0] as string, /panel\.buttons\[1\]\.value: Cmd\+C/)
+  const wrong = parseConfig({ panel: { buttons: 'Esc' } })
+  assert.deepEqual(wrong.config.panel.buttons, [])
+  assert.match(wrong.problems[0] as string, /panel\.buttons: expected an array/)
+})
+
+test('panel.buttons: a patch with a bad button is refused; a good one is written', () => {
+  const bad = patchConfigText('{}', { panel: { buttons: [{ label: 'X', type: 'key', value: 'Cmd+Q' }] } })
+  assert.equal(bad.ok, false)
+  const good = patchConfigText('{}', { panel: { buttons: [{ label: 'Esc', type: 'key', value: 'Esc', enter: false }] } })
+  assert.ok(good.ok)
+})
+
+test('panel.show: all on by default; each key on its own; a wrong type keeps the default', () => {
+  assert.deepEqual(DEFAULT_CONFIG.panel.show, { enter: true, arrows: true, buttons: true, target: true })
+  assert.deepEqual(parseConfig({ panel: { show: { enter: false } } }).config.panel.show, { enter: false, arrows: true, buttons: true, target: true })
+  const bad = parseConfig({ panel: { show: { arrows: 'no' } } })
+  assert.equal(bad.config.panel.show.arrows, true)
+  assert.equal(bad.problems.length, 1)
+})

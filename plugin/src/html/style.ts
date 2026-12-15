@@ -424,6 +424,57 @@ p { margin: 0; }
 .na-tbar-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--na-accent); margin-right: 6px; vertical-align: middle; }
 .na-tbar-err { display: block; color: var(--na-red); }
 
+/* Button grid under Jump to next / Enter (src/html/grid-view.ts): the target line, then 3x3 pages with a
+   full-height tap zone on each side when there is more than one page, and dots under it. */
+.na-grid-wrap { display: flex; flex-direction: column; gap: 5px; min-width: 0; outline: none; }
+.na-target { font-size: 11px; color: var(--na-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.na-target.is-off { color: var(--na-muted); font-style: italic; }
+.na-grid-row { display: flex; align-items: stretch; gap: 4px; min-width: 0; }
+.na-grid { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.na-gbtn {
+  --na-gbtn: var(--na-line-strong);
+  min-width: 0; height: 30px; padding: 0 6px; border-radius: var(--na-radius); border: 1px solid var(--na-gbtn);
+  background: var(--na-surface); color: var(--na-text); font-size: 11px; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.na-gbtn:hover:not(:disabled) { background: var(--na-raise); border-color: var(--na-accent); }
+.na-gbtn:active:not(:disabled) { transform: translateY(1px); }
+.na-gbtn--key { font-family: var(--na-mono); }
+.na-gbtn.has-color { border-color: var(--na-gbtn); background: color-mix(in srgb, var(--na-gbtn) 16%, var(--na-surface)); }
+.na-gbtn.has-color:hover:not(:disabled) { border-color: var(--na-gbtn); background: color-mix(in srgb, var(--na-gbtn) 30%, var(--na-surface)); }
+.na-grid-side {
+  flex: none; width: 18px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--na-radius);
+  background: transparent; color: var(--na-muted);
+}
+.na-grid-side:hover { background: var(--na-raise); color: var(--na-text); }
+.na-flip { transform: rotate(180deg); }
+.na-dots { display: flex; justify-content: center; gap: 2px; }
+.na-dot-btn { width: 14px; height: 14px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+.na-dot-btn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--na-line-strong); }
+.na-dot-btn.is-on::before { background: var(--na-accent); }
+
+.na-bar-actions.is-solo .na-big { flex: 1 1 100%; }
+.na-arrows { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.na-arrow {
+  height: 24px; padding: 0; border-radius: var(--na-radius); border: 1px solid var(--na-line-strong);
+  background: var(--na-surface); color: var(--na-text); font-size: 13px; line-height: 1;
+}
+.na-arrow:hover:not(:disabled) { background: var(--na-raise); border-color: var(--na-accent); }
+.na-arrow:active:not(:disabled) { transform: translateY(1px); }
+
+/* Buttons section in the gear (src/html/buttons-view.ts): one row per button, an editor under the open one. */
+.na-btns { display: flex; flex-direction: column; gap: 3px; }
+.na-brow { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--na-radius); background: var(--na-surface); min-width: 0; }
+.na-brow.is-open { background: var(--na-raise); border-radius: var(--na-radius) var(--na-radius) 0 0; }
+.na-brow-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; text-align: left; }
+.na-brow-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--na-line-strong); }
+.na-brow-label { flex: none; max-width: 45%; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.na-brow-sum { flex: 1 1 auto; min-width: 0; color: var(--na-muted); font: 11px var(--na-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.na-brec.is-on { border-color: var(--na-red); color: var(--na-red); }
+.na-bkey { width: 150px; flex: none; font: 11px var(--na-mono); }
+.na-bkey.is-rec { border-color: var(--na-red); }
+.na-btext { width: 100%; min-height: 44px; resize: vertical; font: 11px var(--na-mono); }
+
 /* accentUsage "full": the accent also on brand text, waiting states, borders and hovers. */
 html.na-accent-full .na-brand, html.na-accent-full .na-item--waiting .na-state, html.na-accent-full .na-card-label, html.na-accent-full .na-kbd { color: var(--na-accent); }
 html.na-accent-full .na-note, html.na-accent-full .na-card { border-color: var(--na-accent); }

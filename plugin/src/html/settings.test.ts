@@ -43,7 +43,7 @@ test('every config.json leaf has a field or is on the file-only list, and nothin
 })
 
 test('sections come in the planned order, each with an intro; every dependsOn names an on/off field', () => {
-  assert.deepEqual(SETTINGS_SCHEMA.map((g) => g.label), ['Safety', 'Jumping', 'Auto-form', 'Notifications', 'Session types', 'Panel', 'Status bar', 'Theme', 'Shortcuts', 'Files'])
+  assert.deepEqual(SETTINGS_SCHEMA.map((g) => g.label), ['Safety', 'Jumping', 'Auto-form', 'Notifications', 'Session types', 'Buttons', 'Panel', 'Status bar', 'Theme', 'Shortcuts', 'Files'])
   SETTINGS_SCHEMA.forEach((g) => assert.ok(g.intro.length > 0, g.id))
   SCHEMA_FIELDS.filter((f) => f.dependsOn).forEach((f) => assert.equal(SCHEMA_FIELDS.find((m) => m.id === f.dependsOn)?.kind, 'bool', f.id))
 })

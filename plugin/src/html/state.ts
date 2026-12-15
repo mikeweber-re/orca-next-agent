@@ -2,6 +2,9 @@
 // a reducer and feeds it the worker's posts, the person's presses and a clock tick.
 import { DEFAULT_CONFIG, type Config } from '../config'
 import { NO_TARGET, type EnterState } from '../enter'
+import { clampPage, flipPage } from '../buttons'
+import { NO_FOCUS, type ButtonTarget } from '../focus'
+import { applyButtonEdit, buttonChanges, buttonsFrom, type ButtonEdit, type ButtonsDraft } from './buttons-draft'
 import type { Feed } from '../feed'
 import type { KeyHints } from '../keys'
 import { NO_PANES, type PaneLists } from '../panes'
@@ -30,6 +33,10 @@ export type PanelState = {
   readonly auto: boolean
   /** Where the Enter button presses Enter (the last jump's pane), or why it cannot. */
   readonly enter: EnterState
+  /** Where the button grid types (the focused terminal pane), or why it is off. */
+  readonly buttons: ButtonTarget
+  /** The grid page in view, 0-based. */
+  readonly gridPage: number
   /** Today's waits, summed; null until read. */
   readonly today: DayStats | null
   /** What the last action said when it did not simply work. */
@@ -73,10 +80,25 @@ export type PanelState = {
   readonly typesConfirm: TypesConfirm | null
   /** A Save is on its way to the worker. */
   readonly typesSaving: boolean
+  /** The Buttons section's unsaved draft; null: it shows config.json as it is. */
+  readonly btnDraft: ButtonsDraft | null
+  /** The button row whose editor is open. */
+  readonly btnOpen: number | null
+  /** The row whose key box is recording a key press. */
+  readonly btnRecording: number | null
+  /** An inline question the Buttons section is asking: leave with unsaved changes, or delete a button. */
+  readonly btnConfirm: ButtonsConfirm | null
+  /** An Apply is on its way to the worker. */
+  readonly btnSaving: boolean
   readonly now: number
 }
 
 export type TypesConfirm = { readonly kind: 'leave' } | { readonly kind: 'delete'; readonly row: string }
+
+export type ButtonsConfirm = { readonly kind: 'leave' } | { readonly kind: 'delete'; readonly index: number }
+
+/** The settings row id the Buttons section's Apply reports under (`field-saved`, `field-error`). */
+export const BUTTONS_FIELD = 'panel.buttons'
 
 /** The settings row id the grid's Save reports under (`field-saved`, `field-error`). */
 export const TYPES_FIELD = 'categories'
@@ -93,6 +115,8 @@ export const initialState = (now: number): PanelState => ({
   keys: null,
   auto: false,
   enter: NO_TARGET,
+  buttons: NO_FOCUS,
+  gridPage: 0,
   today: null,
   note: null,
   open: null,
@@ -114,6 +138,11 @@ export const initialState = (now: number): PanelState => ({
   typesPreview: null,
   typesConfirm: null,
   typesSaving: false,
+  btnDraft: null,
+  btnOpen: null,
+  btnRecording: null,
+  btnConfirm: null,
+  btnSaving: false,
   now
 })
 
@@ -126,6 +155,10 @@ export type Msg =
   | { readonly type: 'keys'; readonly keys: KeyHints | null }
   | { readonly type: 'auto'; readonly on: boolean }
   | { readonly type: 'enter'; readonly enter: EnterState }
+  | { readonly type: 'buttons'; readonly buttons: ButtonTarget }
+  /** Flip the grid one page (wraps), or go to one page. */
+  | { readonly type: 'grid-page'; readonly by: -1 | 1 }
+  | { readonly type: 'grid-goto'; readonly page: number }
   | { readonly type: 'today'; readonly today: DayStats }
   | { readonly type: 'note'; readonly note: string | null }
   | { readonly type: 'toggle-card'; readonly key: string }
@@ -162,12 +195,25 @@ export type Msg =
   | { readonly type: 'cat-open'; readonly id: string | null }
   | { readonly type: 'cat-preview'; readonly panes: readonly TypePreviewRow[] }
   | { readonly type: 'cat-confirm'; readonly confirm: TypesConfirm | null }
+  /** Buttons section: one edit to the draft (starts one from config.json if none). */
+  | { readonly type: 'btn-edit'; readonly edit: ButtonEdit }
+  /** The draft went to the worker; `field-saved` / `field-error` for BUTTONS_FIELD answer it. */
+  | { readonly type: 'btn-save' }
+  | { readonly type: 'btn-discard' }
+  | { readonly type: 'btn-open'; readonly index: number | null }
+  | { readonly type: 'btn-record'; readonly index: number | null }
+  | { readonly type: 'btn-confirm'; readonly confirm: ButtonsConfirm | null }
 
 const without = <T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> =>
   Object.fromEntries(Object.entries(record).filter(([k]) => k !== key))
 
 /** How many unsaved changes the session types draft holds (0 with no draft). */
 export const typesDirty = (state: Pick<PanelState, 'types' | 'config'>): number => (state.types ? changeCount(state.types, draftFrom(state.config)) : 0)
+
+/** How many unsaved changes the Buttons draft holds (0 with no draft). */
+export const buttonsDirty = (state: Pick<PanelState, 'btnDraft' | 'config'>): number => (state.btnDraft ? buttonChanges(state.btnDraft, buttonsFrom(state.config)) : 0)
+
+const buttonsOf = (state: PanelState): ButtonsDraft => state.btnDraft ?? buttonsFrom(state.config)
 
 const draftOf = (state: PanelState): TypesDraft => state.types ?? draftFrom(state.config)
 
@@ -187,13 +233,19 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
     case 'feed':
       return { ...state, feed: msg.feed }
     case 'config':
-      return { ...state, config: msg.config }
+      return { ...state, config: msg.config, gridPage: clampPage(state.gridPage, msg.config.panel.buttons.length) }
     case 'keys':
       return { ...state, keys: msg.keys }
     case 'auto':
       return { ...state, auto: msg.on, orcaSettings: { ...state.orcaSettings, autoNext: msg.on } }
     case 'enter':
       return { ...state, enter: msg.enter }
+    case 'buttons':
+      return { ...state, buttons: msg.buttons }
+    case 'grid-page':
+      return { ...state, gridPage: flipPage(state.gridPage, msg.by, state.config.panel.buttons.length) }
+    case 'grid-goto':
+      return { ...state, gridPage: clampPage(msg.page, state.config.panel.buttons.length) }
     case 'today':
       return { ...state, today: msg.today }
     case 'note':
@@ -210,8 +262,21 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return state.flipUp === msg.key ? state : { ...state, flipUp: msg.key }
     case 'view':
       if (msg.view === 'queue' && state.view === 'settings' && !msg.force && typesDirty(state) > 0) return { ...state, typesConfirm: { kind: 'leave' } }
+      if (msg.view === 'queue' && state.view === 'settings' && !msg.force && buttonsDirty(state) > 0) return { ...state, btnConfirm: { kind: 'leave' } }
       // Open groups stay open for the session; edits and the search start fresh on each visit.
-      return { ...state, view: msg.view, search: '', edits: {}, saved: [], file: null, themeUi: null, typesConfirm: null, ...(msg.force ? { types: null, typesSaving: false } : {}) }
+      return {
+        ...state,
+        view: msg.view,
+        search: '',
+        edits: {},
+        saved: [],
+        file: null,
+        themeUi: null,
+        typesConfirm: null,
+        btnConfirm: null,
+        btnRecording: null,
+        ...(msg.force ? { types: null, typesSaving: false, btnDraft: null, btnSaving: false } : {})
+      }
     case 'settings':
       return { ...state, orcaSettings: msg.values, auto: msg.values.autoNext === true }
     case 'setting':
@@ -225,9 +290,11 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
     case 'field-clear':
       return { ...state, edits: without(state.edits, msg.id) }
     case 'field-saved':
+      if (msg.id === BUTTONS_FIELD) return { ...state, btnDraft: null, btnSaving: false, btnRecording: null, edits: withoutPrefix(without(state.edits, msg.id), 'btn:'), saved: [...state.saved.filter((id) => id !== msg.id), msg.id] }
       if (msg.id === TYPES_FIELD) return { ...state, types: null, typesSaving: false, edits: withoutPrefix(without(state.edits, msg.id), 'cat:'), saved: [...state.saved.filter((id) => id !== msg.id), msg.id] }
       return { ...state, edits: without(state.edits, msg.id), saved: [...state.saved.filter((id) => id !== msg.id), msg.id] }
     case 'field-error':
+      if (msg.id === BUTTONS_FIELD) return { ...state, btnSaving: false, edits: { ...state.edits, [msg.id]: { raw: '', error: msg.message } } }
       if (msg.id === TYPES_FIELD) return { ...state, typesSaving: false, edits: { ...state.edits, [msg.id]: { raw: '', error: msg.message } } }
       return { ...state, edits: { ...state.edits, [msg.id]: { raw: state.edits[msg.id]?.raw ?? '', error: msg.message } }, saved: state.saved.filter((id) => id !== msg.id) }
     case 'saved-done':
@@ -279,6 +346,46 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, typesPreview: msg.panes }
     case 'cat-confirm':
       return { ...state, typesConfirm: msg.confirm }
+    case 'btn-edit': {
+      const before = buttonsOf(state)
+      const next = applyButtonEdit(before, msg.edit)
+      const e = msg.edit
+      // The open editor follows its row: a new row opens, a moved row stays open, a deleted one closes.
+      const open =
+        e.kind === 'add'
+          ? next.length - 1
+          : e.kind === 'delete'
+            ? state.btnOpen === e.index
+              ? null
+              : state.btnOpen !== null && state.btnOpen > e.index
+                ? state.btnOpen - 1
+                : state.btnOpen
+            : e.kind === 'move' && next !== before
+              ? state.btnOpen === e.index
+                ? e.index + e.by
+                : state.btnOpen === e.index + e.by
+                  ? e.index
+                  : state.btnOpen
+              : state.btnOpen
+      return {
+        ...state,
+        btnDraft: next,
+        btnOpen: open,
+        btnRecording: e.kind === 'value' || e.kind === 'type' || e.kind === 'delete' || e.kind === 'move' ? null : state.btnRecording,
+        btnConfirm: e.kind === 'delete' ? null : state.btnConfirm,
+        edits: without(state.edits, BUTTONS_FIELD)
+      }
+    }
+    case 'btn-save':
+      return { ...state, btnSaving: true, btnRecording: null, edits: without(state.edits, BUTTONS_FIELD) }
+    case 'btn-discard':
+      return { ...state, btnDraft: null, btnConfirm: null, btnSaving: false, btnRecording: null, edits: withoutPrefix(without(state.edits, BUTTONS_FIELD), 'btn:') }
+    case 'btn-open':
+      return { ...state, btnOpen: state.btnOpen === msg.index ? null : msg.index, btnConfirm: null, btnRecording: null }
+    case 'btn-record':
+      return { ...state, btnRecording: msg.index }
+    case 'btn-confirm':
+      return { ...state, btnConfirm: msg.confirm }
   }
 }
 
