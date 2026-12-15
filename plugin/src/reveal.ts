@@ -43,7 +43,12 @@ const STORE_EXECUTION = `${OUT}/shared/remote-runtime/host-store/runtime-environ
 const RUNTIME_PREFIX = 'runtime:'
 
 type RuntimeCall = (method: string, params: Record<string, unknown>) => Promise<{ result: unknown }>
-type ShowResult = { terminal: { worktreeId?: string | null; tabId?: string | null; leafId?: string | null } }
+/**
+ * The fields of the runtime's `terminal.show` this file reads. A handle whose pane is gone still
+ * answers ok, with `orphaned: true` and a `pty:<id>` tab and leaf that no tab has (Orca 1.4.310).
+ */
+export type ShownTerminal = { worktreeId?: string | null; tabId?: string | null; leafId?: string | null; orphaned?: boolean }
+type ShowResult = { terminal: ShownTerminal }
 type RevealReply = { reveal: { navigated?: boolean } }
 type AgentListReply = { agents: RuntimeAgent[]; hostScope?: { omittedHostIds?: string[] } }
 type TerminalListReply = { terminals: { handle: string; tabId?: string | null; leafId?: string | null }[] }
@@ -114,12 +119,38 @@ export const preloadReveal = (): Promise<string | null> =>
 const revealed = (reply: { result: unknown }): RevealResult =>
   (reply.result as RevealReply).reveal.navigated === true ? { ok: true } : { ok: false, reason: 'Orca did not move to the tab' }
 
+export type RevealTarget = { worktreeId: string; tabId: string; leafId: string | null }
+
+/**
+ * The `terminal.reveal` params for a `terminal.show` answer, or why there is nothing to reveal.
+ * `connected: false` is not a reason: Orca also reports it for a live pane that is parked or not
+ * mounted yet, and revealing that tab is what brings it back.
+ */
+export const revealTarget = (terminal: ShownTerminal): { ok: true; target: RevealTarget } | { ok: false; reason: string } => {
+  if (terminal.orphaned === true) return { ok: false, reason: 'the terminal is orphaned (its pane was closed)' }
+  if (!terminal.worktreeId || !terminal.tabId) return { ok: false, reason: 'terminal.show gave no workspace or tab' }
+  return { ok: true, target: { worktreeId: terminal.worktreeId, tabId: terminal.tabId, leafId: terminal.leafId ?? null } }
+}
+
+/**
+ * The one other live terminal titled `title`, among a workspace's `terminal.list`, for a pane whose
+ * own terminal would not reveal (closed and reopened under a new handle). Null when none or several
+ * match, or the pane has no title: a guess between two panes is worse than the plain fallback.
+ */
+export const sameTitleTerminal = (terminals: readonly { id: string; title?: string }[], title: string | null | undefined, failedId: string): string | null => {
+  const wanted = title?.trim()
+  if (!wanted) return null
+  const matches = terminals.filter((t) => t.id !== failedId && t.title?.trim() === wanted)
+  return matches.length === 1 ? (matches[0]?.id ?? null) : null
+}
+
 export const revealTab: RevealTab = async (terminalId) => {
   try {
     const call = await loadClient()
     const { terminal } = (await call('terminal.show', { terminal: terminalId })).result as ShowResult
-    if (!terminal.worktreeId || !terminal.tabId) return { ok: false, reason: 'terminal.show gave no workspace or tab' }
-    return revealed(await call('terminal.reveal', { worktreeId: terminal.worktreeId, tabId: terminal.tabId, leafId: terminal.leafId ?? null }))
+    const shown = revealTarget(terminal)
+    if (!shown.ok) return shown
+    return revealed(await call('terminal.reveal', shown.target))
   } catch (error) {
     return { ok: false, reason: errorMessage(error) }
   }
