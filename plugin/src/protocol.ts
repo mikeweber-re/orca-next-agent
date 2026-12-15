@@ -1,4 +1,5 @@
 // The panel <-> worker contract, declared once: src/html/ (the panel) and src/worker.ts both read it.
+import type { Controls } from './categories'
 import type { Config, ConfigPatch } from './config'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
@@ -80,6 +81,17 @@ export type StalledRow = {
 /** A section a status bar click asks the panels to open: the line (needs), working or idle panes. */
 export type PanelSection = 'needs' | 'working' | 'idle'
 
+/** One pane in the session types grid's "Who lands where" list (`categories.preview`). */
+export type TypePreviewRow = {
+  readonly key: string
+  readonly title: string
+  /** The type it lands in under the draft: its id and label (`other` for Everything else). */
+  readonly id: string
+  readonly label: string
+  /** The type it is in now, when the draft moves it; absent when it stays. */
+  readonly was?: { readonly id: string; readonly label: string }
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** Everyone in line, in jump order, and who is snoozed. */
@@ -128,6 +140,15 @@ declare module 'orca' {
      * its default applies; the settings view's reset. Answers the config now in use, or why not.
      */
     'config.unset': { input: { path: string[] }; output: { ok: true; config: Config } | { ok: false; message: string } }
+    /**
+     * Sorts the panes the worker knows (in line, working, idle, paired hosts) into session types under
+     * a draft `categories` list and `categoryDefaults`, without writing anything: the settings view's
+     * "Who lands where". Rows config.json would refuse are checked the same way (bad globs dropped).
+     */
+    'categories.preview': {
+      input: { categories: unknown[]; categoryDefaults: Controls }
+      output: { panes: TypePreviewRow[] }
+    }
     /** This machine's working and idle panes (not in line), for the HTML panel. */
     'panes.get': { output: PaneLists }
     /**

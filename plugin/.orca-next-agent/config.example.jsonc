@@ -257,7 +257,7 @@
   // "auto-answered (Recommended)" and lands in the audit log (plugin storage key auto-form-log).
   // Off by default: turn it on with the autoForm setting, the "turn auto-form on or off" command
   // or the Form status bar item. Workspace lists take simple globs: * matches any run of
-  // characters, the whole name must match, any case ("REN-*" matches "REN-3888 ren-3888-...").
+  // characters, the whole name must match, any case ("PROJ-*" matches "PROJ-12 proj-12-login").
   // Where auto-form may answer is each session type's autoForm control (see "categories"
   // below): off for every type until you turn it on for one. Files from 0.9.1 and older with
   // autoForm.workspaces / blockWorkspaces still work: when "categories" is missing they are read
@@ -270,12 +270,12 @@
     // array of strings. Default: the list below.
     // A form where any of these words shows (whole word, or with s, es, ed, d, ing, er, ers added)
     // in a question, header, option label, description or preview goes to you. Forms that end in an
-    // approval tag ("bypass ... sha256:") or start with [chain] always go to you too.
+    // approval tag ("bypass ... sha256:") or start with [chain] always go to you too. A list here
+    // replaces the built-in one: keep these words and add your own tools' names after them.
     "denyWords": [
       "merge", "push", "post", "publish", "approve", "approval", "deploy", "release", "ship", "delete",
-      "remove", "drop", "send", "reply", "comment", "slack", "linear", "email", "pay", "prod", "secret",
-      "token", "bypass", "chain", "plugin", "install", "enable", "grant", "permission", "fable", "opencode",
-      "high effort"
+      "remove", "drop", "send", "reply", "comment", "email", "pay", "prod", "secret", "token", "bypass",
+      "plugin", "install", "enable", "grant", "permission"
     ],
 
     // whole number, 0 to 100. Default: 10.

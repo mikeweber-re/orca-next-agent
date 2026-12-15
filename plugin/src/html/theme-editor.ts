@@ -4,6 +4,7 @@
 // props; the draft lives in PanelState.themeUi and every step is worked out in src/html/themes.ts.
 import type { SavedTheme } from '../config'
 import type { SettingsCtx } from './settings-view'
+import { typesDirty } from './state'
 import {
   activeName,
   allThemes,
@@ -320,9 +321,13 @@ export const LeaveNote = (ctx: SettingsCtx): VNode | null => {
   </div>`
 }
 
-/** Back from the gear: straight to the queue, unless the theme draft has changes nobody applied. */
+/**
+ * Back from the gear: straight to the queue, unless the theme draft has changes nobody applied, or
+ * the session types grid has unsaved ones (its save bar asks; src/html/types-view.ts).
+ */
 export const leave = (ctx: SettingsCtx): void => {
   const ui = ctx.state.themeUi
   if (ui && !ui.leaving && isDirty(ui, ctx.state.config)) ctx.on.msg({ type: 'theme-ui', ui: { ...ui, leaving: true } })
+  else if (typesDirty(ctx.state) > 0) ctx.on.msg({ type: 'cat-confirm', confirm: { kind: 'leave' } })
   else ctx.on.msg({ type: 'view', view: 'queue' })
 }

@@ -15,6 +15,7 @@ import { shownTheme } from './themes'
 import { html } from './ui'
 import { useEffect, useReducer, useRef } from './vendor/hooks.mjs'
 import { render } from './vendor/preact.mjs'
+import { previewAction } from './types-view'
 import { Panel, type On } from './view'
 
 /** Ages on screen move on without a worker post. */
@@ -23,6 +24,8 @@ const TICK_MS = 15_000
 const VISIBLE_CHECK_MS = 2_000
 /** How long a settings row says "Saved". */
 const SAVED_MS = 1_500
+/** How long the session types grid waits after an edit before asking who lands where. */
+const PREVIEW_MS = 250
 /** How long a focused section stays lit; matches the na-flash animation in src/html/style.ts. */
 const FLASH_MS = 1_600
 
@@ -200,6 +203,15 @@ const App = () => {
   }, [state.flash?.n])
 
   // A settings row that saved shows "Saved" for a moment.
+  // "Who lands where": asked again when the draft, the config or the panes change, while the grid is open.
+  const typesShown = state.view === 'settings' && (state.groups.includes('categories') || state.search.trim() !== '')
+  const previewKey = typesShown ? JSON.stringify(previewAction(state)) : ''
+  useEffect(() => {
+    if (!typesShown) return
+    const timer = setTimeout(() => act(previewAction(current.current)), PREVIEW_MS)
+    return () => clearTimeout(timer)
+  }, [previewKey, state.panes, state.line])
+
   useEffect(() => {
     if (state.saved.length === 0) return
     const ids = state.saved

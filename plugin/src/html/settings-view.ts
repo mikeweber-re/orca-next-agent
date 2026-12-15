@@ -1,8 +1,8 @@
 // The settings view behind the gear: it draws src/settings-schema.ts, section by section, with a
 // search box. Each row: label and control, a help line with the default and range, a reset when the
 // value differs, its own error and "Saved". Plain functions of props, like src/html/view.ts; the
-// per-row edit state lives in src/html/state.ts. Custom sections (shortcuts, files, and later the
-// session types grid and the theme editor) plug in through SECTION_BLOCKS.
+// per-row edit state lives in src/html/state.ts. Custom sections (shortcuts, files, the session types
+// grid in src/html/types-view.ts, and the theme editor) plug in through SECTION_BLOCKS.
 import type { KeyHints } from '../keys'
 import type { Hours } from '../hours'
 import type { PanelFile } from '../protocol'
@@ -11,6 +11,7 @@ import type { Action } from './actions'
 import { addChips, checkInput, defaultText, hoursText, isDefault, matches, offMaster, patchAt, removeChip, stepped, valueOf } from './fields'
 import type { Msg, PanelState } from './state'
 import { leave, LeaveNote, ThemeBlock } from './theme-editor'
+import { TypesBar, TypesBlock } from './types-view'
 import { html, icon, type VNode } from './ui'
 
 /** What the settings view calls; src/html/panel.ts supplies them. */
@@ -368,12 +369,6 @@ const FilesBlock = ({ state, on }: SettingsCtx): VNode => html`<div class="na-fi
   </div>`}
 </div>`
 
-/** Until the session types grid lands: where the types live, with a way to open the file. */
-const CategoriesBlock = ({ on }: SettingsCtx): VNode => html`<div class="na-field na-field--hint">
-  <p class="na-field-help">Edit <code>categories</code> in config.json for now. Any field may match; <code>*</code> matches any run of text.</p>
-  <button class="na-btn" aria-label="Open config.json (session types)" onClick=${() => on.act({ kind: 'open-file', file: 'config' })}>${icon('file')}Open config.json</button>
-</div>`
-
 /**
  * Custom drawings for sections with a `block` (src/settings-schema.ts). `after: true` draws the
  * section's rows first, then the block. The session types grid and the theme editor plug in here.
@@ -381,7 +376,7 @@ const CategoriesBlock = ({ on }: SettingsCtx): VNode => html`<div class="na-fiel
 export type SectionBlock = { readonly draw: (ctx: SettingsCtx) => VNode; readonly after?: true; readonly replacesRows?: true }
 
 export const SECTION_BLOCKS: Readonly<Partial<Record<NonNullable<SchemaGroup['block']>, SectionBlock>>> = {
-  categories: { draw: CategoriesBlock, replacesRows: true },
+  categories: { draw: TypesBlock, replacesRows: true },
   shortcuts: { draw: ShortcutsBlock, after: true },
   files: { draw: FilesBlock, after: true },
   theme: { draw: ThemeBlock, replacesRows: true }
@@ -442,5 +437,6 @@ export const SettingsView = ({ state, on, note }: { state: PanelState; on: Setti
     ${note}
     ${sections}
     ${none && html`<p class="na-muted na-no-hit">${`No setting matches "${state.search.trim()}".`}</p>`}
+    ${TypesBar(ctx)}
   </div>`
 }

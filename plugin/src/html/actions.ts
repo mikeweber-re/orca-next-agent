@@ -1,6 +1,7 @@
 // What a press in the HTML panel asks the worker, and what the panel shows after. Pure apart from
 // the bridge it is handed: `orca.plugin` and `orca.settings` in the frame, fakes in the tests.
 import type { PluginBridgeApi } from 'orca'
+import type { Controls } from '../categories'
 import type { Config, ConfigPatch, TypedAnswer } from '../config'
 import type { PanelAnswerKind } from '../feed'
 import type { HoldAction, PanelFile } from '../protocol'
@@ -26,6 +27,8 @@ export type Action =
   /** Removes one key from config.json so its default applies (a row's reset). */
   | { readonly kind: 'unset'; readonly path: readonly string[]; readonly field: string }
   | { readonly kind: 'open-file'; readonly file: PanelFile }
+  /** Who lands where under a session types draft (worker `categories.preview`); writes nothing. */
+  | { readonly kind: 'types-preview'; readonly categories: readonly unknown[]; readonly categoryDefaults: Controls }
 
 export type Bridge = {
   readonly request: PluginBridgeApi['request']
@@ -97,6 +100,10 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
     }
     case 'unset':
       return fieldAnswer(await request('config.unset', { path: [...action.path] }), action.field)
+    case 'types-preview': {
+      const { panes } = await request('categories.preview', { categories: [...action.categories], categoryDefaults: action.categoryDefaults })
+      return [{ type: 'cat-preview', panes }]
+    }
     case 'open-file': {
       const answer = await request('files.open', { file: action.file })
       return answer.ok ? [{ type: 'file', file: null }, { type: 'note', note: null }] : [{ type: 'file', file: { path: answer.path, message: answer.message } }]

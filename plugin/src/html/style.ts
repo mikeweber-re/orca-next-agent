@@ -352,6 +352,62 @@ p { margin: 0; }
 .na-savebar-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--na-accent); display: inline-block; }
 .na-savebar-ask { display: flex; flex-direction: column; gap: 4px; }
 .na-theme-name { flex: 1 1 140px; }
+/* Session types grid (src/html/types-view.ts): rows = types, columns = the eight on/off controls. */
+.na-types { display: flex; flex-direction: column; gap: 6px; }
+.na-legend { display: flex; flex-wrap: wrap; gap: 2px 9px; color: var(--na-muted); font-size: 10px; }
+.na-legend b { color: var(--na-text); font: 500 10px var(--na-mono); }
+.na-tgrid { display: flex; flex-direction: column; gap: 3px; }
+.na-trow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(8, 22px); align-items: stretch; border-radius: var(--na-radius); background: var(--na-surface); overflow: hidden; }
+.na-trow.is-open { background: var(--na-raise); border-radius: var(--na-radius) var(--na-radius) 0 0; }
+.na-trow.is-other { margin-top: 3px; }
+.na-trow--head { background: none; }
+.na-th { display: grid; place-items: center; font: 600 9.5px var(--na-mono); color: var(--na-muted); line-height: 1; padding-bottom: 2px; }
+.na-th small { font: 8px inherit; font-weight: 400; }
+.na-th.is-hatch { color: color-mix(in srgb, var(--na-muted) 60%, transparent); text-decoration: line-through; }
+.na-thead-label { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--na-muted); padding-left: 4px; align-self: end; }
+.na-thead-cell { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.na-tmove { flex: none; display: flex; flex-direction: column; width: 13px; }
+.na-tmove-btn { border: 0; background: none; padding: 0; height: 13px; font-size: 8px; line-height: 1; color: var(--na-muted); }
+.na-tmove-btn:hover:not(:disabled) { color: var(--na-text); }
+.na-tmove-btn:disabled { opacity: 0.25; }
+.na-tname-btn { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 4px 4px 4px 0; border: 0; background: none; text-align: left; color: var(--na-text); }
+.na-tname { display: flex; align-items: center; gap: 4px; max-width: 100%; font-weight: 500; overflow-wrap: anywhere; }
+.na-tname .is-struck { text-decoration: line-through; color: var(--na-muted); }
+.na-tmatch { max-width: 100%; font: 9.5px var(--na-mono); color: var(--na-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.na-tag { flex: none; font-size: 9px; font-weight: 400; color: var(--na-muted); border: 1px solid var(--na-line-strong); border-radius: 3px; padding: 0 3px; }
+.na-tbad { color: var(--na-red); display: inline-flex; }
+.na-tbad .na-icon { width: 11px; height: 11px; }
+.na-tcell { display: grid; place-items: center; padding: 0; border: 0; background: none; min-height: 32px; }
+.na-tcell.is-hatch { background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--na-text) 6%, transparent) 4px 8px); }
+.na-cb { position: relative; display: inline-block; width: 13px; height: 13px; border-radius: 3px; border: 1px solid var(--na-line-strong); }
+.na-tcell.is-on .na-cb { background: var(--na-text); border-color: var(--na-text); }
+.na-tcell.is-on .na-cb::after { content: ""; position: absolute; left: 3.5px; top: 0.5px; width: 3px; height: 7px; border: solid var(--na-bg); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.na-tcell.is-inh .na-cb { opacity: 0.35; }
+.na-tcell.is-warn .na-cb { box-shadow: 0 0 0 2px color-mix(in srgb, var(--na-amber) 70%, transparent); }
+.na-tcell:focus-visible { outline: 1px solid var(--na-accent); outline-offset: -2px; }
+.na-texp { display: flex; flex-direction: column; gap: 6px; margin-top: -3px; padding: 8px; background: var(--na-raise); border-radius: 0 0 var(--na-radius) var(--na-radius); }
+.na-tinput { width: 150px; flex: none; }
+.na-mono { font-family: var(--na-mono); font-size: 11px; }
+.na-trule { display: flex; flex-direction: column; gap: 3px; }
+.na-tk { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--na-muted); }
+.na-tnums { display: flex; flex-direction: column; gap: 3px; }
+.na-texp-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.na-tnote { font-size: 11px; }
+.na-tfoot { margin-top: 2px; }
+.na-tfaded { flex: 1; text-align: right; }
+.na-tsub { display: flex; gap: 6px; margin-top: 8px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--na-muted); }
+.na-tsub .na-count { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.na-lands { display: flex; flex-direction: column; gap: 4px; }
+.na-lands-list { gap: 1px; }
+.na-land { display: flex; align-items: center; gap: 6px; padding: 2px 4px; font-size: 11px; color: var(--na-muted); }
+.na-land-pane { flex: 1; min-width: 0; color: var(--na-text); font: 10.5px var(--na-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.na-land-was { flex: none; color: var(--na-amber); font-size: 10px; }
+.na-tchip { flex: none; font-size: 10px; border: 1px solid var(--na-line-strong); border-radius: 999px; padding: 0 6px; color: var(--na-text); }
+.na-tbar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; margin: 6px -8px -8px; background: color-mix(in srgb, var(--na-bg) 92%, transparent); border-top: 1px solid var(--na-line); backdrop-filter: blur(4px); }
+.na-tbar.is-asking { border-top-color: var(--na-amber); }
+.na-tbar-text { flex: 1; min-width: 0; color: var(--na-muted); font-size: 11px; }
+.na-tbar-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--na-accent); margin-right: 6px; vertical-align: middle; }
+.na-tbar-err { display: block; color: var(--na-red); }
 
 /* accentUsage "full": the accent also on brand text, waiting states, borders and hovers. */
 html.na-accent-full .na-brand, html.na-accent-full .na-item--waiting .na-state, html.na-accent-full .na-card-label, html.na-accent-full .na-kbd { color: var(--na-accent); }

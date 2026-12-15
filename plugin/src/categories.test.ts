@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { BUILTIN_BOT, checkCategory, classify, DEFAULT_CONTROLS, effectiveCategories, glob, matches, migrateAutoFormScope, type PaneFacts } from './categories'
+import { BUILTIN_BOT, checkCategory, classify, DEFAULT_CONTROLS, effectiveCategories, glob, landings, matches, migrateAutoFormScope, type PaneFacts } from './categories'
 import { ordered, type Queue, type Waiting } from './queue'
 
 const pane = (over: Partial<PaneFacts> = {}): PaneFacts => ({
@@ -96,4 +96,18 @@ test('checkCategory: bad globs are ignored with a problem; bad rows are skipped;
   assert.equal(checkCategory({ match: {} }, 'c').row, null)
   assert.equal(checkCategory({ id: 'other' }, 'c').row, null)
   assert.equal(checkCategory('x', 'c').row, null)
+})
+
+test('landings: each pane under the draft and now; `was` only when it moves; the fallback is Everything else', () => {
+  const panes = [
+    { key: 'a', title: 'api-review', facts: pane({ title: 'api-review' }) },
+    { key: 'b', title: 'plain', facts: pane({ title: 'plain', workspace: 'misc', workspaceIds: [] }) }
+  ]
+  const draft = { rows: [{ id: 'reviews', label: 'Reviews', match: { titles: ['*-review'] } }], defaults: DEFAULT_CONTROLS }
+  const now = { rows: [], defaults: DEFAULT_CONTROLS }
+  assert.deepEqual(landings(panes, draft, now), [
+    { key: 'a', title: 'api-review', id: 'reviews', label: 'Reviews', was: { id: 'other', label: 'Everything else' } },
+    { key: 'b', title: 'plain', id: 'other', label: 'Everything else' }
+  ])
+  assert.equal(landings(panes, draft, now, 1).length, 1)
 })

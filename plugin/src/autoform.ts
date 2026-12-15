@@ -34,11 +34,14 @@ export type AutoFormConfig = {
   readonly log: { readonly enabled: boolean; readonly path: string }
 }
 
+/**
+ * Built-in deny words: generic actions with outside effects. Words for one team's own tools or rules
+ * belong in that team's config.json (`autoForm.denyWords`), on top of these.
+ */
 export const DEFAULT_DENY_WORDS: readonly string[] = [
   'merge', 'push', 'post', 'publish', 'approve', 'approval', 'deploy', 'release', 'ship', 'delete',
-  'remove', 'drop', 'send', 'reply', 'comment', 'slack', 'linear', 'email', 'pay', 'prod', 'secret',
-  'token', 'bypass', 'chain', 'plugin', 'install', 'enable', 'grant', 'permission', 'fable', 'opencode',
-  'high effort'
+  'remove', 'drop', 'send', 'reply', 'comment', 'email', 'pay', 'prod', 'secret', 'token', 'bypass',
+  'plugin', 'install', 'enable', 'grant', 'permission'
 ]
 
 export const DEFAULT_AUTO_FORM: AutoFormConfig = {

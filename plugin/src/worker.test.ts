@@ -1627,3 +1627,28 @@ test('files.open: links the file into the focused workspace and opens it by its 
   assert.equal(links.length, 1)
   await nowhere.deactivate()
 })
+
+test('categories.preview: sorts the panes it knows under a draft, says which ones move, and writes nothing', async () => {
+  const { worker, file } = await knobWorker({ categories: [{ id: 'olds', match: { titles: ['old'] } }] })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'x-review', state: 'working', receivedAt: 5 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 's', terminalId: 'term_s', title: 'structured-agent-session-1', state: 'working', receivedAt: 6 })
+  const before = file.text()
+  const draft = [
+    { id: 'reviews', label: 'Reviews', match: { titles: ['*-review', ''] } },
+    { id: 'olds', match: { titles: ['old'] }, controls: { autoJump: false } }
+  ]
+  const { panes } = await worker.request('categories.preview', { categories: draft, categoryDefaults: DEFAULT_CONFIG.categoryDefaults })
+  assert.deepEqual(
+    panes.map((p) => [p.key, p.id, p.label, p.was?.label ?? null]),
+    [
+      ['term_old', 'olds', 'olds', null],
+      ['term_busy', 'reviews', 'Reviews', 'Everything else'],
+      ['term_s', 'bot', 'Bots', null]
+    ]
+  )
+  // An empty draft moves the old pane back to Everything else.
+  const empty = await worker.request('categories.preview', { categories: [], categoryDefaults: DEFAULT_CONFIG.categoryDefaults })
+  assert.deepEqual(empty.panes.find((p) => p.key === 'term_old'), { key: 'term_old', title: 'old', id: 'other', label: 'Everything else', was: { id: 'olds', label: 'olds' } })
+  assert.equal(file.text(), before)
+  await worker.deactivate()
+})

@@ -92,8 +92,13 @@ switch to turn on. Switches, chips and choices save at once; boxes save on Enter
 A bad value is never written: the row turns red with the reason under it, and Escape puts the saved
 value back. A saved row says "Saved" for a moment; a refused write shows the worker's message under
 that row. Pure parts: `src/html/fields.ts` (values, checks, default lines). The session types grid
-and the theme editor (see Theme editor and saved themes) plug in through `SECTION_BLOCKS` in
-`src/html/settings-view.ts`; `BLOCK_ONLY` lists the config keys a block draws instead of a row.
+and the theme editor (see Theme editor and saved themes; the session types grid, see Session types)
+plug in through `SECTION_BLOCKS` in `src/html/settings-view.ts`; `BLOCK_ONLY` lists the config keys a
+block draws instead of a row.
+
+The built-in deny words are generic since 0.9.6 (merge, push, deploy, delete, send, secret and the
+like). Words for your own tools go in `autoForm.denyWords`; a list there replaces the built-in one,
+so keep the built-in words in it.
 
 Orca settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`, `pauseAll`)
 are written with `orca.settings.set`; config.json options go through the worker's `config.set`,
@@ -550,6 +555,30 @@ One row is built in: `bot` (titles `structured-agent-session-*`, or `dispatched`
 and the counts, with `statusItem` on. A config row with id `bot` adds its globs and controls to it,
 and `enabled: false` turns it off. The needs you item's hover adds "+N hidden" for asking panes a
 type keeps out of the line.
+
+### The grid in settings (since 0.9.6)
+
+The Session types section draws the types as a grid: one row per type in match order, Everything
+else (the `other` row, `categoryDefaults`) pinned last, and the eight on/off controls as columns
+(Q in line, C counted, J auto jump, I idle pickup, F auto-form, N notify, R approve rules, S own
+status item). A cell the same as Everything else is faded; one the type changes is drawn in full.
+A column whose global switch is off (auto jump, When idle, auto-form, notifications, approve rules)
+is hatched with a note that it has no effect now. Auto jump or idle pickup on with In line off gets
+a warning ring ("Needs In line").
+
+Click a type to edit it: label, id, Enabled, one chip list per match field with an example to type
+(`*-review`, `feature-*`, `~/work/*`), agents from a pick list, "Dispatched tasks only", priority
+(-10 to 10) and notify after ("same as Notifications" or minutes). Up and down buttons reorder;
+Add type, Duplicate and Delete (asks first) change the list. The built-in `bot` row can be switched
+off or extended, never deleted; its built-in globs show as fixed chips. Everything else edits the
+defaults.
+
+Edits go to a draft. A bar at the bottom counts the unsaved changes and problems, with Discard and
+Save; Save sends one `config.set` with `categories` and `categoryDefaults` (the `bot` row is saved as
+what changed over the built-in). Back with unsaved changes asks first. "Who lands where" under the
+grid lists the open panes with the type each lands in under the draft, and "was X" for panes the
+draft moves, from the worker request `categories.preview` (it classifies, writes nothing). Pure
+parts: `src/html/types-draft.ts` (draft, patch, problems) and `landings` in `src/categories.ts`.
 
 The old `autoForm.workspaces` and `autoForm.blockWorkspaces` keys are read as two rows (blocked
 first) and logged, so an old file keeps working. `src/categories.ts` holds the rules (pure,

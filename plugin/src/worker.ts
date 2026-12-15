@@ -27,10 +27,10 @@ import type { AutoApprovedRow, HoldAction, PanelLine, PanelSection, StalledRow }
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, decideIdlePickup, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, timingOf, type Armed } from './auto'
-import { classify, effectiveCategories, type PaneFacts, type Resolved } from './categories'
+import { classify, effectiveCategories, landings, type KnownPane, type PaneFacts, type Resolved } from './categories'
 import { hoursText, inHours, msUntilEnd } from './hours'
 import { permissionsView } from './settings-schema'
-import { DEFAULT_CONFIG, defaultConfigText, parseConfigText, patchConfigText, unsetConfigText, type Config } from './config'
+import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText, patchConfigText, unsetConfigText, type Config } from './config'
 import { hasMiss, namesFor, needsProjectList, toNames, workspaceIdOf, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
@@ -1306,6 +1306,23 @@ export const makeWorker = (deps: Deps): Worker => {
       return { ok: true as const }
     })
     orca.panels.handle('panes.get', () => paneLists())
+    orca.panels.handle('categories.preview', ({ categories, categoryDefaults }) => {
+      // Checked as config.json would be, so the list shows what a Save would really do.
+      const draft = parseConfig({ categories, categoryDefaults }).config
+      const inLine = [...queue].map(([key, w]): KnownPane => ({ key, title: w.title ?? key, facts: factsOf(w) }))
+      const seen = new Set(queue.keys())
+      const local = [...states].filter(([key]) => !seen.has(key)).map(([key, s]): KnownPane => ({ key, title: s.title ?? key, facts: stateFacts(key, s) }))
+      const remote = [...remoteStates.values()]
+        .flat()
+        .filter(([key]) => !seen.has(key))
+        .map(([key, s]): KnownPane => ({
+          key,
+          title: s.title,
+          facts: { title: s.title, workspace: null, workspaceIds: [], path: null, project: null, agent: s.agent, hostId: key.split('|')[0] ?? null, dispatched: false }
+        }))
+      const panes = landings([...inLine, ...local, ...remote], { rows: draft.categories, defaults: draft.categoryDefaults }, { rows: config.categories, defaults: config.categoryDefaults })
+      return { panes }
+    })
     orca.panels.handle('panes.jump', async ({ key }) => {
       const pane = states.get(key)
       if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return { message: 'That agent is no longer working or idle' }

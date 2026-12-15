@@ -58,6 +58,10 @@ test('skip: a multi-select question, or a text question, leaves the form', () =>
   assert.deepEqual(recommendedAnswers(form({ question: 'Name?', header: 'Name' }), []), { ok: false, why: 'Q1: no options' })
 })
 
+test('built-in deny words are generic: no tool, model or team words', () => {
+  for (const word of ['slack', 'linear', 'chain', 'fable', 'opencode', 'high effort']) assert.ok(!DEFAULT_DENY_WORDS.includes(word), word)
+})
+
 test('skip: a deny word anywhere in a question, header, label, description or preview', () => {
   const base = ['Opus (Recommended)', 'Sonnet']
   const cases: [unknown, string][] = [
@@ -69,7 +73,7 @@ test('skip: a deny word anywhere in a question, header, label, description or pr
     [question('Model', base, { question: 'Run this at high   effort?' }), 'high effort']
   ]
   for (const [q, word] of cases) {
-    const verdict = recommendedAnswers(form(q), DEFAULT_DENY_WORDS)
+    const verdict = recommendedAnswers(form(q), [...DEFAULT_DENY_WORDS, 'high effort'])
     assert.equal(verdict.ok, false, word)
     if (!verdict.ok) assert.equal(verdict.why, `Q1: deny word "${word}"`)
   }

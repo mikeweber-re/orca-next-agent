@@ -259,3 +259,36 @@ export const checkControls = (raw: unknown, path: string): { value: Partial<Cont
   }
   return { value: value as Partial<Controls>, problems }
 }
+
+/** What the settings view calls the `other` row. */
+export const OTHER_LABEL = 'Everything else'
+
+/** One pane the worker knows, for `landings`. */
+export type KnownPane = { readonly key: string; readonly title: string; readonly facts: PaneFacts }
+
+/** One pane under a draft: the type it lands in, and the one it leaves when that differs. */
+export type Landing = {
+  readonly key: string
+  readonly title: string
+  readonly id: string
+  readonly label: string
+  readonly was?: { readonly id: string; readonly label: string }
+}
+
+const named = (r: Resolved): { id: string; label: string } => ({ id: r.id, label: r.id === OTHER_ID ? OTHER_LABEL : r.label })
+
+/**
+ * "Who lands where": each pane's type under the draft rows, and under the rows in use now. Pure; the
+ * worker's `categories.preview` feeds it the panes it knows. At most `limit` panes, in the order given.
+ */
+export const landings = (
+  panes: readonly KnownPane[],
+  draft: { readonly rows: readonly Category[]; readonly defaults: Controls },
+  now: { readonly rows: readonly Category[]; readonly defaults: Controls },
+  limit: number = 60
+): Landing[] =>
+  panes.slice(0, limit).map(({ key, title, facts }) => {
+    const next = named(classify(facts, draft.rows, draft.defaults))
+    const before = named(classify(facts, now.rows, now.defaults))
+    return { key, title, ...next, ...(before.id !== next.id ? { was: before } : {}) }
+  })

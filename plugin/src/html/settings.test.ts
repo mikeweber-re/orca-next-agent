@@ -298,9 +298,8 @@ test('Files: Open asks the worker; a refused path shows with Copy; rows say what
   assert.deepEqual(shown.copied, [refused.path])
 })
 
-test('Decision log links its file inline; session types offer config.json until the grid lands', () => {
-  const { tree, acts } = draw([settings, open('autoForm'), open('categories')])
+test('Decision log links its file inline', () => {
+  const { tree, acts } = draw([settings, open('autoForm')])
   press(one(tree, byLabel('Open log (Decision log)')))
-  press(one(tree, byLabel('Open config.json (session types)')))
-  assert.deepEqual(acts, [{ kind: 'open-file', file: 'autoFormLog' }, { kind: 'open-file', file: 'config' }])
+  assert.deepEqual(acts, [{ kind: 'open-file', file: 'autoFormLog' }])
 })
