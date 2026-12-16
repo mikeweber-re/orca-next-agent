@@ -116,14 +116,34 @@ p { margin: 0; }
 .na-empty { display: flex; align-items: center; gap: 6px; color: var(--na-muted); margin: 2px 0; }
 .na-muted { color: var(--na-muted); }
 .na-list { display: flex; flex-direction: column; gap: 2px; }
+.na-list:has(> .na-item) { gap: 9px; padding-bottom: 3px; }
 
-/* A row in line: dot, title (shrinks), state, age, Jump, chevron. Never wraps. */
-.na-item { position: relative; border-radius: 4px; background: var(--na-surface); }
-.na-item:hover, .na-item:focus-within, .na-item.is-open { background: var(--na-raise); }
-.na-item.is-open { outline: 1px solid var(--na-line); }
+/* A row in line: dot, title (shrinks), state, age, Jump, chevron. Never wraps.
+   Each agent is a raised 3D card: light top edge, a darker lip under it, a drop shadow; it sinks on press. */
+.na-item {
+  --na-card-top: color-mix(in srgb, var(--na-surface) 88%, #ffffff);
+  --na-card-lip: color-mix(in srgb, var(--na-bg) 60%, #000000);
+  --na-card-edge: rgba(255, 255, 255, 0.08);
+  --na-card-drop: rgba(0, 0, 0, 0.45);
+  position: relative; border-radius: 12px;
+  background: linear-gradient(180deg, var(--na-card-top) 0%, var(--na-surface) 60%);
+  border: 1px solid color-mix(in srgb, var(--na-line) 92%, #ffffff);
+  box-shadow: inset 0 1px 0 var(--na-card-edge), 0 3px 0 var(--na-card-lip), 0 8px 18px var(--na-card-drop);
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+html.light .na-item {
+  --na-card-top: #ffffff;
+  --na-card-lip: color-mix(in srgb, var(--na-line) 70%, #000000 12%);
+  --na-card-edge: rgba(255, 255, 255, 0.9);
+  --na-card-drop: rgba(0, 0, 0, 0.12);
+}
+.na-item:hover, .na-item:focus-within, .na-item.is-open { --na-card-top: color-mix(in srgb, var(--na-raise) 85%, #ffffff); }
+html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item.is-open { --na-card-top: #ffffff; background: var(--na-raise); }
+.na-item:active { transform: translateY(2px); box-shadow: inset 0 1px 0 var(--na-card-edge), 0 1px 0 var(--na-card-lip), 0 3px 8px var(--na-card-drop); }
+@media (prefers-reduced-motion: reduce) { .na-item { transition: none; } .na-item:active { transform: none; } }
 .na-row {
   display: grid; grid-template-columns: 7px minmax(0, 1fr) auto auto auto auto; align-items: center;
-  column-gap: 6px; padding: 3px 2px 3px 6px; min-height: 26px; cursor: pointer; white-space: nowrap; border-radius: 4px;
+  column-gap: 6px; padding: 7px 5px 5px 11px; min-height: 30px; cursor: pointer; white-space: nowrap; border-radius: 12px;
 }
 .na-row--pane { grid-template-columns: 7px minmax(0, auto) minmax(0, 1fr) auto auto; cursor: default; }
 .na-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--na-muted); }
@@ -159,7 +179,7 @@ p { margin: 0; }
 
 /* The muted line under a closed row: place and the form's question or pending call. One line. */
 .na-sub {
-  display: flex; gap: 6px; padding: 0 8px 4px 19px; margin-top: -2px; font-size: 11px; color: var(--na-muted);
+  display: flex; gap: 6px; padding: 0 11px 8px 24px; margin-top: -2px; font-size: 11px; color: var(--na-muted);
   white-space: nowrap; overflow: hidden; min-width: 0;
 }
 .na-sub-place { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
