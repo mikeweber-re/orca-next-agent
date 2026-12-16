@@ -972,20 +972,19 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     /**
-     * 1. Activate the pane's tab (workspace, tab, pane) through Orca's runtime.
-     * 2. Else open its workspace, then focus the pane: right workspace, but Orca keeps that
-     *    workspace's last tab on screen.
-     * 3. Else focus the pane alone, or say what is missing.
-     */
-    /**
      * Reveals `terminalId` again after `reRevealMs`, so a tab Orca restores on a card wake does not keep the
-     * front (susan#T934). Skipped when a newer jump started meanwhile. Logs "re-reveal <id> ok|<reason>".
+     * front (susan#T934). `seq` is the jump's number, taken when that jump started: skipped when a newer jump
+     * started meanwhile, before or after the first reveal answered. Logs "re-reveal <id> ok|<reason>".
      */
-    const scheduleReReveal = (terminalId: string): void => {
+    const scheduleReReveal = (terminalId: string, seq: number): void => {
       const ms = deps.reRevealMs ?? 0
       if (ms <= 0) return
+      if (seq !== jumpSeq) {
+        // A newer jump started while this reveal was in flight; leave its pending re-reveal alone.
+        orca.log(`re-reveal ${terminalId} newer jump`)
+        return
+      }
       cancelReReveal?.()
-      const seq = jumpSeq
       cancelReReveal = schedule(() => {
         cancelReReveal = null
         if (seq !== jumpSeq) {
@@ -999,7 +998,13 @@ export const makeWorker = (deps: Deps): Worker => {
       }, ms)
     }
 
-    const jump = async (target: Waiting): Promise<string> => {
+    /**
+     * 1. Activate the pane's tab (workspace, tab, pane) through Orca's runtime.
+     * 2. Else open its workspace, then focus the pane: right workspace, but Orca keeps that
+     *    workspace's last tab on screen.
+     * 3. Else focus the pane alone, or say what is missing.
+     */
+    const jump = async (target: Waiting, seq: number): Promise<string> => {
       const label = target.title ?? target.paneKey
       if (target.remote) {
         // A paired host's pane: only the desktop's runtime reveal can show it; host calls see this machine only.
@@ -1013,7 +1018,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const revealed = await deps.revealTab(target.terminalId)
         orca.log(`activate tab ${target.terminalId} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
         if (revealed.ok) {
-          scheduleReReveal(target.terminalId)
+          scheduleReReveal(target.terminalId, seq)
           return `Jumped to ${label} (${target.state})`
         }
       }
@@ -1042,7 +1047,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const jumpTo = async (target: Waiting, source: JumpSource): Promise<string> => {
       const key = entryKey(target)
       const from = lastKey
-      jumpSeq += 1
+      const seq = ++jumpSeq
       orca.log(`jump: ${source} ${from ?? '-'} -> ${key}`)
       writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, queue: line().size })
       lastKey = key
@@ -1054,7 +1059,7 @@ export const makeWorker = (deps: Deps): Worker => {
       // Let go of the old pane before the await: an auto jump already reading the line checks `armed` and must see it moved (T236).
       armed = null
       armed = (await readAutoNext(orca)) && !pausedOn ? arm(target, key, lastJumpAt) : null
-      const message = await jump(target)
+      const message = await jump(target, seq)
       orca.log(`${message} via ${source}`)
       afterJump()
       return message

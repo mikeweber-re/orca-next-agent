@@ -213,6 +213,43 @@ test('a local jump reveals its pane again after reRevealMs, unless a newer jump 
   assert.equal(pending().length, 0)
 })
 
+test('a re-reveal belongs to the jump that started last, even when an older reveal answers late (susan#T934)', async () => {
+  const timers: { fn: () => void; ms: number }[] = []
+  const calls: string[] = []
+  const answers: Array<Promise<RevealResult>> = []
+  let releaseFirst: (r: RevealResult) => void = () => undefined
+  answers.push(new Promise<RevealResult>((resolve) => (releaseFirst = resolve)))
+  answers.push(Promise.resolve({ ok: false, reason: 'runtime gone' }))
+  const main = makeWorker({
+    revealTab: (id) => (calls.push(id), answers.shift() ?? Promise.resolve({ ok: true })),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: Date.now,
+    duplicatePressMs: 0,
+    reRevealMs: 700,
+    schedule: (fn, ms) => {
+      const timer = { fn, ms }
+      timers.push(timer)
+      return () => void (timers.includes(timer) && timers.splice(timers.indexOf(timer), 1))
+    }
+  })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'waiting', receivedAt: 4 })
+
+  const first = worker.command('next')
+  while (calls.length < 1) await new Promise((r) => setTimeout(r, 5))
+  // The second jump starts and its reveal fails, so it schedules nothing of its own.
+  await worker.command('next')
+  releaseFirst({ ok: true })
+  assert.equal(await first, 'Jumped to old (waiting)')
+  assert.deepEqual(calls, ['term_old', 'term_live'])
+  assert.equal(timers.filter((t) => t.ms === 700).length, 0)
+  assert.ok(worker.logs.includes('re-reveal term_old newer jump'), worker.logs.join(' | '))
+  await worker.deactivate()
+})
+
 test('the command opens the workspace when the tab reveal and focus fail, or there is no terminal id', async () => {
   const host = mockHost({
     results: {
