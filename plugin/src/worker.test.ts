@@ -113,7 +113,25 @@ const fakeReveal = (answer: RevealResult) => {
   return { calls, main }
 }
 
-const liveHost = (storage: Record<string, never[]> = {}, extra: Record<string, unknown> = {}) =>
+/** A stand-in reveal that only `okIds` pass; every other terminal fails as an orphaned one does. */
+const revealOnly = (okIds: readonly string[]) => {
+  const calls: string[] = []
+  const worker = makeWorker({
+    revealTab: async (terminalId: string): Promise<RevealResult> => (
+      calls.push(terminalId), okIds.includes(terminalId) ? { ok: true } : { ok: false, reason: 'the terminal is orphaned (its pane was closed)' }
+    ),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: Date.now,
+    duplicatePressMs: 0
+  })
+  return { calls, main: { default: worker.activate, deactivate: worker.deactivate } }
+}
+
+type ListedTerminal = { id: string; title?: string }
+
+const liveHost = (storage: Record<string, never[]> = {}, terminals: readonly ListedTerminal[] = [{ id: 'term_old' }, { id: 'term_live' }], extra: Record<string, unknown> = {}) =>
   mockHost({
     storage,
     results: {
@@ -122,7 +140,7 @@ const liveHost = (storage: Record<string, never[]> = {}, extra: Record<string, u
         truncated: false
       },
       'agents.list': { agents: [{ terminalId: 'term_old', title: 'old', agent: 'claude', state: 'waiting', stateStartedAt: 1 }] },
-      'terminal.list': { terminals: [{ id: 'term_old' }, { id: 'term_live' }], truncated: false },
+      'terminal.list': { terminals, truncated: false },
       'terminal.focus': { focused: true },
       'terminal.sendText': { accepted: true },
       'workspace.open': { opened: true },
@@ -321,7 +339,7 @@ test('panels get the line in jump order, hear when it changes, and jump by key',
 
 test('HTML panel: panes.get lists working and idle panes, panes.changed posts them, panes.jump reveals by key', async () => {
   const reveal = fakeReveal({ ok: true })
-  const worker = await mountWorker(reveal.main, { host: liveHost() })
+  const worker = await mountWorker(reveal.main, { host: liveHost({}, [{ id: 'term_old' }, { id: 'term_busy' }, { id: 'term_idle' }]) })
   await new Promise((r) => setTimeout(r, 20))
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'busy', state: 'working', receivedAt: 5 })
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'idle', terminalId: 'term_idle', title: 'idle', state: 'done', receivedAt: 6 })
@@ -334,6 +352,62 @@ test('HTML panel: panes.get lists working and idle panes, panes.changed posts th
   assert.deepEqual(await worker.request('panes.jump', { key: 'term_idle' }), { message: 'Jumped to idle' })
   assert.deepEqual(await worker.request('panes.jump', { key: 'term_old' }), { message: 'That agent is no longer working or idle' })
   assert.deepEqual(reveal.calls, ['term_busy', 'term_idle'])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('panes.jump prunes first: a pane whose terminal Orca no longer lists is not revealed', async () => {
+  const reveal = fakeReveal({ ok: true })
+  const worker = await mountWorker(reveal.main, { host: liveHost({}, [{ id: 'term_old' }, { id: 'term_idle' }]) })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'busy', state: 'working', receivedAt: 5 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'idle', terminalId: 'term_idle', title: 'idle', state: 'done', receivedAt: 6 })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_busy' }), { message: 'That agent is no longer working or idle' })
+  assert.deepEqual(reveal.calls, [])
+  assert.deepEqual((await worker.request('panes.get')).working, [])
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_idle' }), { message: 'Jumped to idle' })
+  assert.deepEqual(reveal.calls, ['term_idle'])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('panes.jump: when the pane will not reveal, it moves to the one live terminal with its title', async () => {
+  const reveal = revealOnly(['term_busy2'])
+  const terminals = [{ id: 'term_old' }, { id: 'term_busy', title: 'busy' }, { id: 'term_busy2', title: ' busy ' }, { id: 'term_x', title: 'other' }]
+  const worker = await mountWorker(reveal.main, { host: liveHost({}, terminals) })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'busy', state: 'working', receivedAt: 5 })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_busy' }), { message: 'Jumped to busy in its live terminal' })
+  assert.deepEqual(reveal.calls, ['term_busy', 'term_busy2'])
+  assert.deepEqual(worker.host.callsOf('workspace.open'), [])
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [])
+  assert.ok(worker.logs.includes('activate tab term_busy2 (same title as term_busy) ok'))
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('panes.jump keeps the old fallback when no live terminal, or several, share the title', async () => {
+  const reveal = revealOnly([])
+  const terminals = [{ id: 'term_old' }, { id: 'term_busy', title: 'busy' }, { id: 'term_b2', title: 'busy' }, { id: 'term_b3', title: 'busy' }, { id: 'term_idle', title: 'idle' }]
+  const worker = await mountWorker(reveal.main, { host: liveHost({}, terminals) })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'busy', terminalId: 'term_busy', title: 'busy', state: 'working', receivedAt: 5 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'idle', terminalId: 'term_idle', title: 'idle', state: 'done', receivedAt: 6 })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_busy' }), { message: 'Moved toward busy; its tab may not be in front' })
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_idle' }), { message: 'Moved toward idle; its tab may not be in front' })
+  assert.deepEqual(reveal.calls, ['term_busy', 'term_idle'])
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [{ terminalId: 'term_busy' }, { terminalId: 'term_idle' }])
+  assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('the queue jump also moves to the one live terminal with the pane title when its own will not reveal', async () => {
+  const reveal = revealOnly(['term_old2'])
+  const worker = await mountWorker(reveal.main, { host: liveHost({}, [{ id: 'term_old', title: 'old' }, { id: 'term_old2', title: 'old' }]) })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(await worker.command('next'), 'Jumped to old (waiting) in its live terminal')
+  assert.deepEqual(reveal.calls, ['term_old', 'term_old2'])
+  assert.deepEqual(worker.host.callsOf('workspace.open'), [])
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
@@ -1801,7 +1875,7 @@ const gridWorker = async (top: Record<string, unknown> = {}, layoutsRead: 'ok' |
     }
   })
   const context = { workspaceId: 'w', branch: 'b', displayName: 'REN-1', terminals: [{ id: 'term_old' }, { id: 'term_live' }] }
-  const host = liveHost({}, { 'workspace.readContext': context, 'terminal.list': { terminals: [{ id: 'term_old' }, { id: 'term_live' }], truncated: false } })
+  const host = liveHost({}, [{ id: 'term_old' }, { id: 'term_live' }], { 'workspace.readContext': context })
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
   await new Promise((r) => setTimeout(r, 20))
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
