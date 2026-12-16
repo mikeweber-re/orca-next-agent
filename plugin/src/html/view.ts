@@ -61,6 +61,9 @@ type KeyEvent = InputEvent & { readonly key: string; readonly isComposing?: bool
 type TopBarProps = {
   readonly count: number | null
   readonly auto: boolean
+  /** Idle pickup (`autoJumpWhenIdle`) and auto-form (`autoForm`), the Orca settings beside Auto. */
+  readonly idle: boolean
+  readonly form: boolean
   readonly enter: EnterState
   readonly keys: KeyHints | null
   readonly buttons: readonly PanelButton[]
@@ -75,7 +78,7 @@ type TopBarProps = {
  * alone, full width, when `panel.show.enter` is off). Under them the arrow row, the target line and the grid,
  * each switched by `panel.show`.
  */
-const TopBar = ({ count, auto, enter, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
+const TopBar = ({ count, auto, idle, form, enter, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
   const grid = show.buttons && buttons.length > 0
   return html`
   <header class="na-bar na-bar--stack">
@@ -93,6 +96,22 @@ const TopBar = ({ count, auto, enter, keys, buttons, target, page, show, on }: T
         title=${withKey('Auto jump', keys?.toggleAuto)}
         onClick=${() => on.act({ kind: 'auto', on: !auto })}
       ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
+      ${Switch({
+        on: idle,
+        label: 'Idle',
+        name: 'Idle pickup',
+        tip: auto ? 'Idle pickup: auto jump also takes a new waiter when you look idle' : 'Idle pickup: works only while Auto is on',
+        dim: !auto,
+        press: () => on.act({ kind: 'setting', key: 'autoJumpWhenIdle', value: !idle })
+      })}
+      ${Switch({
+        on: form,
+        label: 'Form',
+        name: 'Auto-form',
+        tip: withKey('Auto-form: answers forms with their recommended option', keys?.toggleAutoForm),
+        dim: false,
+        press: () => on.act({ kind: 'setting', key: 'autoForm', value: !form })
+      })}
     </div>
     <div class=${`na-bar-row na-bar-actions${show.enter ? '' : ' is-solo'}`}>
       <button class="na-next na-big" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
@@ -104,6 +123,19 @@ const TopBar = ({ count, auto, enter, keys, buttons, target, page, show, on }: T
   </header>
 `
 }
+
+type SwitchProps = { readonly on: boolean; readonly label: string; readonly name: string; readonly tip: string; readonly dim: boolean; readonly press: () => void }
+
+/** A small switch beside Auto. `dim`: on but with no effect right now (idle pickup while Auto is off). */
+const Switch = ({ on, label, name, tip, dim, press }: SwitchProps): VNode =>
+  html`<button
+    class=${`na-switch na-switch--small${on ? ' is-on' : ''}${dim ? ' is-dim' : ''}`}
+    role="switch"
+    aria-checked=${on ? 'true' : 'false'}
+    aria-label=${name}
+    title=${tip}
+    onClick=${press}
+  ><span class="na-switch-knob" aria-hidden="true"></span>${label}</button>`
 
 const Gear = ({ on }: { on: On }): VNode =>
   html`<button class="na-icon-btn na-gear" aria-label="Settings" title="Settings" onClick=${() => on.msg({ type: 'view', view: 'settings' })}>${icon('gear')}</button>`
@@ -460,7 +492,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
     Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   return html`<div class="na-root">
-    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
+    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
     ${Note({ note: state.note, on })}
     ${Stalled({ lost: state.stalled, now, on })}
     ${Line({ state, on })}

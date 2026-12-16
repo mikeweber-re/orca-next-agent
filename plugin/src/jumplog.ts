@@ -38,7 +38,8 @@ export type JumpRecord = {
  * the same command for both and tells the handler nothing about where the click came from.
  * `settings`: the switch in Orca Settings (any change the plugin did not make itself).
  */
-export type ToggleSource = 'key' | 'palette' | 'settings'
+/** `auto-off`: turned off because auto jump was turned off (the kill switch). */
+export type ToggleSource = 'key' | 'palette' | 'settings' | 'auto-off'
 
 export type ToggleRecord = {
   readonly ts: number

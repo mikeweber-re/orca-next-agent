@@ -97,7 +97,7 @@ const noPairedHosts: RemoteHosts = {
   readTail: async () => null
 }
 
-const localSetup = (opts: { autoNext?: boolean; focused?: string; whenIdle?: boolean } = {}) => {
+const localSetup = (opts: { autoNext?: boolean; focused?: string; whenIdle?: boolean; autoForm?: boolean } = {}) => {
   const clock = { now: 1_000_000 }
   const timers = manualTimers()
   const reveals: string[] = []
@@ -112,7 +112,7 @@ const localSetup = (opts: { autoNext?: boolean; focused?: string; whenIdle?: boo
     schedule: timers.schedule
   })
   const host = mockHost({
-    settings: { autoNext: opts.autoNext ?? true, autoJumpWhenIdle: opts.whenIdle ?? false },
+    settings: { autoNext: opts.autoNext ?? true, autoJumpWhenIdle: opts.whenIdle ?? false, ...(opts.autoForm ? { autoForm: true } : {}) },
     results: {
       'workspace.list': { workspaces: [], truncated: false },
       'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }, { id: 'term_c' }], truncated: false },
@@ -634,4 +634,29 @@ test('an auto jump moves the Enter and grid gate: on for the pane it opened whil
   assert.deepEqual(await mounted.request('buttons.press', { index: 0, label: 'Esc' }), { ok: true, message: 'Esc -> b' })
   assert.deepEqual(mounted.host.callsOf('terminal.sendText').at(-1), { terminalId: 'term_b', text: '\u001b', enter: false })
   await mounted.deactivate()
+})
+
+test('kill switch: auto jump off also turns idle pickup and auto-form off; back on leaves them off', async () => {
+  const setup = localSetup({ autoNext: true, whenIdle: true, autoForm: true })
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  assert.equal(await worker.command('toggle-auto'), 'Auto jump off')
+  await settle()
+  const read = () => { const s = worker.host.data().settings; return [s.autoNext, s.autoJumpWhenIdle, s.autoForm] }
+  assert.deepEqual(read(), [false, false, false])
+  assert.ok(worker.logs.includes('idle pickup: turned off (auto jump turned off)'))
+  assert.ok(worker.logs.includes('auto-form: turned off (auto jump turned off)'))
+  assert.match(String(await worker.command('toggle-auto')), /^Auto jump on/)
+  await settle()
+  assert.deepEqual(read(), [true, false, false])
+  await worker.deactivate()
+})
+
+test('kill switch: auto jump already off at start turns nothing else off', async () => {
+  const setup = localSetup({ autoNext: false, whenIdle: true, autoForm: true })
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  const settings = worker.host.data().settings
+  assert.deepEqual([settings.autoJumpWhenIdle, settings.autoForm], [true, true])
+  await worker.deactivate()
 })

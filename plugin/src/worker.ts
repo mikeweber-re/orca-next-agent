@@ -162,7 +162,8 @@ const readShortcuts = async (orca: OrcaWorkerApi): Promise<boolean> => shortcuts
 const TOGGLE_SOURCE_TEXT: Readonly<Record<ToggleSource, string>> = {
   key: 'key',
   palette: 'palette or status bar',
-  settings: 'Orca Settings'
+  settings: 'Orca Settings',
+  'auto-off': 'auto jump turned off'
 }
 
 /** Runs `fn` once after `ms`; the returned function cancels it. */
@@ -1349,6 +1350,29 @@ export const makeWorker = (deps: Deps): Worker => {
       else if (seen !== on) noteToggle(feature, on, 'settings')
     }
 
+    /** Auto jump as last read from the setting; null before the first read. Only an on-to-off change runs the kill switch. */
+    let autoWasOn: boolean | null = null
+
+    /**
+     * The kill switch: auto jump turning off, from anywhere (key, palette, status bar, panel, Orca
+     * Settings), also turns idle pickup and auto-form off. Turning auto jump back on leaves both off.
+     */
+    const seeAutoNext = async (on: boolean): Promise<void> => {
+      const was = autoWasOn
+      autoWasOn = on
+      if (was !== true || on) return
+      const settings = await orca.settings.get()
+      if (settings.autoJumpWhenIdle === true) {
+        orca.log(`idle pickup: turned off (${TOGGLE_SOURCE_TEXT['auto-off']})`)
+        await orca.settings.set('autoJumpWhenIdle', false)
+      }
+      if (settings.autoForm === true) {
+        noteToggle('auto-form', false, 'auto-off')
+        await orca.settings.set('autoForm', false)
+        await setAutoForm(false)
+      }
+    }
+
     const runToggleAuto = async (source: ToggleSource): Promise<string> => {
       // While paused the Auto item reads "Paused": its click (and key) resumes instead.
       if (await readPaused(orca)) return runPauseAll(source, false)
@@ -1356,6 +1380,7 @@ export const makeWorker = (deps: Deps): Worker => {
       noteToggle('auto-jump', on, source)
       await orca.settings.set('autoNext', on)
       await setAutoNext(on)
+      await seeAutoNext(on)
       return on ? 'Auto jump on: after you answer the agent in front of you, Orca moves to the next one' : 'Auto jump off'
     }
 
@@ -2248,7 +2273,10 @@ export const makeWorker = (deps: Deps): Worker => {
 
     // Also hears the switch in Orca Settings.
     orca.settings.onDidChange(({ key }) => {
-      if (key === 'autoNext') void readAutoNext(orca).then((on) => (seeToggle('auto-jump', on), setAutoNext(on)))
+      if (key === 'autoNext')
+        void readAutoNext(orca)
+          .then(async (on) => (seeToggle('auto-jump', on), await setAutoNext(on), await seeAutoNext(on)))
+          .catch((error: unknown) => orca.log(`auto: kill switch failed (${errorText(error)})`))
       if (key === 'autoForm') void readAutoForm(orca).then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
       if (key === 'pauseAll') void readPaused(orca).then(setPaused)
       if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (whenIdle ? undefined : stopIdleChecks()))
@@ -2276,7 +2304,7 @@ export const makeWorker = (deps: Deps): Worker => {
         if (on) orca.log('pause: on at start; nothing automatic runs until you resume')
       })
       .then(() => readAutoNext(orca))
-      .then((on) => (seeToggle('auto-jump', on), refreshAutoItem(on)))
+      .then((on) => ((autoWasOn ??= on), seeToggle('auto-jump', on), refreshAutoItem(on)))
       .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
     void readAutoForm(orca)
       .then((on) => (seeToggle('auto-form', on), setAutoForm(on)))

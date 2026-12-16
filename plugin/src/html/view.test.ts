@@ -365,3 +365,21 @@ test('focus-section: the asked section is open and lit (is-flash); needs, workin
   assert.equal(findAll(done, hasClass('is-flash')).length, 0)
   assert.ok(PANEL_CSS.includes('.na-section.is-flash'))
 })
+
+test('top bar: Idle and Form switches beside Auto set their Orca settings; Idle dims while Auto is off', () => {
+  const { tree, acts } = draw([{ type: 'settings', values: { autoNext: false, autoJumpWhenIdle: true, autoForm: false } }])
+  const controls = one(tree, hasClass('na-bar-controls'))
+  const idle = one(controls.children, byLabel('Idle pickup'))
+  const form = one(controls.children, byLabel('Auto-form'))
+  assert.deepEqual([idle.props.role, idle.props['aria-checked'], form.props['aria-checked']], ['switch', 'true', 'false'])
+  assert.ok(hasClass('is-dim')(idle))
+  assert.match(String(idle.props.title), /only while Auto is on/)
+  press(idle)
+  press(form)
+  assert.deepEqual(acts, [
+    { kind: 'setting', key: 'autoJumpWhenIdle', value: false },
+    { kind: 'setting', key: 'autoForm', value: true }
+  ])
+  const live = draw([{ type: 'settings', values: { autoNext: true, autoJumpWhenIdle: true } }]).tree
+  assert.ok(!hasClass('is-dim')(one(live, byLabel('Idle pickup'))))
+})

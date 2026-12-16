@@ -71,6 +71,9 @@ p { margin: 0; }
 .na-switch-knob { width: 14px; height: 14px; border-radius: 50%; background: var(--na-line); transition: background 0.15s; }
 .na-switch.is-on { border-color: var(--na-accent); color: var(--na-accent); }
 .na-switch.is-on .na-switch-knob { background: var(--na-accent); }
+.na-switch--small { padding: 1px 7px 1px 2px; font-size: 10.5px; gap: 4px; }
+.na-switch--small .na-switch-knob { width: 12px; height: 12px; }
+.na-switch.is-dim { opacity: 0.5; }
 /* Queue bar: title row (brand, gear floats right), the controls row (badge, Auto), then the actions row:
    Jump to next and Enter, half the width each. Enter is the outlined twin of the filled Jump to next. */
 .na-bar--stack { flex-direction: column; align-items: stretch; gap: 6px; }
