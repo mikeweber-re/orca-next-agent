@@ -149,6 +149,70 @@ test('the worker seeds waiting agents, prunes a closed terminal, and brings tabs
   await worker.deactivate()
 })
 
+test('a local jump reveals its pane again after reRevealMs, unless a newer jump came first (susan#T934)', async () => {
+  const timers: { fn: () => void; ms: number }[] = []
+  const calls: string[] = []
+  let answer: RevealResult = { ok: true }
+  const main = makeWorker({
+    revealTab: async (id) => (calls.push(id), answer),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    now: Date.now,
+    duplicatePressMs: 0,
+    reRevealMs: 700,
+    schedule: (fn, ms) => {
+      const timer = { fn, ms }
+      timers.push(timer)
+      return () => void (timers.includes(timer) && timers.splice(timers.indexOf(timer), 1))
+    }
+  })
+  const pending = () => timers.filter((t) => t.ms === 700)
+  const fire = async (): Promise<void> => {
+    const [timer] = pending()
+    if (!timer) throw new Error('no re-reveal pending')
+    timers.splice(timers.indexOf(timer), 1)
+    timer.fn()
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'waiting', receivedAt: 4 })
+
+  // The jump reveals once at once and once more when the timer fires.
+  assert.equal(await worker.command('next'), 'Jumped to old (waiting)')
+  assert.deepEqual(calls, ['term_old'])
+  assert.equal(pending().length, 1)
+  await fire()
+  assert.deepEqual(calls, ['term_old', 'term_old'])
+  assert.ok(worker.logs.includes('re-reveal term_old ok'), worker.logs.join(' | '))
+
+  // A newer jump (here one whose reveal fails, so it schedules none) cancels the pending re-reveal.
+  assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
+  answer = { ok: false, reason: 'runtime gone' }
+  await worker.command('next')
+  assert.deepEqual(calls, ['term_old', 'term_old', 'term_live', 'term_old'])
+  await fire()
+  assert.deepEqual(calls, ['term_old', 'term_old', 'term_live', 'term_old'])
+  assert.ok(worker.logs.includes('re-reveal term_live newer jump'), worker.logs.join(' | '))
+  assert.equal(pending().length, 0)
+
+  // A re-reveal that fails logs Orca's reason.
+  answer = { ok: true }
+  assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
+  answer = { ok: false, reason: 'runtime gone' }
+  await fire()
+  assert.ok(worker.logs.includes('re-reveal term_live runtime gone'), worker.logs.join(' | '))
+
+  // Two quick jumps leave one pending re-reveal, for the second pane; deactivate cancels it.
+  answer = { ok: true }
+  await worker.command('next')
+  await worker.command('next')
+  assert.equal(pending().length, 1)
+  await worker.deactivate()
+  assert.equal(pending().length, 0)
+})
+
 test('the command opens the workspace when the tab reveal and focus fail, or there is no terminal id', async () => {
   const host = mockHost({
     results: {

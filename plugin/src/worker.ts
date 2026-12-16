@@ -63,6 +63,11 @@ export const AUTO_FORM_LOG_KEY = 'auto-form-log'
 const FOCUS_POLL_MS = 1_500
 /** A second focus read this long after a jump, for when Orca draws the pane late. */
 const FOCUS_SETTLE_MS = 400
+/**
+ * A local jump reveals its pane once more this long after the first reveal (susan#T934): waking a card can
+ * make Orca restore a tab the office closed, about 100 to 250 ms after the jump, and that tab lands in front.
+ */
+export const RE_REVEAL_MS = 700
 
 /** How often paired hosts are polled for their agents; they send no events. */
 const POLL_MS = 5_000
@@ -181,6 +186,8 @@ export type Deps = {
   now: () => number
   /** Timer for the auto jump and long-wait notifications; tests pass one they fire by hand. Defaults to `setTimeout`. */
   schedule?: Schedule
+  /** After a local jump reveals its pane, reveal it again this many ms later unless a newer jump came first (on `schedule`). 0 or unset: off; the plugin passes RE_REVEAL_MS. */
+  reRevealMs?: number
   /** `~/.orca-next-agent/config.json`. Defaults to an in-memory file holding the defaults. */
   configFiles?: ConfigFiles
   /** `~/.orca-next-agent/jumps.jsonl`. Defaults to an in-memory log. */
@@ -261,6 +268,9 @@ export const makeWorker = (deps: Deps): Worker => {
     let armed: Armed | null = null
     let cancelTimer: (() => void) | null = null
     let lastJumpAt = Number.NEGATIVE_INFINITY
+    /** Counts jumps from every source; a pending re-reveal runs only while no newer jump has started. */
+    let jumpSeq = 0
+    let cancelReReveal: (() => void) | null = null
     /** Idle pickup: when the main window last reported a focus move, and the 2 s checks pending per queue key. */
     let lastFocusAt = Number.NEGATIVE_INFINITY
     let idleChecks: ReadonlyMap<string, () => void> = new Map()
@@ -967,6 +977,28 @@ export const makeWorker = (deps: Deps): Worker => {
      *    workspace's last tab on screen.
      * 3. Else focus the pane alone, or say what is missing.
      */
+    /**
+     * Reveals `terminalId` again after `reRevealMs`, so a tab Orca restores on a card wake does not keep the
+     * front (susan#T934). Skipped when a newer jump started meanwhile. Logs "re-reveal <id> ok|<reason>".
+     */
+    const scheduleReReveal = (terminalId: string): void => {
+      const ms = deps.reRevealMs ?? 0
+      if (ms <= 0) return
+      cancelReReveal?.()
+      const seq = jumpSeq
+      cancelReReveal = schedule(() => {
+        cancelReReveal = null
+        if (seq !== jumpSeq) {
+          orca.log(`re-reveal ${terminalId} newer jump`)
+          return
+        }
+        void deps
+          .revealTab(terminalId)
+          .then((revealed) => orca.log(`re-reveal ${terminalId} ${revealed.ok ? 'ok' : revealed.reason}`))
+          .catch((error: unknown) => orca.log(`re-reveal ${terminalId} ${errorText(error)}`))
+      }, ms)
+    }
+
     const jump = async (target: Waiting): Promise<string> => {
       const label = target.title ?? target.paneKey
       if (target.remote) {
@@ -980,7 +1012,10 @@ export const makeWorker = (deps: Deps): Worker => {
       if (target.terminalId) {
         const revealed = await deps.revealTab(target.terminalId)
         orca.log(`activate tab ${target.terminalId} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
-        if (revealed.ok) return `Jumped to ${label} (${target.state})`
+        if (revealed.ok) {
+          scheduleReReveal(target.terminalId)
+          return `Jumped to ${label} (${target.state})`
+        }
       }
       const opened = target.workspaceId ? await openWorkspace(target.workspaceId) : false
       const focused = target.terminalId ? await focusPane(target.terminalId) : false
@@ -1007,6 +1042,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const jumpTo = async (target: Waiting, source: JumpSource): Promise<string> => {
       const key = entryKey(target)
       const from = lastKey
+      jumpSeq += 1
       orca.log(`jump: ${source} ${from ?? '-'} -> ${key}`)
       writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, queue: line().size })
       lastKey = key
@@ -1435,6 +1471,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const pane = states.get(key)
       if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return { message: 'That agent is no longer working or idle' }
       const label = pane.title ?? key
+      jumpSeq += 1
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
       lastTarget = { terminalId: key, title: label, remote: false }
       postEnter()
@@ -2219,6 +2256,8 @@ export const makeWorker = (deps: Deps): Worker => {
       if (settleTimer) clearTimeout(settleTimer)
       stopPolls()
       stopTimer()
+      cancelReReveal?.()
+      cancelReReveal = null
       stopIdleChecks()
       stopWatch()
       stopKeysWatch()
@@ -2244,6 +2283,7 @@ const worker = makeWorker({
   remote: remoteHosts,
   pollMs: POLL_MS,
   now: Date.now,
+  reRevealMs: RE_REVEAL_MS,
   configFiles: nodeConfigFiles(),
   keybindingsFile: nodeKeybindingsFile(),
   jumpLog: nodeJumpLog(),
