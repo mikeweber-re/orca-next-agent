@@ -586,8 +586,15 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.panels.post('stalled.changed', { stalled: rows })
     }
 
-    /** Whether a local terminal is still open: Orca still reports its pane, in line or working or idle. */
-    const terminalLive = (terminalId: string): boolean => states.has(terminalId) || [...queue.values()].some((w) => w.terminalId === terminalId)
+    /**
+     * The terminal a same-title fallback moved Enter to. It has no agent status yet, so Orca's reports do
+     * not name it; forgotten when its workspace goes. Closed any other way, the focus gate turns Enter off.
+     */
+    let fallbackTerminal: { readonly terminalId: string; readonly workspaceId: string } | null = null
+
+    /** Whether a local terminal is still open: Orca still reports its pane (in line, working or idle), or it is the fallback terminal. */
+    const terminalLive = (terminalId: string): boolean =>
+      states.has(terminalId) || [...queue.values()].some((w) => w.terminalId === terminalId) || fallbackTerminal?.terminalId === terminalId
 
     // Enter and the button grid type into the last jump's pane, and only while it is the focused terminal (src/focus.ts gateState).
     /** The focused terminal as last read; kept while focus sits outside a terminal (the panel, an editor tab). */
@@ -1015,6 +1022,7 @@ export const makeWorker = (deps: Deps): Worker => {
         if (!revealed.ok) return null
         if (lastTarget?.terminalId === failedId) {
           lastTarget = { ...lastTarget, terminalId: twin }
+          fallbackTerminal = { terminalId: twin, workspaceId }
           postEnter()
         }
         return twin
@@ -1253,6 +1261,7 @@ export const makeWorker = (deps: Deps): Worker => {
       for (const w of [...queue.values()].filter((w) => w.workspaceId === workspaceId && w.terminalId)) for (const [formKey] of ofTerminal(pendingForms, w.terminalId as string)) dropForm(formKey, 'cancelled-pending', 'its workspace was removed')
       setQueue(dropWorkspace(queue, workspaceId))
       states = new Map([...states].filter(([, s]) => s.workspaceId !== workspaceId))
+      if (fallbackTerminal?.workspaceId === workspaceId) fallbackTerminal = null
       if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
       await refreshNames()
       await refreshStatusBar()

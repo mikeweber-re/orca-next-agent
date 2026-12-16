@@ -412,6 +412,49 @@ test('the queue jump also moves to the one live terminal with the pane title whe
   await worker.deactivate()
 })
 
+test('a same-title jump re-reveals the live terminal and points Enter at it, not at the closed one', async () => {
+  const timers: { fn: () => void; ms: number }[] = []
+  const calls: string[] = []
+  const tree = {
+    type: 'group',
+    activeTabId: 'tab-1',
+    tabs: [{ tabId: 'tab-1', title: 'agents', activeLeafId: 'leaf-old2', panes: { type: 'terminal', handle: 'term_old2', leafId: 'leaf-old2', title: 'old' } }]
+  }
+  const main = makeWorker({
+    revealTab: async (id) => (calls.push(id), id === 'term_old2' ? { ok: true } : { ok: false, reason: 'the terminal is orphaned (its pane was closed)' }),
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    focusPollMs: 0,
+    now: Date.now,
+    duplicatePressMs: 0,
+    reRevealMs: 700,
+    schedule: (fn, ms) => {
+      const timer = { fn, ms }
+      timers.push(timer)
+      return () => void (timers.includes(timer) && timers.splice(timers.indexOf(timer), 1))
+    },
+    orcaLayouts: async () => ({ ok: true, layouts: [{ worktreeId: 'w', root: tree }] })
+  })
+  const terminals = [{ id: 'term_old', title: 'old' }, { id: 'term_old2', title: 'old' }]
+  const context = { workspaceId: 'w', branch: 'b', displayName: 'REN-1', terminals }
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost({}, terminals, { 'workspace.readContext': context }) })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('workspace.changed', { context })
+
+  assert.equal(await worker.command('next'), 'Jumped to old (waiting) in its live terminal')
+  const pending = timers.filter((t) => t.ms === 700)
+  assert.equal(pending.length, 1)
+  pending[0]?.fn()
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(calls, ['term_old', 'term_old2', 'term_old2'])
+  assert.ok(worker.logs.includes('re-reveal term_old2 ok'), worker.logs.join(' | '))
+
+  assert.deepEqual(await worker.request('enter.send'), { ok: true, message: 'Pressed Enter in old' })
+  assert.deepEqual(worker.host.callsOf('terminal.sendText'), [{ terminalId: 'term_old2', text: '\r', enter: false }])
+  await worker.deactivate()
+})
+
 test('files.open opens config.json in the focused workspace, and answers the path when Orca cannot', async () => {
   const reveal = fakeReveal({ ok: true })
   const worker = await mountWorker(reveal.main, { host: liveHost() })
