@@ -7,7 +7,7 @@ import type { DataChange } from 'orca'
 import { frameVisible, shouldReport } from '../sidebar'
 import { aggregate, dayOf, parseWaits, storageKey } from '../stats'
 import { before, runAction, type Action, type Bridge } from './actions'
-import { chordMatches, flipsUp, moveFocus, rowKeyIntent } from './model'
+import { cardFlips, chordMatches, moveFocus, rowKeyIntent, screenOrder } from './model'
 import { initialState, reduce, type Msg, type PanelState } from './state'
 import { PANEL_CSS } from './style'
 import { FULL_CLASS, themeCss } from './theme'
@@ -111,8 +111,8 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.storage.onDidChange(({ key }: DataChange) => void (key === storageKey(Date.now()) && loadToday().then(send)))
 ]
 
-/** The rows the arrow keys move between, in screen order. */
-const navRows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('[data-nav]')]
+/** The rows the arrow keys move between, in screen order (the bottom layout reverses lists with CSS). */
+const navRows = (): HTMLElement[] => screenOrder([...document.querySelectorAll<HTMLElement>('[data-nav]')], (row) => row.getBoundingClientRect().top)
 
 /**
  * Keys while focus is in the frame. Orca's own shortcuts do not reach it from inside the frame, so
@@ -180,7 +180,7 @@ const App = () => {
 
   const hover = (key: string, row: Element): void => {
     const box = row.getBoundingClientRect()
-    send({ type: 'flip', key: flipsUp(box.top, box.bottom, window.innerHeight) ? key : null })
+    send({ type: 'flip', key: cardFlips(current.current.config.panel.layout, box.top, box.bottom, window.innerHeight) ? key : null })
   }
 
   useEffect(() => {
@@ -201,7 +201,8 @@ const App = () => {
   // A status bar click asked for a section: scroll to it once drawn, then let the orange fade.
   useEffect(() => {
     if (state.flash === null) return
-    document.querySelector(`[data-section="${state.flash.section}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    const block = current.current.config.panel.layout === 'bottom' ? 'end' : 'start'
+    document.querySelector(`[data-section="${state.flash.section}"]`)?.scrollIntoView({ block, behavior: 'smooth' })
     const done = setTimeout(() => send({ type: 'flash-done' }), FLASH_MS)
     return () => clearTimeout(done)
   }, [state.flash?.n])

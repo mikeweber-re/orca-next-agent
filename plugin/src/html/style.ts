@@ -498,6 +498,25 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-bkey.is-rec { border-color: var(--na-red); }
 .na-btext { width: 100%; min-height: 44px; resize: vertical; font: 11px var(--na-mono); }
 
+/* Bottom layout (panel.layout "bottom"): the same DOM, mirrored. The root is a full-height scroller
+   whose start is its bottom, so the bar stays pinned there and the list grows upward from it: the
+   bar's rows, sections, groups and lists all run bottom to top, Needs you (its next agent first) sits
+   nearest the bar and More is furthest. Open cards, folded sections and hover cards open upward. */
+.na-root--bottom { flex-direction: column-reverse; height: 100vh; overflow-y: auto; padding-bottom: 0; }
+.na-root--bottom > .na-bar { position: sticky; bottom: 0; z-index: 6; flex: none; background: var(--na-bg); padding: 6px 0 8px; border-top: 1px solid var(--na-line); }
+.na-root--bottom .na-bar--stack { flex-direction: column-reverse; }
+.na-root--bottom .na-section, .na-root--bottom .na-groupbox { display: flex; flex-direction: column-reverse; }
+.na-root--bottom .na-list { flex-direction: column-reverse; }
+.na-root--bottom .na-head { margin: 4px 0 0; padding: 3px 0 0; border-bottom: 0; border-top: 1px solid var(--na-line); }
+.na-root--bottom .na-section--needs .na-head, .na-root--bottom .na-section.is-flash > .na-head { border-top-color: var(--na-accent); }
+.na-root--bottom .na-stalled-head { border-top-color: var(--na-amber); }
+.na-root--bottom .na-group { margin: 2px 0 6px; }
+.na-root--bottom .na-fold.is-open .na-fold-chev, .na-root--bottom .is-open > .na-row .na-chev .na-icon { transform: rotate(180deg); }
+.na-root--bottom .na-item { display: flex; flex-direction: column; }
+.na-root--bottom .na-body { order: -1; padding: 8px 8px 2px 19px; }
+.na-root--bottom .na-card { top: auto; bottom: 100%; margin: 0 0 2px; }
+.na-root--bottom .na-item.is-flip .na-card { top: 100%; bottom: auto; margin: 2px 0 0; }
+
 /* accentUsage "full": the accent also on brand text, waiting states, borders and hovers. */
 html.na-accent-full .na-brand, html.na-accent-full .na-item--waiting .na-state, html.na-accent-full .na-card-label, html.na-accent-full .na-kbd { color: var(--na-accent); }
 html.na-accent-full .na-note, html.na-accent-full .na-card { border-color: var(--na-accent); }

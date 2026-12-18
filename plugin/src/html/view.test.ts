@@ -383,3 +383,21 @@ test('top bar: Idle and Form switches beside Auto set their Orca settings; Idle 
   const live = draw([{ type: 'settings', values: { autoNext: true, autoJumpWhenIdle: true } }]).tree
   assert.ok(!hasClass('is-dim')(one(live, byLabel('Idle pickup'))))
 })
+
+test('layout: top by default draws the bar first with no mirror class; bottom keeps the DOM order and mirrors it with CSS', () => {
+  const top = draw([])
+  const root = one(top.tree, hasClass('na-root'))
+  assert.equal(root.props.class, 'na-root')
+  const bottom = draw([withConfig((c) => ({ ...c, panel: { ...c.panel, layout: 'bottom' } }))])
+  const mirrored = one(bottom.tree, hasClass('na-root'))
+  assert.ok(hasClass('na-root--bottom')(mirrored))
+  const kids = mirrored.children.filter((c): c is El => typeof c !== 'string')
+  assert.equal(kids[0]?.tag, 'header')
+  assert.equal(kids[1]?.props['data-section'], 'needs')
+  assert.equal(kids.at(-1)?.props['data-section'], 'more')
+  assert.ok(PANEL_CSS.includes('.na-root--bottom { flex-direction: column-reverse; height: 100vh; overflow-y: auto;'))
+  assert.ok(PANEL_CSS.includes('.na-root--bottom > .na-bar { position: sticky; bottom: 0;'))
+  assert.ok(PANEL_CSS.includes('.na-root--bottom .na-list { flex-direction: column-reverse; }'))
+  assert.ok(PANEL_CSS.includes('.na-root--bottom .na-body { order: -1;'))
+  assert.ok(PANEL_CSS.includes('.na-root--bottom .na-card { top: auto; bottom: 100%;'))
+})

@@ -303,3 +303,11 @@ test('Decision log links its file inline', () => {
   press(one(tree, byLabel('Open log (Decision log)')))
   assert.deepEqual(acts, [{ kind: 'open-file', file: 'autoFormLog' }])
 })
+
+test('Layout is a segmented choice in Panel that writes panel.layout', () => {
+  const { tree, acts } = draw([settings, open('panel')])
+  const seg = one(row(tree, 'panel.layout'), (el) => el.props.role === 'radiogroup')
+  assert.deepEqual(findAll(seg, (el) => el.props.role === 'radio').map((b) => [textOf(b), b.props['aria-checked']]), [['Bar on top', 'true'], ['Bar at bottom', 'false']])
+  press(one(seg, (el) => textOf(el) === 'Bar at bottom' && el.tag === 'button'))
+  assert.deepEqual(acts, [{ kind: 'config', patch: { panel: { layout: 'bottom' } }, field: 'panel.layout' }])
+})

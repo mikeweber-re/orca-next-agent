@@ -249,6 +249,16 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
       { id: 'panel.show.buttons', source: cfg('panel', 'show', 'buttons'), kind: 'bool', default: true, label: 'Button grid', help: 'Your own buttons (Buttons section). Hidden anyway while there are none.' },
       { id: 'panel.show.target', source: cfg('panel', 'show', 'target'), kind: 'bool', default: true, label: 'Target line', help: 'The line above the grid naming the pane presses go to, or why they are off.' },
       {
+        id: 'panel.layout',
+        source: cfg('panel', 'layout'),
+        kind: 'select',
+        default: 'top',
+        options: ['top', 'bottom'],
+        optionLabels: { top: 'Bar on top', bottom: 'Bar at bottom' },
+        label: 'Layout',
+        help: 'Bar at bottom mirrors the panel: the bar pinned at the bottom, Needs you just above it, cards opening upward.'
+      },
+      {
         id: 'panel.groupBy',
         source: cfg('panel', 'groupBy'),
         kind: 'select',

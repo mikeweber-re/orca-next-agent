@@ -10,6 +10,10 @@
 export const GROUP_BY = ['none', 'workspace', 'project'] as const
 export type GroupBy = (typeof GROUP_BY)[number]
 
+/** Where the panel's bar sits: `top` (the list under it) or `bottom` (a mirror: the bar at the bottom, the list above it). */
+export const PANEL_LAYOUT = ['top', 'bottom'] as const
+export type PanelLayout = (typeof PANEL_LAYOUT)[number]
+
 import { ruleProblem, type Rule } from './rules'
 import { DEFAULT_AUTO_FORM, type AutoFormConfig } from './autoform'
 import { checkCategory, checkControls, DEFAULT_CONTROLS, migrateAutoFormScope, type Category, type Controls } from './categories'
@@ -134,6 +138,8 @@ export type Config = {
     readonly buttons: readonly PanelButton[]
     /** Which pieces of the bar to draw: Enter, the arrow row, the custom grid, the target line. */
     readonly show: PanelShow
+    /** `bottom`: the bar sits at the panel's bottom and the list mirrors above it, Needs you nearest the bar. */
+    readonly layout: PanelLayout
   }
   readonly pendingTool: {
     /** Show the tool call each agent is waiting to run on its panel row. */
@@ -247,7 +253,7 @@ export type PanelShow = {
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true, working: true, idle: true },
-  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS }, themes: [], themeName: null, buttons: [], show: { enter: true, arrows: true, buttons: true, target: true } },
+  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS }, themes: [], themeName: null, buttons: [], show: { enter: true, arrows: true, buttons: true, target: true }, layout: 'top' },
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false, quietHours: null },
   snooze: { enabled: true, minutes: 10 },
@@ -312,7 +318,7 @@ const COLORS: Spec = { accent: color, bg: color, surface: color, raise: color, l
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool, working: bool, idle: bool },
-  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS }, themes: { kind: 'themes' }, themeName: { kind: 'themeName' }, buttons: { kind: 'panelButtons' }, show: { enter: bool, arrows: bool, buttons: bool, target: bool } },
+  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS }, themes: { kind: 'themes' }, themeName: { kind: 'themeName' }, buttons: { kind: 'panelButtons' }, show: { enter: bool, arrows: bool, buttons: bool, target: bool }, layout: { kind: 'oneOf', values: PANEL_LAYOUT } },
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool, quietHours: { kind: 'hours' } },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },

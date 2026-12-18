@@ -88,7 +88,13 @@
     // row). arrows: the row of ← ↑ ↓ → buttons. buttons: the grid above (hidden anyway while it is
     // empty). target: the line naming the pane Enter, the arrows and the grid type into. Enter, the
     // arrows and the grid are on only while the pane your last jump opened has focus.
-    "show": { "enter": true, "arrows": true, "buttons": true, "target": true }
+    "show": { "enter": true, "arrows": true, "buttons": true, "target": true },
+
+    // string. Allowed: "top", "bottom". Default: "top".
+    // Where the bar sits. "bottom" mirrors the panel: the bar is pinned at the bottom, Needs you sits
+    // just above it (the next agent nearest the bar), and the folded sections are above that. Cards
+    // and folded sections open upward, away from the bar.
+    "layout": "top"
   },
 
   "pendingTool": {

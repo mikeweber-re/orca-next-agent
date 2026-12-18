@@ -491,7 +491,8 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const resolved = resolvedEntries(config.feed.enabled ? (state.feed?.history ?? []) : [], line?.autoApproved ?? [])
   const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
     Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
-  return html`<div class="na-root">
+  // The bottom layout keeps this DOM order and mirrors it with CSS (src/html/style.ts, `.na-root--bottom`).
+  return html`<div class=${config.panel.layout === 'bottom' ? 'na-root na-root--bottom' : 'na-root'}>
     ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
     ${Note({ note: state.note, on })}
     ${Stalled({ lost: state.stalled, now, on })}

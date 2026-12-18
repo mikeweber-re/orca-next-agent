@@ -78,6 +78,23 @@ Keys inside the panel: Up and Down (Home, End) move between rows, Enter jumps, S
 Right open and close. Orca's shortcuts do not reach a frame that has focus, so the panel runs the
 three shortcut keys in use (see Shortcuts) itself while it has focus.
 
+### Bar at the bottom (since 0.9.17, off by default)
+
+`panel.layout` (Settings > Panel > Layout) is `"top"` (the default, as above) or `"bottom"`, a
+mirror of the same panel:
+
+- The bar is pinned at the bottom and its rows run upward: brand and gear at the very bottom, then
+  the badge and switches, Jump to next and Enter, the arrow row, the target line and the grid.
+- The warning and Stalled boxes sit just above the bar, then Needs you with its header next to them
+  and the next agent to jump to as the row nearest the bar. The folded sections follow upward, More
+  at the top.
+- Open cards, folded sections and hover cards open upward, away from the bar (a hover card near the
+  frame's top opens downward instead).
+- Up and Down still move in screen order: the panel sorts rows by where they show.
+
+The panel draws the same markup in both layouts; `.na-root--bottom` in `src/html/style.ts` turns it
+around with `column-reverse` and `order`. The settings view keeps its usual layout.
+
 ### Settings view (since 0.9.0)
 
 The gear opens settings inside the panel; the back arrow returns to the line. Since 0.9.5 one
@@ -736,6 +753,7 @@ default.
 | `panel.groupBy` | `"none"`, `"workspace"` or `"project"` | `"workspace"` | Group the panel's list by workspace, by project, or not at all. The panel's Group by menu writes this key. |
 | `panel.buttons` | array of `{ label, type, value, enter?, color? }`, at most 63 | `[]` | The button grid (see Arrow row and button grid). Bad entries are left out, one problem each. |
 | `panel.show` | `{ enter, arrows, buttons, target }`, booleans | all `true` | Which pieces of the bar to draw. Enter off: Jump to next takes the whole row. |
+| `panel.layout` | `"top"` or `"bottom"` | `"top"` | Where the bar sits; `"bottom"` mirrors the panel (see Bar at the bottom). |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). |
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
 | `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |

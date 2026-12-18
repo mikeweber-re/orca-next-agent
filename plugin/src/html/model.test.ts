@@ -5,6 +5,7 @@ import type { PanelRow } from '../protocol'
 import {
   ago,
   answerChoices,
+  cardFlips,
   chordMatches,
   flipsUp,
   formQuestion,
@@ -17,6 +18,7 @@ import {
   resolvedEntries,
   rowKeyIntent,
   rowPlace,
+  screenOrder,
   summaryOf
 } from './model'
 
@@ -130,4 +132,17 @@ test('flipsUp: a card that would run past the bottom opens upward when there is 
   assert.equal(flipsUp(10, 36, 600), false)
   assert.equal(flipsUp(540, 566, 600), true)
   assert.equal(flipsUp(40, 66, 120), false)
+})
+
+test('cardFlips: top layout flips up near the bottom; bottom layout flips down near the top', () => {
+  assert.equal(cardFlips('top', 540, 566, 600), true)
+  assert.equal(cardFlips('top', 10, 36, 600), false)
+  assert.equal(cardFlips('bottom', 540, 566, 600), false)
+  assert.equal(cardFlips('bottom', 10, 36, 600), true)
+  assert.equal(cardFlips('bottom', 80, 106, 120), false)
+})
+
+test('screenOrder: sorts by top on screen, ties keep their order', () => {
+  const rows = [{ id: 'a', top: 300 }, { id: 'b', top: 100 }, { id: 'c', top: 100 }, { id: 'd', top: 0 }]
+  assert.deepEqual(screenOrder(rows, (r) => r.top).map((r) => r.id), ['d', 'b', 'c', 'a'])
 })

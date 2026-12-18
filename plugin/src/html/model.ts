@@ -1,6 +1,6 @@
 // What the HTML panel shows, worked out from the worker's data. Pure: no DOM, no Orca calls, so node
 // tests cover every rule here. src/html/view.ts draws it.
-import type { AnswerButton, Config, GroupBy, TypedAnswer } from '../config'
+import type { AnswerButton, Config, GroupBy, PanelLayout, TypedAnswer } from '../config'
 import { GROUP_BY } from '../config'
 import { kindOf, RESOLUTION_LABEL, type FeedItem, type PanelAnswerKind, type ResolvedItem } from '../feed'
 import type { AutoApprovedRow, PanelRow } from '../protocol'
@@ -238,3 +238,21 @@ export const CARD_MAX_PX = 240
  */
 export const flipsUp = (rowTop: number, rowBottom: number, viewHeight: number, cardHeight: number = CARD_MAX_PX): boolean =>
   viewHeight - rowBottom < cardHeight && rowTop > viewHeight - rowBottom
+
+/**
+ * Whether a row's hover card opens against its layout's usual side (the `is-flip` class). Top layout:
+ * cards open downward and flip up near the frame's bottom (`flipsUp`). Bottom layout: cards open
+ * upward and flip down when the row sits too near the frame's top and has more room below.
+ */
+export const cardFlips = (layout: PanelLayout, rowTop: number, rowBottom: number, viewHeight: number, cardHeight: number = CARD_MAX_PX): boolean =>
+  layout === 'top' ? flipsUp(rowTop, rowBottom, viewHeight, cardHeight) : rowTop < cardHeight && viewHeight - rowBottom > rowTop
+
+/**
+ * Items in the order they show on screen, top to bottom (stable for ties). The bottom layout draws
+ * lists reversed with CSS, so the arrow keys follow this instead of the DOM order.
+ */
+export const screenOrder = <T>(items: readonly T[], topOf: (item: T) => number): T[] =>
+  items
+    .map((item, index) => ({ item, index, top: topOf(item) }))
+    .sort((a, b) => a.top - b.top || a.index - b.index)
+    .map(({ item }) => item)
