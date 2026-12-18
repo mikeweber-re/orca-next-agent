@@ -87,8 +87,9 @@
     // Which pieces of the bar to draw. enter: the Enter button (off: Jump to next takes the whole
     // row). arrows: the row of ← ↑ ↓ → buttons. buttons: the grid above (hidden anyway while it is
     // empty). target: the line naming the pane Enter, the arrows and the grid type into. Enter, the
-    // arrows and the grid are on only while the pane your last jump opened has focus.
-    "show": { "enter": true, "arrows": true, "buttons": true, "target": true },
+    // arrows and the grid are on only while the pane your last jump opened has focus. ticker: two
+    // lines under the tabs that show each new event (jumps, toggles, auto-form, rules) for a few seconds.
+    "show": { "enter": true, "arrows": true, "buttons": true, "target": true, "ticker": true },
 
     // string. Allowed: "top", "bottom". Default: "top".
     // Where the bar sits. "bottom" mirrors the panel: the bar is pinned at the bottom, Needs you sits

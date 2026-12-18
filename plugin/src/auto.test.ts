@@ -652,6 +652,31 @@ test('kill switch: auto jump off also turns idle pickup and auto-form off; back 
   await worker.deactivate()
 })
 
+test('events: toggles, the kill switch cascade and jumps land in the live feed, newest first, and each is posted', async () => {
+  const setup = localSetup({ autoNext: true, whenIdle: true, autoForm: true })
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  assert.equal(await worker.command('toggle-auto'), 'Auto jump off')
+  await settle()
+  const { events } = await worker.request('events.get')
+  assert.deepEqual(
+    events.map((e) => [e.kind, e.text, e.auto]),
+    [
+      ['toggle', 'Auto-form off (auto jump turned off)', true],
+      ['toggle', 'Idle pickup off (auto jump turned off)', true],
+      ['toggle', 'Auto jump off (palette or status bar)', false]
+    ]
+  )
+  assert.deepEqual(events.map((e) => e.id), [3, 2, 1])
+  const posted = worker.posts.filter((p) => p.event === 'events.added').map((p) => (p.payload as { event: { id: number } }).event.id)
+  assert.deepEqual(posted, [1, 2, 3])
+  assert.deepEqual(
+    setup.jumps.records.filter((r) => r.event === 'toggle').map((r) => r.event === 'toggle' && [r.feature, r.on, r.source]),
+    [['auto-jump', false, 'palette'], ['idle-pickup', false, 'auto-off'], ['auto-form', false, 'auto-off']]
+  )
+  await worker.deactivate()
+})
+
 test('kill switch: auto jump already off at start turns nothing else off', async () => {
   const setup = localSetup({ autoNext: false, whenIdle: true, autoForm: true })
   const worker = await mountWorker(setup.main, { host: setup.host })

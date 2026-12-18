@@ -293,8 +293,8 @@ test('panel.buttons: a patch with a bad button is refused; a good one is written
 })
 
 test('panel.show: all on by default; each key on its own; a wrong type keeps the default', () => {
-  assert.deepEqual(DEFAULT_CONFIG.panel.show, { enter: true, arrows: true, buttons: true, target: true })
-  assert.deepEqual(parseConfig({ panel: { show: { enter: false } } }).config.panel.show, { enter: false, arrows: true, buttons: true, target: true })
+  assert.deepEqual(DEFAULT_CONFIG.panel.show, { enter: true, arrows: true, buttons: true, target: true, ticker: true })
+  assert.deepEqual(parseConfig({ panel: { show: { enter: false } } }).config.panel.show, { enter: false, arrows: true, buttons: true, target: true, ticker: true })
   const bad = parseConfig({ panel: { show: { arrows: 'no' } } })
   assert.equal(bad.config.panel.show.arrows, true)
   assert.equal(bad.problems.length, 1)

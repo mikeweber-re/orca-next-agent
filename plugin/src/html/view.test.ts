@@ -4,6 +4,7 @@ import { DEFAULT_CONFIG, type Config } from '../config'
 import { keyHints } from '../keys'
 import type { PanelLine, PanelRow } from '../protocol'
 import type { FormLogRecord } from '../formlog'
+import type { PanelEvent } from '../events'
 import type { Action } from './actions'
 import { initialState, reduce, type Msg, type PanelState } from './state'
 import { PANEL_CSS } from './style'
@@ -419,10 +420,10 @@ const decision = (ts: number, kind: FormLogRecord['decision'], extra: Partial<Fo
 })
 const decisionsMsg = (entries: FormLogRecord[], enabled = true): Msg => ({ type: 'decisions', decisions: { enabled, path: '~/.orca-next-agent/auto-form.jsonl', entries } })
 
-test('tabs: Queue and Decisions under the bar, Queue on at open; a press switches', () => {
+test('tabs: Queue, Decisions and Events under the bar, Queue on at open; a press switches', () => {
   const { tree, sent } = draw([])
   const tabs = findAll(tree, (el) => el.props.role === 'tab')
-  assert.deepEqual(tabs.map((t) => [textOf(t), t.props['aria-selected']]), [['Queue', 'true'], ['Decisions', 'false']])
+  assert.deepEqual(tabs.map((t) => [textOf(t), t.props['aria-selected']]), [['Queue', 'true'], ['Decisions', 'false'], ['Events', 'false']])
   press(tabs[1] as El)
   assert.deepEqual(sent, [{ type: 'tab', tab: 'decisions' }])
   assert.equal(findAll(tree, (el) => el.props['data-section'] === 'needs').length, 1)
@@ -461,4 +462,36 @@ test('Decisions: empty and off states point at the Decision log setting', () => 
   assert.ok(off.includes('The decision log is off') && off.includes('Decision log setting'), off)
   const loading = draw([{ type: 'tab', tab: 'decisions' }]).tree
   assert.equal(findAll(loading, byLabel('Loading decisions')).length, 1)
+})
+
+const ev = (id: number, ts: number, extra: Partial<PanelEvent> = {}): PanelEvent => ({ id, ts, kind: 'jump', text: `event ${id}`, auto: false, ...extra })
+
+test('Events tab: newest first, an icon per kind, auto ones marked; only events after the first load animate in', () => {
+  const now = 12 * MIN
+  const loaded: Msg = { type: 'events', events: [ev(2, now - MIN, { kind: 'auto-jump', text: 'Auto jump to beta', auto: true }), ev(1, now - 2 * MIN)] }
+  const { tree } = draw([{ type: 'tab', tab: 'events' }, loaded, { type: 'event-added', event: ev(3, now, { kind: 'toggle', text: 'Auto jump off (shortcut)' }) }])
+  const items = findAll(tree, hasClass('na-ev'))
+  assert.deepEqual(items.map((i) => textOf(i)), ['Auto jump off (shortcut) 0s', 'Auto jump to beta auto 1m', 'event 1 2m'])
+  assert.ok(hasClass('na-ev--toggle')(items[0] as El) && hasClass('is-new')(items[0] as El))
+  assert.ok(hasClass('is-auto')(items[1] as El) && !hasClass('is-new')(items[1] as El))
+  assert.equal(findAll(items[1] as El, hasClass('na-icon--zap')).length, 1)
+  assert.equal(findAll(tree, (el) => el.props['data-section'] === 'needs').length, 0)
+  const empty = textOf(draw([{ type: 'tab', tab: 'events' }, { type: 'events', events: [] }]).tree)
+  assert.ok(empty.includes('No events yet'))
+  assert.ok(/@keyframes na-ev-in \{ from \{ opacity: 0; transform: translateY\(-8px\)/.test(PANEL_CSS))
+  assert.ok(PANEL_CSS.includes('@media (prefers-reduced-motion: reduce) { .na-ev.is-new, .na-ticker-item { animation: none; } }'))
+})
+
+test('ticker: on the Queue tab the newest two events of the last 8 s; a press opens Events; it hides when old, off, or on another tab', () => {
+  const now = 12 * MIN
+  const recent: Msg = { type: 'events', events: [ev(3, now - 1_000, { auto: true }), ev(2, now - 2_000), ev(1, now - 3_000)] }
+  const { tree, sent } = draw([recent])
+  const ticker = one(tree, hasClass('na-ticker'))
+  assert.deepEqual(findAll(ticker, hasClass('na-ticker-item')).map((i) => textOf(i)), ['event 3', 'event 2'])
+  press(ticker)
+  assert.deepEqual(sent, [{ type: 'tab', tab: 'events' }])
+  assert.equal(findAll(draw([recent], now + 9_000).tree, hasClass('na-ticker')).length, 0)
+  assert.equal(findAll(draw([recent, withConfig((c) => ({ ...c, panel: { ...c.panel, show: { ...c.panel.show, ticker: false } } }))]).tree, hasClass('na-ticker')).length, 0)
+  assert.equal(findAll(draw([recent, { type: 'tab', tab: 'decisions' }]).tree, hasClass('na-ticker')).length, 0)
+  assert.ok(PANEL_CSS.includes('animation: na-ticker 8s ease-out forwards'))
 })

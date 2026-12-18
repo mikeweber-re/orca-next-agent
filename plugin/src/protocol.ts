@@ -5,6 +5,7 @@ import type { EnterState } from './enter'
 import type { ButtonTarget } from './focus'
 import type { ArrowKey } from './buttons'
 import type { DecisionsPayload } from './decisions'
+import type { PanelEvent } from './events'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
@@ -187,6 +188,8 @@ declare module 'orca' {
      * is read only when the current one holds fewer (src/decisions.ts).
      */
     'decisions.get': { input: { limit?: number }; output: DecisionsPayload }
+    /** The live event feed (src/events.ts): the worker's ring of recent events, newest first, at most EVENTS_CAP. */
+    'events.get': { output: { events: readonly PanelEvent[] } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
@@ -209,5 +212,7 @@ declare module 'orca' {
     'panel.focusSection': { section: PanelSection }
     /** Posted to every open panel after the worker writes a decision log line, and when config.json changes (the log may have moved or turned off). */
     'decisions.changed': DecisionsPayload
+    /** Posted to every open panel for each new event in the live feed (a jump, a toggle, an auto-form decision, a rule, a resolved request). */
+    'events.added': { event: PanelEvent }
   }
 }

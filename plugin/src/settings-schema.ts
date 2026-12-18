@@ -248,6 +248,7 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
       { id: 'panel.show.arrows', source: cfg('panel', 'show', 'arrows'), kind: 'bool', default: true, label: 'Arrow row', help: 'Four buttons (← ↑ ↓ →) that send arrow keys to the pane your last jump opened.' },
       { id: 'panel.show.buttons', source: cfg('panel', 'show', 'buttons'), kind: 'bool', default: true, label: 'Button grid', help: 'Your own buttons (Buttons section). Hidden anyway while there are none.' },
       { id: 'panel.show.target', source: cfg('panel', 'show', 'target'), kind: 'bool', default: true, label: 'Target line', help: 'The line above the grid naming the pane presses go to, or why they are off.' },
+      { id: 'panel.show.ticker', source: cfg('panel', 'show', 'ticker'), kind: 'bool', default: true, label: 'Event ticker', help: 'Two lines under the tabs that show each new event (jumps, toggles, auto-form, rules) for a few seconds.' },
       {
         id: 'panel.layout',
         source: cfg('panel', 'layout'),

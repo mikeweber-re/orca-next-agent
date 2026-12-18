@@ -56,6 +56,8 @@ import { keyBytes } from './keybytes'
 import { activePane, allTerminals, enterFromGate, gateState, type ButtonTarget, type FocusTarget } from './focus'
 import { nodeFileLinker, noFileLinker, type FileLinker } from './filelink'
 import { DECISIONS_LIMIT, decisionsLimit, readDecisions, type DecisionsPayload } from './decisions'
+import { fromFormLog, fromJumpLog, fromPaneJump, fromResolved, fromRuleApproval, newResolved, pushEvent, type EventDraft, type PanelEvent } from './events'
+import type { ResolvedItem } from './feed'
 import { expandHome, FIRST_ENABLE_KEY, firstEnableText, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, type FormDecision, type FormLogRecord, type FormLogWriter, type FormPath } from './formlog'
 
 /** Plugin storage key of the auto-form audit log (src/autoform.ts `appendAudit`). */
@@ -159,6 +161,14 @@ const readAutoForm = async (orca: OrcaWorkerApi): Promise<boolean> => (await orc
 export const shortcutsOn = (settings: Readonly<Record<string, unknown>>): boolean => settings.shortcuts !== false
 
 const readShortcuts = async (orca: OrcaWorkerApi): Promise<boolean> => shortcutsOn(await orca.settings.get())
+
+/** How `orca plugin logs` names each switch. */
+const TOGGLE_LOG_NAME: Readonly<Record<ToggleRecord['feature'], string>> = {
+  'auto-jump': 'auto',
+  'idle-pickup': 'idle pickup',
+  'auto-form': 'auto-form',
+  'pause-all': 'pause'
+}
 
 const TOGGLE_SOURCE_TEXT: Readonly<Record<ToggleSource, string>> = {
   key: 'key',
@@ -277,8 +287,13 @@ export const makeWorker = (deps: Deps): Worker => {
     let lastFocusAt = Number.NEGATIVE_INFINITY
     let idleChecks: ReadonlyMap<string, () => void> = new Map()
     let idling: Promise<void> = Promise.resolve()
-    /** Auto jump and auto-form as the plugin last saw them, so a change made in Orca Settings can be told from its own toggles. */
-    let seenToggles: Record<ToggleRecord['feature'], boolean | null> = { 'auto-jump': null, 'auto-form': null, 'pause-all': null }
+    /** Auto jump, idle pickup, auto-form and pause all as the plugin last saw them, so a change made in Orca Settings (or the panel) can be told from its own toggles. */
+    let seenToggles: Record<ToggleRecord['feature'], boolean | null> = { 'auto-jump': null, 'idle-pickup': null, 'auto-form': null, 'pause-all': null }
+    /** The live event feed (src/events.ts), newest first, and the number the next event gets. */
+    let events: readonly PanelEvent[] = []
+    let eventSeq = 0
+    /** The feed history as last turned into events, so each resolved request is one event. */
+    let seenHistory: readonly ResolvedItem[] = []
     /** The last "jump to next" press, to drop a second one that follows within 400 ms. */
     let lastPress: LastPress | null = null
     /** The last auto or idle jump and the pane it showed, so a Next press racing it is dropped (T236). */
@@ -559,6 +574,8 @@ export const makeWorker = (deps: Deps): Worker => {
         closed = new Set([...closed].filter((key) => !left.includes(key)))
       }
       known = new Map(queue)
+      newResolved(seenHistory, feed.history).forEach((item) => addEvent(fromResolved(item)))
+      seenHistory = feed.history
       const sent = JSON.stringify(feed)
       if (sent === postedFeed) return
       postedFeed = sent
@@ -705,6 +722,7 @@ export const makeWorker = (deps: Deps): Worker => {
         if (!accepted) return
         answered = new Map([...answered, [terminalId, { kind: 'rule-approved', at: deps.now() }]])
         approved = [{ title: target.label, summary: candidate.summary, answer: button.label, at: deps.now() }, ...approved].slice(0, 20)
+        addEvent(fromRuleApproval(deps.now(), target.label, candidate.summary, button.label, terminalId))
         schedule(() => postRows(), AUTO_APPROVED_SHOW_MS + 1)
       } catch (error) {
         orca.log(`rules: auto approval of ${candidate.summary} failed (${errorText(error)})`)
@@ -1080,9 +1098,11 @@ export const makeWorker = (deps: Deps): Worker => {
       await refreshStatusBar()
     }
 
+    /** One jump log line, and its event in the live feed. */
     const writeJump = (record: Parameters<JumpLog['append']>[0]): void => {
       const error = jumpLog.append(record)
       if (error) orca.log(`jump log: write failed (${error})`)
+      addEvent(fromJumpLog(record))
     }
 
     /** Jumps, then arms the new pane when auto jump is on. Every jump names its source in the log and the jump log. */
@@ -1340,7 +1360,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Logs a toggle and writes it to the jump log. Called before the setting is written, so the change it causes reads as the plugin's own. */
     const noteToggle = (feature: ToggleRecord['feature'], on: boolean, source: ToggleSource): void => {
       seenToggles = { ...seenToggles, [feature]: on }
-      orca.log(`${feature === 'auto-jump' ? 'auto' : 'auto-form'}: turned ${on ? 'on' : 'off'} (${TOGGLE_SOURCE_TEXT[source]})`)
+      orca.log(`${TOGGLE_LOG_NAME[feature]}: turned ${on ? 'on' : 'off'} (${TOGGLE_SOURCE_TEXT[source]})`)
       writeJump({ ts: deps.now(), event: 'toggle', feature, on, source })
     }
 
@@ -1364,7 +1384,7 @@ export const makeWorker = (deps: Deps): Worker => {
       if (was !== true || on) return
       const settings = await orca.settings.get()
       if (settings.autoJumpWhenIdle === true) {
-        orca.log(`idle pickup: turned off (${TOGGLE_SOURCE_TEXT['auto-off']})`)
+        noteToggle('idle-pickup', false, 'auto-off')
         await orca.settings.set('autoJumpWhenIdle', false)
       }
       if (settings.autoForm === true) {
@@ -1432,6 +1452,15 @@ export const makeWorker = (deps: Deps): Worker => {
       } catch (error) {
         orca.log(`config: read failed (${errorText(error)}); keeping the last config`)
       }
+    }
+
+    /** Numbers an event, keeps it in the ring and tells open panels (`events.added`). */
+    function addEvent(draft: EventDraft | null): void {
+      if (draft === null) return
+      eventSeq += 1
+      const event: PanelEvent = { ...draft, id: eventSeq }
+      events = pushEvent(events, event)
+      if (config.panel.enabled) orca.panels.post('events.added', { event })
     }
 
     /** The Decisions tab's lines: the log's tail, newest first (src/decisions.ts). */
@@ -1531,6 +1560,7 @@ export const makeWorker = (deps: Deps): Worker => {
       return { message: target ? await jumpTo(target, 'panel-jump') : 'That agent no longer needs you' }
     })
     orca.panels.handle('decisions.get', (input) => decisionsPayload(decisionsLimit(input?.limit)))
+    orca.panels.handle('events.get', () => ({ events }))
     orca.panels.handle('panel.visible', ({ visible }, { panel }) => {
       seenPanels = reportVisible(seenPanels, panel.id, visible, deps.now())
       return { ok: true as const }
@@ -1565,6 +1595,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const label = pane.title ?? key
       jumpSeq += 1
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
+      addEvent(fromPaneJump(deps.now(), label, key))
       lastTarget = { terminalId: key, title: label, remote: false }
       postEnter()
       const revealed = await deps.revealTab(key)
@@ -1640,6 +1671,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** One line in the decision log (`autoForm.log`), when it is on; open panels hear the new tail. Never throws. */
     const writeFormLog = (record: FormLogRecord): void => {
+      addEvent(fromFormLog(record))
       if (!config.autoForm.log.enabled) return
       const error = formLog.append(config.autoForm.log.path, record)
       if (error) orca.log(`auto-form: decision log write failed (${error})`)
@@ -2226,8 +2258,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Turns pauseAll on or off (`to`), or flips it. Stops every automatic action; manual jumps still work. */
     async function runPauseAll(source: ToggleSource, to?: boolean): Promise<string> {
       const on = to ?? !(await readPaused(orca))
-      orca.log(`pause: turned ${on ? 'on' : 'off'} (${TOGGLE_SOURCE_TEXT[source]})`)
-      writeJump({ ts: deps.now(), event: 'toggle', feature: 'pause-all', on, source })
+      noteToggle('pause-all', on, source)
       await orca.settings.set('pauseAll', on)
       await setPaused(on)
       return on ? 'Paused: no auto jump, idle pickup, auto-form or approve rules until you resume. Manual jumps still work' : 'Resumed'
@@ -2294,8 +2325,8 @@ export const makeWorker = (deps: Deps): Worker => {
           .then(async (on) => (seeToggle('auto-jump', on), await setAutoNext(on), await seeAutoNext(on)))
           .catch((error: unknown) => orca.log(`auto: kill switch failed (${errorText(error)})`))
       if (key === 'autoForm') void readAutoForm(orca).then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
-      if (key === 'pauseAll') void readPaused(orca).then(setPaused)
-      if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (whenIdle ? undefined : stopIdleChecks()))
+      if (key === 'pauseAll') void readPaused(orca).then((on) => (seeToggle('pause-all', on), setPaused(on)))
+      if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (seeToggle('idle-pickup', whenIdle), whenIdle ? undefined : stopIdleChecks()))
       // Tooltips name the keys only while they work.
       if (key === 'shortcuts') repostKeys()
     })
@@ -2317,11 +2348,15 @@ export const makeWorker = (deps: Deps): Worker => {
     void readPaused(orca)
       .then((on) => {
         pausedOn = on
+        seeToggle('pause-all', on)
         if (on) orca.log('pause: on at start; nothing automatic runs until you resume')
       })
       .then(() => readAutoNext(orca))
       .then((on) => ((autoWasOn ??= on), seeToggle('auto-jump', on), refreshAutoItem(on)))
       .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
+    void readIdlePickup(orca)
+      .then(({ whenIdle }) => seeToggle('idle-pickup', whenIdle))
+      .catch((error: unknown) => orca.log(`idle pickup read failed (${errorText(error)})`))
     void readAutoForm(orca)
       .then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
       .catch((error: unknown) => orca.log(`auto-form item failed (${errorText(error)})`))

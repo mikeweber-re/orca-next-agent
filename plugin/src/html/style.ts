@@ -539,6 +539,32 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-dec-bullet { width: 12px; flex: none; }
 .na-empty-box { display: flex; flex-direction: column; gap: 2px; }
 
+/* Events tab and the ticker: an icon per kind; the plugin's own actions in the accent. */
+.na-evs { gap: 3px; }
+.na-ev {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; column-gap: 6px; min-height: 24px;
+  padding: 2px 6px; border-radius: var(--na-radius); border-left: 2px solid transparent; white-space: nowrap;
+}
+.na-ev:not(:has(.na-ev-auto)) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.na-ev .na-icon { color: var(--na-muted); }
+.na-ev-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.na-ev.is-auto { border-left-color: var(--na-accent); background: color-mix(in srgb, var(--na-accent) 7%, transparent); }
+.na-ev.is-auto .na-icon, .na-ticker-item.is-auto .na-icon { color: var(--na-accent); }
+.na-ev-auto { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--na-accent); }
+.na-ev--form-left .na-icon { color: var(--na-amber); }
+@keyframes na-ev-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.na-ev.is-new { animation: na-ev-in 0.35s ease-out; }
+.na-ticker {
+  display: flex; flex-direction: column; gap: 1px; min-height: 36px; width: 100%; padding: 3px 8px; overflow: hidden; text-align: left;
+  border: 1px solid var(--na-line); border-radius: var(--na-radius); background: var(--na-surface); color: var(--na-text);
+}
+.na-ticker:hover { border-color: var(--na-line-strong); }
+.na-ticker-item { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; white-space: nowrap; animation: na-ticker 8s ease-out forwards; }
+.na-ticker-item .na-icon { color: var(--na-muted); }
+/* Slides in, stays, fades out by the end of TICKER_MS (src/html/events.ts). */
+@keyframes na-ticker { 0% { opacity: 0; transform: translateY(-6px); } 5% { opacity: 1; transform: none; } 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .na-ev.is-new, .na-ticker-item { animation: none; } }
+
 /* Bottom layout (panel.layout "bottom"): the same DOM, mirrored. The root is a full-height scroller
    whose start is its bottom, so the bar stays pinned there and the list grows upward from it: the
    bar's rows, sections, groups and lists all run bottom to top, Needs you (its next agent first) sits

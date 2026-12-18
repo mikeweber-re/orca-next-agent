@@ -73,3 +73,14 @@ test('tabs: Queue at open, kept while the panel is open (settings and back inclu
   assert.deepEqual([s2.decisionFilter, s2.decisionOpen], ['left', 'k'])
   assert.equal(reduce(s2, { type: 'toggle-decision', key: 'k' }).decisionOpen, null)
 })
+
+test('events: the first load fixes liveFrom; added events merge in newest first, each once', () => {
+  const e = (id: number) => ({ id, ts: id, kind: 'jump' as const, text: `e${id}`, auto: false })
+  const s1 = reduce(initialState(0), { type: 'events', events: [e(2), e(1)] })
+  assert.equal(s1.liveFrom, 2)
+  const s2 = reduce(reduce(s1, { type: 'event-added', event: e(3) }), { type: 'event-added', event: e(3) })
+  assert.deepEqual(s2.events?.map((x) => x.id), [3, 2, 1])
+  assert.equal(reduce(s2, { type: 'events', events: [e(3)] }).liveFrom, 2)
+  const early = reduce(initialState(0), { type: 'event-added', event: e(5) })
+  assert.deepEqual([early.events?.map((x) => x.id), early.liveFrom], [[5], null])
+})

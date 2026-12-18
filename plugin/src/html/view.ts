@@ -27,6 +27,8 @@ import {
 } from './model'
 import { openKey, type Msg, type PanelState, type Section, type Tab } from './state'
 import type { FormLogRecord } from '../formlog'
+import type { PanelEvent } from '../events'
+import { EVENT_ICON, tickerEvents } from './events'
 import {
   clockTime,
   DECISION_FILTERS,
@@ -488,9 +490,9 @@ const More = ({ state, on }: { state: PanelState; on: On }): VNode => html`
   </div>
 `
 
-// --- Tabs: Queue, Decisions ---
+// --- Tabs: Queue, Decisions, Events ---
 
-const TAB_LABEL: Readonly<Record<Tab, string>> = { queue: 'Queue', decisions: 'Decisions' }
+const TAB_LABEL: Readonly<Record<Tab, string>> = { queue: 'Queue', decisions: 'Decisions', events: 'Events' }
 
 /** The tabs under the bar (just above it in the bottom layout). */
 const Tabs = ({ tab, on }: { tab: Tab; on: On }): VNode => html`
@@ -578,6 +580,44 @@ const Decisions = ({ state, on }: { state: PanelState; on: On }): VNode => {
   </section>`
 }
 
+// --- Events: the live event feed, and its ticker on the Queue tab ---
+
+const EventLine = ({ event, now, fresh }: { event: PanelEvent; now: number; fresh: boolean }): VNode =>
+  html`<li key=${event.id} class=${`na-ev na-ev--${event.kind}${event.auto ? ' is-auto' : ''}${fresh ? ' is-new' : ''}`}>
+    ${icon(EVENT_ICON[event.kind])}
+    <span class="na-ev-text" title=${event.text}>${event.text}</span>
+    ${event.auto && html`<span class="na-ev-auto" title="The plugin did this by itself">auto</span>`}
+    <span class="na-age" title=${new Date(event.ts).toLocaleString()}>${ago(now - event.ts)}</span>
+  </li>`
+
+/** The Events tab: what the plugin did lately, newest first; events that arrive while it is open slide in. */
+const Events = ({ state }: { state: PanelState }): VNode => {
+  const events = state.events
+  const body =
+    events === null
+      ? html`<div class="na-skeleton" aria-label="Loading events"><span></span><span></span></div>`
+      : events.length === 0
+        ? html`<div class="na-empty-box">
+            <p class="na-empty">No events yet</p>
+            <p class="na-muted">Jumps, switches, auto-form decisions, rules and answered requests show here as they happen.</p>
+          </div>`
+        : html`<ul class="na-list na-evs" aria-label="Recent events">${events.map((event) => EventLine({ event, now: state.now, fresh: state.liveFrom !== null && event.id > state.liveFrom }))}</ul>`
+  return html`<section class="na-section na-events" aria-label="Events">${body}</section>`
+}
+
+/** Two lines under the tabs with the newest events for a few seconds each; a press opens the Events tab. */
+const Ticker = ({ state, on }: { state: PanelState; on: On }): VNode | null => {
+  const shown = tickerEvents(state.events ?? [], state.now)
+  if (shown.length === 0) return null
+  return html`<button class="na-ticker" aria-label="Recent events, open the Events tab" title="Open the Events tab" onClick=${() => on.msg({ type: 'tab', tab: 'events' })}>
+    ${shown.map(
+      (event) => html`<span key=${event.id} class=${`na-ticker-item na-ev--${event.kind}${event.auto ? ' is-auto' : ''}`}>
+        ${icon(EVENT_ICON[event.kind])}<span class="na-ev-text">${event.text}</span>
+      </span>`
+    )}
+  </button>`
+}
+
 /** The whole panel. */
 export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const { config, line, panes, now, sections } = state
@@ -599,10 +639,13 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   return html`<div class=${config.panel.layout === 'bottom' ? 'na-root na-root--bottom' : 'na-root'}>
     ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
     ${Tabs({ tab: state.tab, on })}
+    ${state.tab === 'queue' && config.panel.show.ticker && Ticker({ state, on })}
     ${Note({ note: state.note, on })}
     ${state.tab === 'decisions'
       ? Decisions({ state, on })
-      : [
+      : state.tab === 'events'
+        ? Events({ state })
+        : [
           Stalled({ lost: state.stalled, now, on }),
           Line({ state, on }),
           fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, now, on, empty: 'Nobody working' })),

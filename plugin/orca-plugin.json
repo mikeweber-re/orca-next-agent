@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {

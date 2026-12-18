@@ -12,6 +12,8 @@ import type { PanelLine, PanelSection, StalledRow, TypePreviewRow } from '../pro
 import type { DayStats } from '../stats'
 import type { DecisionsPayload } from '../decisions'
 import type { DecisionFilter } from './decisions'
+import type { PanelEvent } from '../events'
+import { lastId, mergeEvents } from './events'
 import type { ThemeUi } from './themes'
 import { applyEdit, changeCount, draftFrom, moveRow, type TypeEdit, type TypesDraft } from './types-draft'
 
@@ -20,7 +22,7 @@ export const SECTIONS = ['working', 'idle', 'snoozed', 'resolved', 'more'] as co
 export type Section = (typeof SECTIONS)[number]
 
 /** The tabs under the bar, in order. Queue is the line; each panel starts on it. */
-export const TABS = ['queue', 'decisions'] as const
+export const TABS = ['queue', 'decisions', 'events'] as const
 export type Tab = (typeof TABS)[number]
 
 export type PanelState = {
@@ -64,6 +66,10 @@ export type PanelState = {
   readonly decisionFilter: DecisionFilter
   /** The decision entry shown in full (src/html/decisions.ts `decisionKey`). */
   readonly decisionOpen: string | null
+  /** The live event feed, newest first (worker `events.get`, then `events.added`); null until it answers. */
+  readonly events: readonly PanelEvent[] | null
+  /** The newest id the first `events.get` held: later events are new and animate in. */
+  readonly liveFrom: number | null
   /** The plugin's Orca settings (`orca.settings.get()`); empty until read. */
   readonly orcaSettings: Readonly<Record<string, unknown>>
   /** Open groups in the settings view (and `<group>:advanced` folds); kept for the session. */
@@ -141,6 +147,8 @@ export const initialState = (now: number): PanelState => ({
   decisions: null,
   decisionFilter: 'all',
   decisionOpen: null,
+  events: null,
+  liveFrom: null,
   orcaSettings: {},
   groups: [],
   search: '',
@@ -187,6 +195,8 @@ export type Msg =
   | { readonly type: 'decisions'; readonly decisions: DecisionsPayload }
   | { readonly type: 'decision-filter'; readonly filter: DecisionFilter }
   | { readonly type: 'toggle-decision'; readonly key: string }
+  | { readonly type: 'events'; readonly events: readonly PanelEvent[] }
+  | { readonly type: 'event-added'; readonly event: PanelEvent }
   /** `force`: leave even with an unsaved session types draft (else the grid asks first). */
   | { readonly type: 'view'; readonly view: 'queue' | 'settings'; readonly force?: true }
   | { readonly type: 'settings'; readonly values: Readonly<Record<string, unknown>> }
@@ -289,6 +299,10 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, decisionFilter: msg.filter }
     case 'toggle-decision':
       return { ...state, decisionOpen: state.decisionOpen === msg.key ? null : msg.key }
+    case 'events':
+      return { ...state, events: mergeEvents(state.events ?? [], msg.events), liveFrom: state.liveFrom ?? lastId(msg.events) }
+    case 'event-added':
+      return { ...state, events: mergeEvents(state.events ?? [], [msg.event]) }
     case 'view':
       if (msg.view === 'queue' && state.view === 'settings' && !msg.force && typesDirty(state) > 0) return { ...state, typesConfirm: { kind: 'leave' } }
       if (msg.view === 'queue' && state.view === 'settings' && !msg.force && buttonsDirty(state) > 0) return { ...state, btnConfirm: { kind: 'leave' } }

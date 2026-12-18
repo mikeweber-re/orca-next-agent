@@ -248,12 +248,14 @@ export type PanelShow = {
   readonly buttons: boolean
   /** The line naming where Enter, the arrows and the grid type. */
   readonly target: boolean
+  /** The two-line ticker under the tabs that shows each new event for a few seconds. */
+  readonly ticker: boolean
 }
 
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   statusBar: { needsYou: true, autoJump: true, working: true, idle: true },
-  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS }, themes: [], themeName: null, buttons: [], show: { enter: true, arrows: true, buttons: true, target: true }, layout: 'top' },
+  panel: { enabled: true, groupBy: 'workspace', theme: { accentUsage: 'sparse', dark: NO_COLORS, light: NO_COLORS }, themes: [], themeName: null, buttons: [], show: { enter: true, arrows: true, buttons: true, target: true, ticker: true }, layout: 'top' },
   pendingTool: { enabled: true },
   notify: { enabled: true, afterMinutes: 10, onFirst: false, quietHours: null },
   snooze: { enabled: true, minutes: 10 },
@@ -318,7 +320,7 @@ const COLORS: Spec = { accent: color, bg: color, surface: color, raise: color, l
 const SPEC: Spec = {
   version: { kind: 'oneOf', values: [1] },
   statusBar: { needsYou: bool, autoJump: bool, working: bool, idle: bool },
-  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS }, themes: { kind: 'themes' }, themeName: { kind: 'themeName' }, buttons: { kind: 'panelButtons' }, show: { enter: bool, arrows: bool, buttons: bool, target: bool }, layout: { kind: 'oneOf', values: PANEL_LAYOUT } },
+  panel: { enabled: bool, groupBy: { kind: 'oneOf', values: GROUP_BY }, theme: { accentUsage: { kind: 'oneOf', values: ACCENT_USAGE }, dark: COLORS, light: COLORS }, themes: { kind: 'themes' }, themeName: { kind: 'themeName' }, buttons: { kind: 'panelButtons' }, show: { enter: bool, arrows: bool, buttons: bool, target: bool, ticker: bool }, layout: { kind: 'oneOf', values: PANEL_LAYOUT } },
   pendingTool: { enabled: bool },
   notify: { enabled: bool, afterMinutes: { kind: 'number', min: 1 }, onFirst: bool, quietHours: { kind: 'hours' } },
   snooze: { enabled: bool, minutes: { kind: 'number', min: 1 } },

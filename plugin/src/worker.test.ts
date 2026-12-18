@@ -1496,6 +1496,8 @@ test('decisions: decisions.get reads the log newest first; each new line posts d
   assert.deepEqual(got.entries.map((e) => [e.decision, e.why]), [['cancelled-pending', 'the form was answered']])
   const posted = d.worker.posts.filter((p) => p.event === 'decisions.changed').at(-1)
   assert.deepEqual(posted?.payload, got)
+  const { events } = await d.worker.request('events.get')
+  assert.ok(events.some((e) => e.kind === 'form-cancelled' && e.text === 'Auto-form stopped waiting on PROJ-1234: the form was answered' && e.auto), JSON.stringify(events))
   await d.worker.deactivate()
 })
 

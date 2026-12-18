@@ -8,6 +8,7 @@ import { frameVisible, shouldReport } from '../sidebar'
 import { aggregate, dayOf, parseWaits, storageKey } from '../stats'
 import { before, runAction, type Action, type Bridge } from './actions'
 import { cardFlips, chordMatches, moveFocus, rowKeyIntent, screenOrder } from './model'
+import { TICKER_MS } from './events'
 import { initialState, reduce, type Msg, type PanelState } from './state'
 import { PANEL_CSS } from './style'
 import { FULL_CLASS, themeCss } from './theme'
@@ -89,6 +90,7 @@ const loadAll = (send: (msg: Msg) => void): void => {
     orca.plugin.request('enter.get').then((enter): Msg => ({ type: 'enter', enter })),
     orca.plugin.request('buttons.get').then((buttons): Msg => ({ type: 'buttons', buttons })),
     orca.plugin.request('decisions.get', {}).then((decisions): Msg => ({ type: 'decisions', decisions })),
+    orca.plugin.request('events.get').then(({ events }): Msg => ({ type: 'events', events })),
     loadSettings(),
     loadToday()
   ]
@@ -109,6 +111,10 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('buttons.changed', (buttons) => send({ type: 'buttons', buttons })),
   orca.plugin.on('panel.focusSection', ({ section }) => send({ type: 'focus-section', section })),
   orca.plugin.on('decisions.changed', (decisions) => send({ type: 'decisions', decisions })),
+  orca.plugin.on('events.added', ({ event }) => {
+    send({ type: 'event-added', event })
+    send({ type: 'tick', now: Date.now() })
+  }),
   orca.settings.onDidChange((_change: DataChange) => void loadSettings().then(send)),
   orca.storage.onDidChange(({ key }: DataChange) => void (key === storageKey(Date.now()) && loadToday().then(send)))
 ]
@@ -208,6 +214,14 @@ const App = () => {
     const done = setTimeout(() => send({ type: 'flash-done' }), FLASH_MS)
     return () => clearTimeout(done)
   }, [state.flash?.n])
+
+  // The ticker shows an event for TICKER_MS: one more tick after the newest one hides it again.
+  const newestEvent = state.events?.[0]?.id ?? 0
+  useEffect(() => {
+    if (newestEvent === 0) return
+    const done = setTimeout(() => send({ type: 'tick', now: Date.now() }), TICKER_MS + 100)
+    return () => clearTimeout(done)
+  }, [newestEvent])
 
   // A settings row that saved shows "Saved" for a moment.
   // "Who lands where": asked again when the draft, the config or the panes change, while the grid is open.

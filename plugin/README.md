@@ -54,7 +54,9 @@ list, top to bottom:
   disabled before your first jump, when the pane is on a paired host, or once its terminal closed.
   `panel.show.enter` false hides it and Jump to next takes the whole row. Narrow sidebars drop the badge.
 - Under them (since 0.9.12): the arrow row, the target line and your own button grid.
-- Tabs (since 0.9.18): Queue (everything below) and Decisions (see Decisions tab).
+- Tabs (since 0.9.18): Queue (everything below), Decisions (see Decisions tab) and, since 0.9.19,
+  Events (see Live event feed). On Queue, a two-line event ticker sits under the tabs while
+  something just happened.
 - A warning box when the last action did not work, with Dismiss.
 - A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
 - Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker
@@ -86,7 +88,7 @@ mirror of the same panel:
 
 - The bar is pinned at the bottom and its rows run upward: brand and gear at the very bottom, then
   the badge and switches, Jump to next and Enter, the arrow row, the target line and the grid.
-- The tabs sit just above the bar (since 0.9.18), then the warning and Stalled boxes, then Needs you with its header next to them
+- The tabs sit just above the bar (since 0.9.18), the event ticker above them, then the warning and Stalled boxes, then Needs you with its header next to them
   and the next agent to jump to as the row nearest the bar. The folded sections follow upward, More
   at the top.
 - Open cards, folded sections and hover cards open upward, away from the bar (a hover card near the
@@ -116,6 +118,31 @@ default, at most 500) reads the whole lines in the file's last 1 MB, skips lines
 and reads the rotated `.1` file only when the current one holds fewer than the limit. After each
 line it writes, and after each config.json change, it posts `decisions.changed` with the same
 answer. Pure parts: `src/decisions.ts` (parse and tail), `src/html/decisions.ts` (filters and lines).
+
+### Live event feed (since 0.9.19)
+
+The worker keeps the last 200 things it did in memory (`src/events.ts`; gone when it restarts):
+
+| Kind | From | Text, for example | Auto |
+|---|---|---|---|
+| jump | a jump log line from the shortcut, the palette or status bar, Jump to next, a card's Jump; a Working or Idle list jump | `Jumped to lead (shortcut)` | no |
+| auto-jump, idle-jump | a jump log line from auto jump or idle pickup | `Auto jump to lead`, `Idle pickup: lead` | yes |
+| form-answered, form-left, form-cancelled | a decision log record (written or not: the event comes even with the log off) | `Auto-form left PROJ-1 for you: deny word: push`, with `Dry run: ` in front for dry runs | yes |
+| toggle | a jump log toggle line: auto jump, idle pickup, auto-form, pause all | `Idle pickup off (auto jump turned off)` | only the kill switch cascade |
+| rule | an approve rule's press, a deny rule's refusal | ``Approve rule pressed Yes for lead: Bash `npm test` `` | yes |
+| resolved | a request leaving the feed (answered in the panel or the terminal, terminal closed, the agent went on) | `lead: answered in the terminal` | no |
+
+Each event is `{ id, ts, kind, text, auto, key? }`; `id` counts up from 1. The panel reads them with
+`events.get` and hears each new one as `events.added`. Auto-form answers and approve rule presses
+show once, as their own kind, not again as a resolved request.
+
+The Events tab lists them newest first with an icon per kind and the age; the plugin's own actions
+get an accent edge and an "auto" tag. Events that come in while the panel is open slide down and
+fade in. On the Queue tab the ticker shows the newest two events of the last 8 s: each slides in,
+stays, and fades out by 8 s, and the ticker goes away when none is that new. Click it to open the
+Events tab. `panel.show.ticker` (Settings > Panel > Event ticker) turns it off. With reduced motion
+set in the OS, nothing slides or fades. Pure parts: `src/events.ts` (the events from each record),
+`src/html/events.ts` (merging, the ticker window, the icons).
 
 ### Settings view (since 0.9.0)
 
@@ -774,7 +801,7 @@ default.
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
 | `panel.groupBy` | `"none"`, `"workspace"` or `"project"` | `"workspace"` | Group the panel's list by workspace, by project, or not at all. The panel's Group by menu writes this key. |
 | `panel.buttons` | array of `{ label, type, value, enter?, color? }`, at most 63 | `[]` | The button grid (see Arrow row and button grid). Bad entries are left out, one problem each. |
-| `panel.show` | `{ enter, arrows, buttons, target }`, booleans | all `true` | Which pieces of the bar to draw. Enter off: Jump to next takes the whole row. |
+| `panel.show` | `{ enter, arrows, buttons, target, ticker }`, booleans | all `true` | Which pieces of the bar to draw. Enter off: Jump to next takes the whole row. `ticker` (since 0.9.19): the event ticker under the tabs. |
 | `panel.layout` | `"top"` or `"bottom"` | `"top"` | Where the bar sits; `"bottom"` mirrors the panel (see Bar at the bottom). |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). |
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
@@ -865,10 +892,12 @@ share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or
 `event: "duplicate"` with `afterMs` and the `previous` source; a card's Jump and auto jumps never
 count as duplicates. A "jump to next" press less than 1 s after an auto or idle jump landed (or
 while that jump landed) is ignored the same way, with `previous` `auto` or `idle`: the auto jump
-already showed who is next, and the press would move past it. `idle` is a When idle pickup. Turning auto jump or auto-form on or off also
-writes a line, `{ts, event: "toggle", feature: "auto-jump" | "auto-form", on, source}`, with `source`
+already showed who is next, and the press would move past it. `idle` is a When idle pickup. Turning auto jump, idle pickup, auto-form or pause all on or off also
+writes a line, `{ts, event: "toggle", feature: "auto-jump" | "idle-pickup" | "auto-form" | "pause-all", on, source}`, with `source`
 `key`, `palette` (the palette or the status bar item; Orca runs the same command for both and does
-not say which) or `settings` (the switch in Orca Settings). The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
+not say which), `settings` (the switch in Orca Settings or the panel) or `auto-off` (turned off
+because auto jump was turned off). Since 0.9.19 idle pickup toggles, and pause all changed in Orca
+Settings or the panel, are logged too. The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
 `jump: <source> <from> -> <to>` line and a `Jumped to <title> (<state>) via <source>` line, but keeps
 only about 200 lines.
 
