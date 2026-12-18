@@ -86,8 +86,8 @@ three shortcut keys in use (see Shortcuts) itself while it has focus.
 `panel.layout` (Settings > Panel > Layout) is `"top"` (the default, as above) or `"bottom"`, a
 mirror of the same panel:
 
-- The bar is pinned at the bottom and its rows run upward: brand and gear at the very bottom, then
-  the badge and switches, Jump to next and Enter, the arrow row, the target line and the grid.
+- The bar is pinned at the bottom. Its own rows keep the top layout's order: brand and gear, the
+  badge and switches, Jump to next and Enter, the arrow row, the target line and the grid.
 - The tabs sit just above the bar (since 0.9.18), the event ticker above them, then the warning and Stalled boxes, then Needs you with its header next to them
   and the next agent to jump to as the row nearest the bar. The folded sections follow upward, More
   at the top.
