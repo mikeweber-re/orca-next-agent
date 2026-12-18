@@ -55,6 +55,7 @@ import { isArrowKey, pressPayload } from './buttons'
 import { keyBytes } from './keybytes'
 import { activePane, allTerminals, enterFromGate, gateState, type ButtonTarget, type FocusTarget } from './focus'
 import { nodeFileLinker, noFileLinker, type FileLinker } from './filelink'
+import { DECISIONS_LIMIT, decisionsLimit, readDecisions, type DecisionsPayload } from './decisions'
 import { expandHome, FIRST_ENABLE_KEY, firstEnableText, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, type FormDecision, type FormLogRecord, type FormLogWriter, type FormPath } from './formlog'
 
 /** Plugin storage key of the auto-form audit log (src/autoform.ts `appendAudit`). */
@@ -1433,8 +1434,21 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     }
 
+    /** The Decisions tab's lines: the log's tail, newest first (src/decisions.ts). */
+    const decisionsPayload = (limit: number = DECISIONS_LIMIT): DecisionsPayload => ({
+      enabled: config.autoForm.log.enabled,
+      path: config.autoForm.log.path,
+      entries: readDecisions(formLog.read, config.autoForm.log.path, limit)
+    })
+
+    const postDecisions = (): void => {
+      if (config.panel.enabled) orca.panels.post('decisions.changed', decisionsPayload())
+    }
+
     const applyConfig = async (): Promise<void> => {
       orca.panels.post('config.changed', config)
+      // The log may have moved or turned off.
+      postDecisions()
       // Buttons added (or changed): the panels need the grid's state too.
       postedButtons = ''
       if (needsFocus()) void readFocus()
@@ -1516,6 +1530,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const target = queue.get(key)
       return { message: target ? await jumpTo(target, 'panel-jump') : 'That agent no longer needs you' }
     })
+    orca.panels.handle('decisions.get', (input) => decisionsPayload(decisionsLimit(input?.limit)))
     orca.panels.handle('panel.visible', ({ visible }, { panel }) => {
       seenPanels = reportVisible(seenPanels, panel.id, visible, deps.now())
       return { ok: true as const }
@@ -1623,11 +1638,12 @@ export const makeWorker = (deps: Deps): Worker => {
 
     type ToolCall = { agent: string; workspaceId: string | null; terminalId?: string; tool: string; input: unknown; callId?: string }
 
-    /** One line in the decision log (`autoForm.log`), when it is on. Never throws. */
+    /** One line in the decision log (`autoForm.log`), when it is on; open panels hear the new tail. Never throws. */
     const writeFormLog = (record: FormLogRecord): void => {
       if (!config.autoForm.log.enabled) return
       const error = formLog.append(config.autoForm.log.path, record)
       if (error) orca.log(`auto-form: decision log write failed (${error})`)
+      else postDecisions()
     }
 
     /**

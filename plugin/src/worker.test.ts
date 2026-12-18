@@ -1486,6 +1486,19 @@ test('delayed auto-form: agent.tool.after after the Esc also counts as closed', 
   await d.worker.deactivate()
 })
 
+test('decisions: decisions.get reads the log newest first; each new line posts decisions.changed', async () => {
+  const d = await delayWorker()
+  assert.deepEqual(await d.worker.request('decisions.get', {}), { enabled: true, path: '~/.orca-next-agent/auto-form.jsonl', entries: [] })
+  const call = await d.askForm()
+  await d.worker.hooks.fire('agent.tool.after', { ...call, output: { answers: { 'Which model?': 'Sonnet' } } })
+  await d.advance(10 * 60_000)
+  const got = await d.worker.request('decisions.get', { limit: 5 })
+  assert.deepEqual(got.entries.map((e) => [e.decision, e.why]), [['cancelled-pending', 'the form was answered']])
+  const posted = d.worker.posts.filter((p) => p.event === 'decisions.changed').at(-1)
+  assert.deepEqual(posted?.payload, got)
+  await d.worker.deactivate()
+})
+
 test('delayed auto-form: the wait ends without typing when Mike answers, the pane moves on, auto-form turns off, or the terminal closes', async () => {
   const answered = await delayWorker()
   const call = await answered.askForm()

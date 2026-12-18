@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 
 import { DEFAULT_AUTO_FORM } from './autoform'
-import { DEFAULT_FORM_LOG_PATH, expandHome, firstEnableText, FORM_LOG_ROTATE_BYTES, logQuestions, nodeFormLog, rawQuestions, type FormLogRecord } from './formlog'
+import { DEFAULT_FORM_LOG_PATH, expandHome, firstEnableText, FORM_LOG_ROTATE_BYTES, logQuestions, memoryFormLog, nodeFormLog, rawQuestions, readTail, type FormLogRecord } from './formlog'
 
 const record = (why: string): FormLogRecord => ({
   ts: 1,
@@ -49,6 +49,26 @@ test('the file log writes one JSON line per record under ~, and rolls over to .1
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+test('read: the whole lines at the end of the file (a cut first line dropped); null with no file; the memory log reads its own lines', () => {
+  const home = mkdtempSync(join(tmpdir(), 'formlog-'))
+  try {
+    const log = nodeFormLog(home)
+    assert.equal(log.read('~/none.jsonl'), null)
+    log.append('~/f.jsonl', record('a'))
+    log.append('~/f.jsonl', record('b'))
+    const all = log.read('~/f.jsonl') ?? ''
+    assert.deepEqual(all.trim().split('\n').map((l) => (JSON.parse(l) as FormLogRecord).why), ['a', 'b'])
+    const second = JSON.stringify(record('b')).length + 1
+    assert.equal(readTail(join(home, 'f.jsonl'), second + 5), `${JSON.stringify(record('b'))}\n`)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+  const memory = memoryFormLog()
+  assert.equal(memory.log.read('~/x'), null)
+  memory.log.append('~/x', record('m'))
+  assert.equal(memory.log.read('~/x'), `${JSON.stringify(record('m'))}\n`)
 })
 
 test('questions for the log, from a parsed form or a raw input it could not parse', () => {

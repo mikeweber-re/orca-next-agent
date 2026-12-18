@@ -88,6 +88,7 @@ const loadAll = (send: (msg: Msg) => void): void => {
     orca.plugin.request('keys.get').then(({ keys }): Msg => ({ type: 'keys', keys })),
     orca.plugin.request('enter.get').then((enter): Msg => ({ type: 'enter', enter })),
     orca.plugin.request('buttons.get').then((buttons): Msg => ({ type: 'buttons', buttons })),
+    orca.plugin.request('decisions.get', {}).then((decisions): Msg => ({ type: 'decisions', decisions })),
     loadSettings(),
     loadToday()
   ]
@@ -107,6 +108,7 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('enter.changed', (enter) => send({ type: 'enter', enter })),
   orca.plugin.on('buttons.changed', (buttons) => send({ type: 'buttons', buttons })),
   orca.plugin.on('panel.focusSection', ({ section }) => send({ type: 'focus-section', section })),
+  orca.plugin.on('decisions.changed', (decisions) => send({ type: 'decisions', decisions })),
   orca.settings.onDidChange((_change: DataChange) => void loadSettings().then(send)),
   orca.storage.onDidChange(({ key }: DataChange) => void (key === storageKey(Date.now()) && loadToday().then(send)))
 ]

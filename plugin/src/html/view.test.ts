@@ -3,6 +3,7 @@ import { assert, test } from 'orca/testing'
 import { DEFAULT_CONFIG, type Config } from '../config'
 import { keyHints } from '../keys'
 import type { PanelLine, PanelRow } from '../protocol'
+import type { FormLogRecord } from '../formlog'
 import type { Action } from './actions'
 import { initialState, reduce, type Msg, type PanelState } from './state'
 import { PANEL_CSS } from './style'
@@ -393,11 +394,71 @@ test('layout: top by default draws the bar first with no mirror class; bottom ke
   assert.ok(hasClass('na-root--bottom')(mirrored))
   const kids = mirrored.children.filter((c): c is El => typeof c !== 'string')
   assert.equal(kids[0]?.tag, 'header')
-  assert.equal(kids[1]?.props['data-section'], 'needs')
+  assert.equal(kids[1]?.tag, 'nav')
+  assert.equal(kids[2]?.props['data-section'], 'needs')
   assert.equal(kids.at(-1)?.props['data-section'], 'more')
   assert.ok(PANEL_CSS.includes('.na-root--bottom { flex-direction: column-reverse; height: 100vh; overflow-y: auto;'))
   assert.ok(PANEL_CSS.includes('.na-root--bottom > .na-bar { position: sticky; bottom: 0;'))
   assert.ok(PANEL_CSS.includes('.na-root--bottom .na-list { flex-direction: column-reverse; }'))
   assert.ok(PANEL_CSS.includes('.na-root--bottom .na-body { order: -1;'))
   assert.ok(PANEL_CSS.includes('.na-root--bottom .na-card { top: auto; bottom: 100%;'))
+})
+
+const decision = (ts: number, kind: FormLogRecord['decision'], extra: Partial<FormLogRecord> = {}): FormLogRecord => ({
+  ts,
+  workspace: 'PROJ-7',
+  agent: 'claude',
+  terminal: 'term_7',
+  tool_use_id: `call-${ts}`,
+  questions: [{ header: 'Model', text: 'Which model should run the review?', options: ['Opus (Recommended)', 'Sonnet'], pick: kind === 'answered' ? 'Opus (Recommended)' : null }],
+  decision: kind,
+  why: kind === 'answered' ? 'form closed' : 'deny word: push',
+  waitedMs: 300_000,
+  path: 'cancel-message',
+  ...extra
+})
+const decisionsMsg = (entries: FormLogRecord[], enabled = true): Msg => ({ type: 'decisions', decisions: { enabled, path: '~/.orca-next-agent/auto-form.jsonl', entries } })
+
+test('tabs: Queue and Decisions under the bar, Queue on at open; a press switches', () => {
+  const { tree, sent } = draw([])
+  const tabs = findAll(tree, (el) => el.props.role === 'tab')
+  assert.deepEqual(tabs.map((t) => [textOf(t), t.props['aria-selected']]), [['Queue', 'true'], ['Decisions', 'false']])
+  press(tabs[1] as El)
+  assert.deepEqual(sent, [{ type: 'tab', tab: 'decisions' }])
+  assert.equal(findAll(tree, (el) => el.props['data-section'] === 'needs').length, 1)
+})
+
+test('Decisions: newest first with time, who, agent, decision, dry run and the picks or why; chips filter; a press opens one in full', () => {
+  const entries = [decision(3 * MIN, 'answered'), decision(2 * MIN, 'left-for-mike', { dryRun: true, questions: [{ header: 'Ship', text: 'Push now?', options: ['Yes (Recommended)', 'No'], pick: 'Yes (Recommended)' }] }), decision(MIN, 'cancelled-pending')]
+  const { tree, sent } = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries)])
+  assert.equal(findAll(tree, (el) => el.props['data-section'] === 'needs').length, 0)
+  const items = findAll(tree, hasClass('na-dec'))
+  assert.equal(items.length, 3)
+  const first = textOf(items[0] as El)
+  assert.ok(first.includes('PROJ-7') && first.includes('claude') && first.includes('answered') && first.includes('Model: Opus (Recommended)'), first)
+  const second = textOf(items[1] as El)
+  assert.ok(second.includes('dry run') && second.includes('left for Mike') && second.includes('Ship: Yes (Recommended)') && second.includes('deny word: push'), second)
+  assert.ok(textOf(items[2] as El).includes('cancelled'))
+  const chips = findAll(tree, hasClass('na-chip'))
+  assert.deepEqual(chips.map((c) => textOf(c)), ['All 3', 'Answered 1', 'Left 1', 'Cancelled 1'])
+  press(chips[2] as El)
+  press(one(items[0] as El, hasClass('na-dec-head')))
+  assert.equal(sent[0]?.type, 'decision-filter')
+  assert.equal(sent[1]?.type, 'toggle-decision')
+  const left = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries), { type: 'decision-filter', filter: 'left' }]).tree
+  assert.equal(findAll(left, hasClass('na-dec')).length, 1)
+  const key = sent[1]?.type === 'toggle-decision' ? sent[1].key : ''
+  const opened = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries), { type: 'toggle-decision', key }]).tree
+  const body = one(opened, hasClass('na-dec-body'))
+  assert.ok(textOf(body).includes('Which model should run the review?'))
+  assert.deepEqual(findAll(body, (el) => el.tag === 'li').map((li) => [textOf(li), li.props.class]), [['Opus (Recommended)', 'is-pick'], ['Sonnet', '']])
+})
+
+test('Decisions: empty and off states point at the Decision log setting', () => {
+  const empty = textOf(draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg([])]).tree)
+  assert.ok(empty.includes('No auto-form decisions yet') && empty.includes('Decision log setting'), empty)
+  const off = textOf(draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg([], false)]).tree)
+  assert.ok(off.includes('The decision log is off') && off.includes('Decision log setting'), off)
+  const loading = draw([{ type: 'tab', tab: 'decisions' }]).tree
+  assert.equal(findAll(loading, byLabel('Loading decisions')).length, 1)
 })

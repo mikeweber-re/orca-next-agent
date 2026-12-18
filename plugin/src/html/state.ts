@@ -10,12 +10,18 @@ import type { KeyHints } from '../keys'
 import { NO_PANES, type PaneLists } from '../panes'
 import type { PanelLine, PanelSection, StalledRow, TypePreviewRow } from '../protocol'
 import type { DayStats } from '../stats'
+import type { DecisionsPayload } from '../decisions'
+import type { DecisionFilter } from './decisions'
 import type { ThemeUi } from './themes'
 import { applyEdit, changeCount, draftFrom, moveRow, type TypeEdit, type TypesDraft } from './types-draft'
 
 /** The folding sections under the line. Each starts closed every time the panel opens. */
 export const SECTIONS = ['working', 'idle', 'snoozed', 'resolved', 'more'] as const
 export type Section = (typeof SECTIONS)[number]
+
+/** The tabs under the bar, in order. Queue is the line; each panel starts on it. */
+export const TABS = ['queue', 'decisions'] as const
+export type Tab = (typeof TABS)[number]
 
 export type PanelState = {
   /** null until the worker first answers. */
@@ -51,6 +57,13 @@ export type PanelState = {
   readonly sections: readonly Section[]
   /** The queue, or the settings view behind the gear. */
   readonly view: 'queue' | 'settings'
+  /** The tab under the bar; kept while the panel is open, Queue each time it opens. */
+  readonly tab: Tab
+  /** The auto-form decision log's tail (worker `decisions.get`); null until it answers. */
+  readonly decisions: DecisionsPayload | null
+  readonly decisionFilter: DecisionFilter
+  /** The decision entry shown in full (src/html/decisions.ts `decisionKey`). */
+  readonly decisionOpen: string | null
   /** The plugin's Orca settings (`orca.settings.get()`); empty until read. */
   readonly orcaSettings: Readonly<Record<string, unknown>>
   /** Open groups in the settings view (and `<group>:advanced` folds); kept for the session. */
@@ -124,6 +137,10 @@ export const initialState = (now: number): PanelState => ({
   drafts: {},
   sections: [],
   view: 'queue',
+  tab: 'queue',
+  decisions: null,
+  decisionFilter: 'all',
+  decisionOpen: null,
   orcaSettings: {},
   groups: [],
   search: '',
@@ -166,6 +183,10 @@ export type Msg =
   | { readonly type: 'draft'; readonly key: string; readonly text: string }
   | { readonly type: 'toggle-section'; readonly section: Section }
   | { readonly type: 'flip'; readonly key: string | null }
+  | { readonly type: 'tab'; readonly tab: Tab }
+  | { readonly type: 'decisions'; readonly decisions: DecisionsPayload }
+  | { readonly type: 'decision-filter'; readonly filter: DecisionFilter }
+  | { readonly type: 'toggle-decision'; readonly key: string }
   /** `force`: leave even with an unsaved session types draft (else the grid asks first). */
   | { readonly type: 'view'; readonly view: 'queue' | 'settings'; readonly force?: true }
   | { readonly type: 'settings'; readonly values: Readonly<Record<string, unknown>> }
@@ -260,6 +281,14 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, sections: toggle(state.sections, msg.section) }
     case 'flip':
       return state.flipUp === msg.key ? state : { ...state, flipUp: msg.key }
+    case 'tab':
+      return { ...state, tab: msg.tab }
+    case 'decisions':
+      return { ...state, decisions: msg.decisions }
+    case 'decision-filter':
+      return { ...state, decisionFilter: msg.filter }
+    case 'toggle-decision':
+      return { ...state, decisionOpen: state.decisionOpen === msg.key ? null : msg.key }
     case 'view':
       if (msg.view === 'queue' && state.view === 'settings' && !msg.force && typesDirty(state) > 0) return { ...state, typesConfirm: { kind: 'leave' } }
       if (msg.view === 'queue' && state.view === 'settings' && !msg.force && buttonsDirty(state) > 0) return { ...state, btnConfirm: { kind: 'leave' } }
@@ -302,10 +331,11 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
     case 'file':
       return { ...state, file: msg.file }
     case 'focus-section':
-      // Back to the queue, with that section open (needs never folds), and lit until `flash-done`.
+      // Back to the queue tab, with that section open (needs never folds), and lit until `flash-done`.
       return {
         ...state,
         view: 'queue',
+        tab: 'queue',
         search: '',
         edits: {},
         saved: [],

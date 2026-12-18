@@ -2,12 +2,13 @@
 // `~/.orca-next-agent/auto-form.jsonl` by default (`autoForm.log` in config.json), so the decisions
 // can be read and queried later. On by default; the first time auto-form is turned on the worker
 // says so once (src/worker.ts).
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { Question } from './autoform'
 import { CONFIG_DIR_NAME } from './config-files'
+import { wholeLines } from './decisions'
 
 export const DEFAULT_FORM_LOG_PATH = `~/${CONFIG_DIR_NAME}/auto-form.jsonl`
 
@@ -68,8 +69,35 @@ export const rawQuestions = (input: unknown): FormLogQuestion[] => {
 export const expandHome = (path: string, home: string = homedir()): string =>
   path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path
 
-/** Writes one record to the file at `path`; answers the error text, or null. Never throws. */
-export type FormLogWriter = { readonly describe: string; append: (path: string, record: FormLogRecord) => string | null }
+/**
+ * Writes one record to the file at `path` (answers the error text, or null; never throws), and reads
+ * the whole lines in the file's last `FORM_LOG_TAIL_BYTES` for the Decisions tab (null: no file).
+ */
+export type FormLogWriter = {
+  readonly describe: string
+  append: (path: string, record: FormLogRecord) => string | null
+  read: (path: string) => string | null
+}
+
+/** How much of the log's end the Decisions tab reads; enough for a few hundred decisions. */
+export const FORM_LOG_TAIL_BYTES = 1_000_000
+
+/** The whole lines in the last `maxBytes` of a file, or null when it cannot be read. Never throws. */
+export const readTail = (file: string, maxBytes: number = FORM_LOG_TAIL_BYTES): string | null => {
+  let fd: number | null = null
+  try {
+    fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    const start = Math.max(0, size - maxBytes)
+    const buffer = Buffer.alloc(size - start)
+    const got = readSync(fd, buffer, 0, buffer.length, start)
+    return wholeLines(buffer.subarray(0, got).toString('utf8'), start === 0)
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) closeSync(fd)
+  }
+}
 
 const sizeOf = (path: string): number => {
   try {
@@ -91,13 +119,21 @@ export const nodeFormLog = (home: string = homedir()): FormLogWriter => ({
     } catch (error) {
       return error instanceof Error ? error.message : String(error)
     }
-  }
+  },
+  read: (path) => readTail(expandHome(path, home))
 })
 
 /** An in-memory log for tests. */
 export const memoryFormLog = () => {
   const lines: { path: string; record: FormLogRecord }[] = []
-  const log: FormLogWriter = { describe: 'memory', append: (path, record) => (lines.push({ path, record }), null) }
+  const log: FormLogWriter = {
+    describe: 'memory',
+    append: (path, record) => (lines.push({ path, record }), null),
+    read: (path) => {
+      const mine = lines.filter((l) => l.path === path)
+      return mine.length === 0 ? null : mine.map((l) => `${JSON.stringify(l.record)}\n`).join('')
+    }
+  }
   return { log, lines, records: () => lines.map((l) => l.record) }
 }
 

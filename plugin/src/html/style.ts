@@ -498,6 +498,47 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-bkey.is-rec { border-color: var(--na-red); }
 .na-btext { width: 100%; min-height: 44px; resize: vertical; font: 11px var(--na-mono); }
 
+/* Tabs under the bar: Queue, Decisions. One line, equal widths, the open one raised. */
+.na-tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--na-radius); background: var(--na-surface); border: 1px solid var(--na-line); }
+.na-tab {
+  flex: 1 1 0; min-width: 0; padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--na-muted);
+  font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.na-tab:hover { color: var(--na-text); }
+.na-tab.is-on { background: var(--na-raise); color: var(--na-text); box-shadow: inset 0 -2px 0 var(--na-accent); }
+
+/* Decisions tab: filter chips, then one entry per logged form, newest first. */
+.na-decisions { display: flex; flex-direction: column; gap: 6px; }
+.na-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.na-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--na-line); background: transparent; color: var(--na-muted);
+}
+.na-chip .na-count { font-size: 10px; opacity: 0.8; }
+.na-chip.is-on { border-color: var(--na-accent); color: var(--na-accent); }
+.na-decs { gap: 4px; }
+.na-dec { display: flex; flex-direction: column; border-radius: var(--na-radius); background: var(--na-surface); border: 1px solid var(--na-line); }
+.na-dec.is-open { background: var(--na-raise); }
+.na-dec-head { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 5px 8px; border: 0; background: none; text-align: left; min-width: 0; }
+.na-dec-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; align-items: center; column-gap: 6px; white-space: nowrap; min-width: 0; }
+.na-dec-line:not(:has(.na-dec-dry)) { grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+.na-dec-time { font-variant-numeric: tabular-nums; color: var(--na-muted); }
+.na-dec-what { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--na-muted); }
+.na-dec--answered .na-dec-what { color: var(--na-green); }
+.na-dec--left-for-mike .na-dec-what { color: var(--na-amber); }
+.na-dec-dry { font-size: 10px; padding: 0 5px; border-radius: 999px; border: 1px dashed var(--na-line-strong); color: var(--na-muted); }
+.na-dec-q, .na-dec-why { font: 10.5px/1.4 var(--na-mono); color: var(--na-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding-left: 2px; }
+.na-dec-why { font-family: inherit; font-style: italic; }
+.na-dec-why.is-full { white-space: normal; overflow-wrap: anywhere; }
+.na-dec-body { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
+.na-dec-text { overflow-wrap: anywhere; }
+.na-dec-opts { display: flex; flex-direction: column; gap: 2px; }
+.na-dec-opts li { display: flex; align-items: center; gap: 6px; color: var(--na-muted); }
+.na-dec-opts li.is-pick { color: var(--na-text); font-weight: 600; }
+.na-dec-opts li.is-pick .na-icon { color: var(--na-green); }
+.na-dec-bullet { width: 12px; flex: none; }
+.na-empty-box { display: flex; flex-direction: column; gap: 2px; }
+
 /* Bottom layout (panel.layout "bottom"): the same DOM, mirrored. The root is a full-height scroller
    whose start is its bottom, so the bar stays pinned there and the list grows upward from it: the
    bar's rows, sections, groups and lists all run bottom to top, Needs you (its next agent first) sits
@@ -515,6 +556,7 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-root--bottom .na-item { display: flex; flex-direction: column; }
 .na-root--bottom .na-body { order: -1; padding: 8px 8px 2px 19px; }
 .na-root--bottom .na-card { top: auto; bottom: 100%; margin: 0 0 2px; }
+.na-root--bottom .na-dec-body { order: -1; padding: 8px 8px 0; }
 .na-root--bottom .na-item.is-flip .na-card { top: 100%; bottom: auto; margin: 2px 0 0; }
 
 /* accentUsage "full": the accent also on brand text, waiting states, borders and hovers. */

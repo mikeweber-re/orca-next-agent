@@ -62,3 +62,14 @@ test('a status bar click (focus-section) leaves settings, opens that section, an
   assert.deepEqual(reduce(initialState(0), { type: 'focus-section', section: 'needs' }).sections, [])
   assert.equal(reduce(again, { type: 'flash-done' }).flash, null)
 })
+
+test('tabs: Queue at open, kept while the panel is open (settings and back included); a status bar click goes back to Queue', () => {
+  const s0 = initialState(0)
+  assert.equal(s0.tab, 'queue')
+  const s1 = reduce(s0, { type: 'tab', tab: 'decisions' })
+  assert.equal(reduce(reduce(s1, { type: 'view', view: 'settings' }), { type: 'view', view: 'queue' }).tab, 'decisions')
+  assert.equal(reduce(s1, { type: 'focus-section', section: 'working' }).tab, 'queue')
+  const s2 = reduce(reduce(s1, { type: 'decision-filter', filter: 'left' }), { type: 'toggle-decision', key: 'k' })
+  assert.deepEqual([s2.decisionFilter, s2.decisionOpen], ['left', 'k'])
+  assert.equal(reduce(s2, { type: 'toggle-decision', key: 'k' }).decisionOpen, null)
+})

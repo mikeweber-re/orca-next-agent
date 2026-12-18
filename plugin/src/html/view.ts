@@ -25,7 +25,21 @@ import {
   type HoldIcon,
   type ResolvedEntry
 } from './model'
-import { openKey, type Msg, type PanelState, type Section } from './state'
+import { openKey, type Msg, type PanelState, type Section, type Tab } from './state'
+import type { FormLogRecord } from '../formlog'
+import {
+  clockTime,
+  DECISION_FILTERS,
+  DECISION_LABEL,
+  decisionKey,
+  decisionTitle,
+  FILTER_LABEL,
+  filterCounts,
+  filterDecisions,
+  questionLine,
+  whyLine,
+  type DecisionFilter
+} from './decisions'
 import { SettingsView } from './settings-view'
 import { ArrowRow, ButtonGrid, TargetLine } from './grid-view'
 import type { ButtonTarget } from '../focus'
@@ -474,6 +488,96 @@ const More = ({ state, on }: { state: PanelState; on: On }): VNode => html`
   </div>
 `
 
+// --- Tabs: Queue, Decisions ---
+
+const TAB_LABEL: Readonly<Record<Tab, string>> = { queue: 'Queue', decisions: 'Decisions' }
+
+/** The tabs under the bar (just above it in the bottom layout). */
+const Tabs = ({ tab, on }: { tab: Tab; on: On }): VNode => html`
+  <nav class="na-tabs" role="tablist" aria-label="Panel tabs">
+    ${(Object.keys(TAB_LABEL) as Tab[]).map(
+      (id) => html`<button
+        key=${id}
+        class=${`na-tab${id === tab ? ' is-on' : ''}`}
+        role="tab"
+        aria-selected=${id === tab ? 'true' : 'false'}
+        onClick=${() => on.msg({ type: 'tab', tab: id })}
+      >${TAB_LABEL[id]}</button>`
+    )}
+  </nav>
+`
+
+// --- Decisions: the auto-form decision log ---
+
+const DecisionEntry = ({ entry, open, now, on }: { entry: FormLogRecord; open: boolean; now: number; on: On }): VNode => {
+  const key = decisionKey(entry)
+  const title = decisionTitle(entry)
+  const why = whyLine(entry)
+  const toggle = (): void => on.msg({ type: 'toggle-decision', key })
+  return html`<li key=${key} class=${`na-dec na-dec--${entry.decision}${open ? ' is-open' : ''}`}>
+    <button class="na-dec-head" aria-expanded=${open ? 'true' : 'false'} aria-label=${`${title}, ${DECISION_LABEL[entry.decision]}${entry.dryRun ? ', dry run' : ''}, ${clockTime(entry.ts)}`} onClick=${toggle}>
+      <span class="na-dec-line">
+        <span class="na-dec-time" title=${new Date(entry.ts).toLocaleString()}>${clockTime(entry.ts)}</span>
+        <span class="na-title" title=${title}>${title}</span>
+        <span class="na-meta">${entry.agent}</span>
+        ${entry.dryRun && html`<span class="na-dec-dry" title="autoForm.dryRun was on: nothing was answered">dry run</span>`}
+        <span class="na-dec-what">${DECISION_LABEL[entry.decision]}</span>
+        <span class="na-age">${ago(now - entry.ts)}</span>
+      </span>
+      ${!open && entry.questions.map((q, i) => html`<span key=${i} class="na-dec-q" title=${questionLine(q)}>${questionLine(q)}</span>`)}
+      ${!open && why !== null && html`<span class="na-dec-why" title=${why}>${why}</span>`}
+    </button>
+    ${open &&
+    html`<div class="na-dec-body">
+      ${why !== null && html`<p class="na-dec-why is-full">${why}</p>`}
+      ${entry.questions.map(
+        (q, i) => html`<div key=${i} class="na-dec-full">
+          <div class="na-card-label">${q.header || 'Question'}</div>
+          <p class="na-dec-text">${q.text}</p>
+          <ul class="na-dec-opts">
+            ${q.options.map((o, j) => html`<li key=${j} class=${o === q.pick ? 'is-pick' : ''}>${o === q.pick ? icon('check') : html`<span class="na-dec-bullet" aria-hidden="true"></span>`}<span>${o}</span></li>`)}
+          </ul>
+        </div>`
+      )}
+      <p class="na-muted">${[entry.workspace, entry.terminal, `waited ${formatDuration(entry.waitedMs)}`, entry.path].filter(Boolean).join(' · ')}</p>
+    </div>`}
+  </li>`
+}
+
+/** The Decisions tab: the auto-form log, newest first, with filter chips; a press shows an entry in full. */
+const Decisions = ({ state, on }: { state: PanelState; on: On }): VNode => {
+  const payload = state.decisions
+  const entries = payload?.entries ?? []
+  const counts = filterCounts(entries)
+  const shown = filterDecisions(entries, state.decisionFilter)
+  const hint = 'Controlled by the Decision log setting (Settings > Auto-form).'
+  const body =
+    payload === null
+      ? html`<div class="na-skeleton" aria-label="Loading decisions"><span></span><span></span></div>`
+      : entries.length === 0
+        ? html`<div class="na-empty-box">
+            <p class="na-empty">${payload.enabled ? 'No auto-form decisions yet' : 'The decision log is off'}</p>
+            <p class="na-muted">${hint}</p>
+          </div>`
+        : shown.length === 0
+          ? html`<p class="na-empty">None match this filter</p>`
+          : html`<ul class="na-list na-decs" aria-label="Auto-form decisions">${shown.map((entry) => DecisionEntry({ entry, open: state.decisionOpen === decisionKey(entry), now: state.now, on }))}</ul>`
+  return html`<section class="na-section na-decisions" aria-label="Decisions">
+    <div class="na-chips" role="group" aria-label="Filter decisions">
+      ${DECISION_FILTERS.map(
+        (id: DecisionFilter) => html`<button
+          key=${id}
+          class=${`na-chip${id === state.decisionFilter ? ' is-on' : ''}`}
+          aria-pressed=${id === state.decisionFilter ? 'true' : 'false'}
+          onClick=${() => on.msg({ type: 'decision-filter', filter: id })}
+        >${FILTER_LABEL[id]}<span class="na-count">${counts[id]}</span></button>`
+      )}
+    </div>
+    ${payload !== null && entries.length > 0 && !payload.enabled && html`<p class="na-muted">The decision log is off; these are older lines. ${hint}</p>`}
+    ${body}
+  </section>`
+}
+
 /** The whole panel. */
 export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const { config, line, panes, now, sections } = state
@@ -494,13 +598,18 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   // The bottom layout keeps this DOM order and mirrors it with CSS (src/html/style.ts, `.na-root--bottom`).
   return html`<div class=${config.panel.layout === 'bottom' ? 'na-root na-root--bottom' : 'na-root'}>
     ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
+    ${Tabs({ tab: state.tab, on })}
     ${Note({ note: state.note, on })}
-    ${Stalled({ lost: state.stalled, now, on })}
-    ${Line({ state, on })}
-    ${fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, now, on, empty: 'Nobody working' }))}
-    ${fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, now, on, empty: 'Nobody idle' }))}
-    ${snoozed.length > 0 && fold('snoozed', 'Snoozed', snoozed.length, () => SnoozedList({ rows: snoozed, now, on }))}
-    ${resolved.length > 0 && fold('resolved', 'Resolved', resolved.length, () => ResolvedList({ entries: resolved, now }))}
-    ${fold('more', 'More', undefined, () => More({ state, on }))}
+    ${state.tab === 'decisions'
+      ? Decisions({ state, on })
+      : [
+          Stalled({ lost: state.stalled, now, on }),
+          Line({ state, on }),
+          fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, now, on, empty: 'Nobody working' })),
+          fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, now, on, empty: 'Nobody idle' })),
+          snoozed.length > 0 && fold('snoozed', 'Snoozed', snoozed.length, () => SnoozedList({ rows: snoozed, now, on })),
+          resolved.length > 0 && fold('resolved', 'Resolved', resolved.length, () => ResolvedList({ entries: resolved, now })),
+          fold('more', 'More', undefined, () => More({ state, on }))
+        ]}
   </div>`
 }

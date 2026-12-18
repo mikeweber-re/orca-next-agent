@@ -54,6 +54,7 @@ list, top to bottom:
   disabled before your first jump, when the pane is on a paired host, or once its terminal closed.
   `panel.show.enter` false hides it and Jump to next takes the whole row. Narrow sidebars drop the badge.
 - Under them (since 0.9.12): the arrow row, the target line and your own button grid.
+- Tabs (since 0.9.18): Queue (everything below) and Decisions (see Decisions tab).
 - A warning box when the last action did not work, with Dismiss.
 - A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
 - Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker
@@ -85,7 +86,7 @@ mirror of the same panel:
 
 - The bar is pinned at the bottom and its rows run upward: brand and gear at the very bottom, then
   the badge and switches, Jump to next and Enter, the arrow row, the target line and the grid.
-- The warning and Stalled boxes sit just above the bar, then Needs you with its header next to them
+- The tabs sit just above the bar (since 0.9.18), then the warning and Stalled boxes, then Needs you with its header next to them
   and the next agent to jump to as the row nearest the bar. The folded sections follow upward, More
   at the top.
 - Open cards, folded sections and hover cards open upward, away from the bar (a hover card near the
@@ -94,6 +95,27 @@ mirror of the same panel:
 
 The panel draws the same markup in both layouts; `.na-root--bottom` in `src/html/style.ts` turns it
 around with `column-reverse` and `order`. The settings view keeps its usual layout.
+
+### Decisions tab (since 0.9.18)
+
+The Decisions tab lists the auto-form decision log (`autoForm.log.path`, by default
+`~/.orca-next-agent/auto-form.jsonl`), newest first. Chips filter it: All, Answered, Left (left for
+Mike, dry runs included) and Cancelled, each with its count. Each entry shows the time, the
+workspace (or the agent when the log has none) and the agent, the decision, a "dry run" mark when
+`autoForm.dryRun` was on, then one line per question (`header: pick`, or the header alone when
+nothing was picked) and, unless it was answered, why. Click an entry to see each question in full
+with its options, the pick marked, and the wait, terminal and path.
+
+When the log is empty or off, the tab says so and points at the Decision log setting (Settings >
+Auto-form). Turning the log off keeps showing the lines already written, with a note. The tab you
+pick stays for as long as the panel is open; each open starts on Queue, and a Working or Idle
+status bar click goes back to Queue.
+
+The worker reads the file, not a copy in memory: `decisions.get` (with an optional `limit`, 100 by
+default, at most 500) reads the whole lines in the file's last 1 MB, skips lines it cannot read,
+and reads the rotated `.1` file only when the current one holds fewer than the limit. After each
+line it writes, and after each config.json change, it posts `decisions.changed` with the same
+answer. Pure parts: `src/decisions.ts` (parse and tail), `src/html/decisions.ts` (filters and lines).
 
 ### Settings view (since 0.9.0)
 

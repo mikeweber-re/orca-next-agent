@@ -4,6 +4,7 @@ import type { Config, ConfigPatch } from './config'
 import type { EnterState } from './enter'
 import type { ButtonTarget } from './focus'
 import type { ArrowKey } from './buttons'
+import type { DecisionsPayload } from './decisions'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
@@ -180,6 +181,12 @@ declare module 'orca' {
      * Idle clicks show the sidebar only while no panel reports visible, since Orca's toggle hides it.
      */
     'panel.visible': { input: { visible: boolean }; output: { ok: true } }
+    /**
+     * The Decisions tab: the newest `limit` lines of the auto-form decision log (default 100, at most
+     * 500), newest first, read from the file's tail; bad lines are skipped, and the rotated `.1` file
+     * is read only when the current one holds fewer (src/decisions.ts).
+     */
+    'decisions.get': { input: { limit?: number }; output: DecisionsPayload }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
@@ -200,5 +207,7 @@ declare module 'orca' {
     'buttons.changed': ButtonTarget
     /** Posted to every open panel when the Working or Idle status bar item is clicked: open or scroll to that section. */
     'panel.focusSection': { section: PanelSection }
+    /** Posted to every open panel after the worker writes a decision log line, and when config.json changes (the log may have moved or turned off). */
+    'decisions.changed': DecisionsPayload
   }
 }
