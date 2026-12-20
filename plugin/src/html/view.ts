@@ -1,5 +1,6 @@
 // The HTML panel's components. Each is a plain function of its props (no hooks, no DOM), so node
 // tests expand them (src/html/testing.ts). src/html/panel.ts renders `Panel` and wires the handlers.
+import type { UpdateState } from '../update'
 import { GROUP_BY, type Config } from '../config'
 import { enterTitle, type EnterState } from '../enter'
 import type { FeedItem } from '../feed'
@@ -75,6 +76,7 @@ type KeyEvent = InputEvent & { readonly key: string; readonly isComposing?: bool
 // --- Top bar, note, stalled ---
 
 type TopBarProps = {
+  readonly update: UpdateState | null
   readonly count: number | null
   readonly auto: boolean
   /** Idle pickup (`autoJumpWhenIdle`) and auto-form (`autoForm`), the Orca settings beside Auto. */
@@ -94,12 +96,13 @@ type TopBarProps = {
  * alone, full width, when `panel.show.enter` is off). Under them the arrow row, the target line and the grid,
  * each switched by `panel.show`.
  */
-const TopBar = ({ count, auto, idle, form, enter, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
+const TopBar = ({ update, count, auto, idle, form, enter, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
   const grid = show.buttons && buttons.length > 0
   return html`
   <header class="na-bar na-bar--stack">
     <div class="na-bar-row na-bar-title">
       <span class="na-brand">Orca Next Agent</span>
+      ${UpdateButton({ update, on })}
       ${Gear({ on })}
     </div>
     <div class="na-bar-row na-bar-controls">
@@ -152,6 +155,33 @@ const Switch = ({ on, label, name, tip, dim, press }: SwitchProps): VNode =>
     title=${tip}
     onClick=${press}
   ><span class="na-switch-knob" aria-hidden="true"></span>${label}</button>`
+
+/**
+ * Shown only when origin/main is newer (or an update is under way or failed). `available`: pressing
+ * fast-forwards the folder. `manual`: the new version needs approval, so pressing says how instead.
+ */
+export const updateLabel = (update: UpdateState | null): { readonly text: string; readonly tip: string; readonly busy: boolean } | null => {
+  if (!update) return null
+  switch (update.kind) {
+    case 'available':
+      return { text: `Update ${update.latest}`, tip: `Update Next Agent from ${update.current} to ${update.latest} (git fast-forward; the plugin restarts)`, busy: false }
+    case 'manual':
+      return { text: `${update.latest} available`, tip: `${update.latest} changes ${update.changes.join(', ')}: update from a terminal and approve the new grants`, busy: false }
+    case 'updating':
+      return { text: `Updating to ${update.latest}…`, tip: 'Waiting for Orca to restart the plugin', busy: true }
+    case 'failed':
+      return { text: 'Update failed', tip: `${update.why}. Press to try again.`, busy: false }
+    default:
+      return null
+  }
+}
+
+const UpdateButton = ({ update, on }: { update: UpdateState | null; on: On }): VNode | null => {
+  const label = updateLabel(update)
+  return label
+    ? html`<button class=${`na-update${update?.kind === 'available' ? ' is-ready' : ''}`} disabled=${label.busy} title=${label.tip} aria-label=${label.tip} onClick=${() => on.act({ kind: 'update' })}>${label.text}</button>`
+    : null
+}
 
 const Gear = ({ on }: { on: On }): VNode =>
   html`<button class="na-icon-btn na-gear" aria-label="Settings" title="Settings" onClick=${() => on.msg({ type: 'view', view: 'settings' })}>${icon('gear')}</button>`
@@ -637,7 +667,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
     Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   // The bottom layout keeps this DOM order and mirrors it with CSS (src/html/style.ts, `.na-root--bottom`).
   return html`<div class=${config.panel.layout === 'bottom' ? 'na-root na-root--bottom' : 'na-root'}>
-    ${TopBar({ count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
+    ${TopBar({ update: state.update, count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
     ${Tabs({ tab: state.tab, on })}
     ${state.tab === 'queue' && config.panel.show.ticker && Ticker({ state, on })}
     ${Note({ note: state.note, on })}

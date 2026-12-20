@@ -1,5 +1,6 @@
 // The HTML panel's state and how each message changes it. Pure: src/html/panel.ts holds the state in
 // a reducer and feeds it the worker's posts, the person's presses and a clock tick.
+import type { UpdateState } from '../update'
 import { DEFAULT_CONFIG, type Config } from '../config'
 import { NO_TARGET, type EnterState } from '../enter'
 import { clampPage, flipPage } from '../buttons'
@@ -26,6 +27,8 @@ export const TABS = ['queue', 'decisions', 'events'] as const
 export type Tab = (typeof TABS)[number]
 
 export type PanelState = {
+  /** Whether origin/main has a newer version (src/update.ts); null until the worker answers. */
+  readonly update: UpdateState | null
   /** null until the worker first answers. */
   readonly line: PanelLine | null
   readonly panes: PaneLists
@@ -126,6 +129,7 @@ export const TYPES_FIELD = 'categories'
 export type FieldEdit = { readonly raw: string; readonly error: string | null }
 
 export const initialState = (now: number): PanelState => ({
+  update: null,
   line: null,
   panes: NO_PANES,
   stalled: [],
@@ -172,6 +176,7 @@ export const initialState = (now: number): PanelState => ({
 })
 
 export type Msg =
+  | { readonly type: 'update'; readonly update: UpdateState }
   | { readonly type: 'line'; readonly line: PanelLine }
   | { readonly type: 'panes'; readonly panes: PaneLists }
   | { readonly type: 'stalled'; readonly stalled: readonly StalledRow[] }
@@ -299,6 +304,8 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, decisionFilter: msg.filter }
     case 'toggle-decision':
       return { ...state, decisionOpen: state.decisionOpen === msg.key ? null : msg.key }
+    case 'update':
+      return { ...state, update: msg.update }
     case 'events':
       return { ...state, events: mergeEvents(state.events ?? [], msg.events), liveFrom: state.liveFrom ?? lastId(msg.events) }
     case 'event-added':

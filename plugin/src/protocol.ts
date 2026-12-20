@@ -10,6 +10,7 @@ import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
 import type { PermissionRow } from './settings-schema'
+import type { UpdateState } from './update'
 
 /** One agent in line, as the panel draws it. */
 export type PanelRow = {
@@ -190,6 +191,12 @@ declare module 'orca' {
     'decisions.get': { input: { limit?: number }; output: DecisionsPayload }
     /** The live event feed (src/events.ts): the worker's ring of recent events, newest first, at most EVENTS_CAP. */
     'events.get': { output: { events: readonly PanelEvent[] } }
+    /** Whether origin/main has a newer version, as the last check found (src/update.ts). */
+    'update.get': { output: UpdateState }
+    /** Checks origin/main now; answers the new state. */
+    'update.check': { output: UpdateState }
+    /** The Update button: fast-forwards the folder when the check allows it; Orca then restarts the worker. */
+    'update.apply': { output: { ok: boolean; message: string } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */
@@ -214,5 +221,7 @@ declare module 'orca' {
     'decisions.changed': DecisionsPayload
     /** Posted to every open panel for each new event in the live feed (a jump, a toggle, an auto-form decision, a rule, a resolved request). */
     'events.added': { event: PanelEvent }
+    /** Posted to every open panel when the update state changes. */
+    'update.changed': UpdateState
   }
 }

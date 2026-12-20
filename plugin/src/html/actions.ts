@@ -36,6 +36,8 @@ export type Action =
   | { readonly kind: 'open-file'; readonly file: PanelFile }
   /** Who lands where under a session types draft (worker `categories.preview`); writes nothing. */
   | { readonly kind: 'types-preview'; readonly categories: readonly unknown[]; readonly categoryDefaults: Controls }
+  /** The Update button: the worker fast-forwards the plugin folder, or says why not. */
+  | { readonly kind: 'update' }
 
 export type Bridge = {
   readonly request: PluginBridgeApi['request']
@@ -116,6 +118,9 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
     case 'types-preview': {
       const { panes } = await request('categories.preview', { categories: [...action.categories], categoryDefaults: action.categoryDefaults })
       return [{ type: 'cat-preview', panes }]
+    }
+    case 'update': {
+      return [{ type: 'note', note: (await request('update.apply')).message }]
     }
     case 'open-file': {
       const answer = await request('files.open', { file: action.file })

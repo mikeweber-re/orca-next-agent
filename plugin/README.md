@@ -780,6 +780,25 @@ The gear's Theme section edits a draft; nothing changes until you press Apply.
 Pure parts: `src/html/themes.ts` (presets, matching, import and export, the draft); the view is
 `src/html/theme-editor.ts`, plugged in as `SECTION_BLOCKS.theme`.
 
+## Update button (since 0.9.21)
+
+The worker checks `origin/main` 15 s after it starts and every 30 min after that (`git fetch` in
+the plugin's own folder, found from `src/update.ts`'s path). When `orca-plugin.json` there has a
+newer version, you get one desktop notification and the header shows a button beside the gear:
+
+- **Update 0.9.x**: the new version asks for the same access, so pressing fast-forwards the folder to
+  the commit that was checked (`git merge --ff-only`) and runs `orca plugin dev reload`. Orca
+  restarts the worker on the new files, and its first check sends "Next Agent updated to 0.9.x".
+  It refuses when the folder isn't on `main` or has uncommitted changes.
+- **0.9.x available**: the new manifest adds capabilities or changes the execution level, commands,
+  keybindings, panels, status bar items, hooks or events. Those need a new approval, and after a
+  merge Orca would stop the plugin until someone approves it, so the button doesn't merge. Pressing
+  it says what changed. Update by hand: `git pull`, then `orca plugin enable local.next-agent` prints
+  the fingerprint to approve.
+
+Settings and description changes don't count as access changes. The check never passes
+`--approve`.
+
 ## Client config (since 0.5.0)
 
 `~/.orca-next-agent/config.json` (in your home folder, since 0.5.1) turns parts of the plugin on

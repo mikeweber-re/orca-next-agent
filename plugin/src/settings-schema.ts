@@ -397,9 +397,9 @@ export const CAPABILITY_GATES: readonly { readonly capability: string; readonly 
   { capability: 'workspace:read', what: 'Read workspace and project names', gates: [] },
   { capability: 'workspace:write', what: 'Open a workspace to jump to its agent', gates: [] },
   { capability: 'settings:own', what: 'Keep its own Orca settings', gates: [] },
-  { capability: 'notifications:show', what: 'Desktop notices for long waits', gates: ['config:notify.enabled'] },
+  { capability: 'notifications:show', what: 'Desktop notices for long waits and new versions', gates: ['config:notify.enabled'] },
   { capability: 'terminal:read', what: 'Read panes for previews and auto-form checks', gates: ['config:preview.enabled', 'orca:autoForm'] },
-  { capability: 'storage:own', what: 'Keep stats and the auto-form audit', gates: ['config:stats.enabled'] },
+  { capability: 'storage:own', what: 'Keep stats, the auto-form audit and a pending update', gates: ['config:stats.enabled'] },
   { capability: 'agent:launch', what: 'Resume an agent whose terminal closed', gates: ['config:resume.enabled'] },
   {
     capability: 'terminal:send',

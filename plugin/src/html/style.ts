@@ -57,6 +57,10 @@ p { margin: 0; }
 /* Top bar: one line; the brand drops out first when narrow. */
 .na-bar { display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
 .na-brand { font-weight: 700; letter-spacing: 0.12em; font-size: 10px; color: var(--na-text); text-transform: uppercase; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.na-update { flex: none; font-size: 10px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--na-line); background: transparent; color: var(--na-muted); cursor: pointer; }
+.na-update.is-ready { border-color: var(--na-accent); color: var(--na-accent); }
+.na-update:hover:not(:disabled) { background: var(--na-line); color: var(--na-text); }
+.na-update:disabled { cursor: default; opacity: 0.7; }
 .na-badge { flex: none; font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--na-line); color: var(--na-muted); }
 .na-badge--hot { border-color: var(--na-accent); color: var(--na-accent); }
 .na-next {

@@ -50,7 +50,8 @@ import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type Jump
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
-import { nodeOrcaCli, nodeOrcaLayouts, type OrcaCli, type OrcaLayouts } from './orcacli'
+import { nodeOrcaCli, nodeOrcaLayouts, orcaBin, type OrcaCli, type OrcaLayouts } from './orcacli'
+import { judge, nodeUpdater, PENDING_KEY, UPDATE_CHECK_MS, UPDATE_FIRST_MS, updateNotice, type Updater, type UpdateState } from './update'
 import { isArrowKey, pressPayload } from './buttons'
 import { keyBytes } from './keybytes'
 import { activePane, allTerminals, enterFromGate, gateState, type ButtonTarget, type FocusTarget } from './focus'
@@ -220,6 +221,10 @@ export type Deps = {
   keybindingsFile?: KeybindingsFile
   /** Hard-links a file into the focused workspace for the settings view's file buttons. Defaults to none (every open shows the path with Copy). */
   fileLinker?: FileLinker
+  /** git in the plugin's own folder, for the Update button (src/update.ts). Defaults to none (the state stays unknown). */
+  updater?: Updater
+  /** How often origin/main is checked (ms). Defaults to 0: never; the plugin passes UPDATE_CHECK_MS. */
+  updateCheckMs?: number
 }
 
 /** A form that passed every check: its picks and where it was asked. */
@@ -247,6 +252,8 @@ export const makeWorker = (deps: Deps): Worker => {
   const platform = deps.platform ?? process.platform
   const keybindingsFile = deps.keybindingsFile ?? memoryKeybindingsFile().file
   const fileLinker = deps.fileLinker ?? noFileLinker
+  const updater = deps.updater ?? null
+  const updateCheckMs = deps.updateCheckMs ?? 0
   /** The keys in use, from Orca's keybindings file over the manifest defaults; read at start and on every change. */
   let hints: KeyHints = keyHints(keyPlatform(platform))
   /** This machine's key names while the shortcuts work, else null: hints name keys only then. */
@@ -1561,6 +1568,9 @@ export const makeWorker = (deps: Deps): Worker => {
     })
     orca.panels.handle('decisions.get', (input) => decisionsPayload(decisionsLimit(input?.limit)))
     orca.panels.handle('events.get', () => ({ events }))
+    orca.panels.handle('update.get', () => update)
+    orca.panels.handle('update.check', () => checkUpdate())
+    orca.panels.handle('update.apply', () => applyUpdate())
     orca.panels.handle('panel.visible', ({ visible }, { panel }) => {
       seenPanels = reportVisible(seenPanels, panel.id, visible, deps.now())
       return { ok: true as const }
@@ -2386,6 +2396,71 @@ export const makeWorker = (deps: Deps): Worker => {
           }, focusPollMs)
         : null
     ;(focusTimer as unknown as { unref?: () => void } | null)?.unref?.()
+    // Update check (src/update.ts): the state the panel shows, the commit the button may merge, and
+    // the version already announced, so each new one gets one notification.
+    let update: UpdateState = { kind: 'unknown', why: updater ? 'not checked yet' : 'no update check in this worker' }
+    let updateCommit: string | null = null
+    let announced: string | null = null
+    let checking: Promise<UpdateState> | null = null
+    const setUpdate = (next: UpdateState): void => {
+      if (JSON.stringify(next) === JSON.stringify(update)) return
+      update = next
+      orca.panels.post('update.changed', update)
+    }
+    const checkUpdate = (): Promise<UpdateState> => {
+      if (!updater) return Promise.resolve(update)
+      if (update.kind === 'updating') return Promise.resolve(update)
+      checking ??= (async () => {
+        const { state, commit } = judge(await updater.fetch())
+        updateCommit = commit
+        setUpdate(state)
+        if (state.kind === 'unknown') orca.log(`update: check failed (${state.why})`)
+        const notice = updateNotice(state)
+        if (notice && (state.kind === 'available' || state.kind === 'manual') && announced !== state.latest) {
+          announced = state.latest
+          orca.log(`update: ${state.latest} on origin/main (${state.kind})`)
+          await orca.host.call('notifications.show', notice).catch((error: unknown) => orca.log(`update: notice failed (${errorText(error)})`))
+        }
+        return state
+      })().finally(() => (checking = null))
+      return checking
+    }
+    const applyUpdate = async (): Promise<{ ok: boolean; message: string }> => {
+      if (!updater) return { ok: false, message: 'No update check in this worker' }
+      // Look again first, so the button never merges something the person did not see offered.
+      const state = await checkUpdate()
+      if (state.kind === 'manual') return { ok: false, message: `${state.latest} changes ${state.changes.join(', ')}: update it from a terminal and approve the new grants` }
+      if (state.kind !== 'available' || !updateCommit) return { ok: false, message: state.kind === 'current' ? `Already on ${state.version}` : 'No update to take' }
+      const { current, latest } = state
+      setUpdate({ kind: 'updating', current, latest })
+      await orca.storage.set(PENDING_KEY, latest)
+      orca.log(`update: ${current} -> ${latest} (${updateCommit})`)
+      const applied = await updater.apply(updateCommit)
+      if (applied.ok) return { ok: true, message: `Updating to ${latest}; the plugin restarts` }
+      await orca.storage.delete(PENDING_KEY)
+      orca.log(`update: failed (${applied.why})`)
+      setUpdate({ kind: 'failed', current, latest, why: applied.why })
+      return { ok: false, message: `Update failed: ${applied.why}` }
+    }
+    // After an Update press the worker restarts on the new files: say whether it landed.
+    const confirmUpdate = async (): Promise<void> => {
+      const pending = await orca.storage.get(PENDING_KEY)
+      if (typeof pending !== 'string') return
+      await orca.storage.delete(PENDING_KEY)
+      const state = await checkUpdate()
+      const now = state.kind === 'current' ? state.version : state.kind === 'available' || state.kind === 'manual' ? state.current : null
+      const landed = now !== null && now === pending
+      orca.log(`update: restart after update to ${pending}: ${landed ? 'landed' : `running ${now ?? 'unknown'}`}`)
+      await orca.host
+        .call('notifications.show', landed ? { title: `Next Agent updated to ${pending}`, body: 'The new version is running.' } : { title: 'Next Agent update did not finish', body: `Asked for ${pending}, running ${now ?? 'an unknown version'}.` })
+        .catch((error: unknown) => orca.log(`update: notice failed (${errorText(error)})`))
+    }
+    const cancelFirstCheck =
+      updater && updateCheckMs > 0
+        ? schedule(() => void confirmUpdate().then(() => checkUpdate()).catch((error: unknown) => orca.log(`update: ${errorText(error)}`)), UPDATE_FIRST_MS)
+        : null
+    const updateTimer = updater && updateCheckMs > 0 ? setInterval(() => void checkUpdate().catch((error: unknown) => orca.log(`update: ${errorText(error)}`)), updateCheckMs) : null
+    ;(updateTimer as unknown as { unref?: () => void } | null)?.unref?.()
     const stopPolls = stop
     stop = () => {
       if (focusTimer) clearInterval(focusTimer)
@@ -2402,6 +2477,8 @@ export const makeWorker = (deps: Deps): Worker => {
       cancelExpiry?.()
       for (const cancel of formTimers.values()) cancel()
       formTimers = new Map()
+      cancelFirstCheck?.()
+      if (updateTimer) clearInterval(updateTimer)
     }
   }
   return {
@@ -2426,7 +2503,9 @@ const worker = makeWorker({
   formLog: nodeFormLog(),
   orcaCli: nodeOrcaCli(),
   orcaLayouts: nodeOrcaLayouts(),
-  fileLinker: nodeFileLinker
+  fileLinker: nodeFileLinker,
+  updater: nodeUpdater(orcaBin()),
+  updateCheckMs: UPDATE_CHECK_MS
 })
 
 export default worker.activate

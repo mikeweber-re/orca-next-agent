@@ -91,6 +91,7 @@ const loadAll = (send: (msg: Msg) => void): void => {
     orca.plugin.request('buttons.get').then((buttons): Msg => ({ type: 'buttons', buttons })),
     orca.plugin.request('decisions.get', {}).then((decisions): Msg => ({ type: 'decisions', decisions })),
     orca.plugin.request('events.get').then(({ events }): Msg => ({ type: 'events', events })),
+    orca.plugin.request('update.get').then((update): Msg => ({ type: 'update', update })),
     loadSettings(),
     loadToday()
   ]
@@ -111,6 +112,7 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('buttons.changed', (buttons) => send({ type: 'buttons', buttons })),
   orca.plugin.on('panel.focusSection', ({ section }) => send({ type: 'focus-section', section })),
   orca.plugin.on('decisions.changed', (decisions) => send({ type: 'decisions', decisions })),
+  orca.plugin.on('update.changed', (update) => send({ type: 'update', update })),
   orca.plugin.on('events.added', ({ event }) => {
     send({ type: 'event-added', event })
     send({ type: 'tick', now: Date.now() })

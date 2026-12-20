@@ -495,3 +495,16 @@ test('ticker: on the Queue tab the newest two events of the last 8 s; a press op
   assert.equal(findAll(draw([recent, { type: 'tab', tab: 'decisions' }]).tree, hasClass('na-ticker')).length, 0)
   assert.ok(PANEL_CSS.includes('animation: na-ticker 8s ease-out forwards'))
 })
+
+test('update button: hidden while current, Update when available, disabled while updating', () => {
+  const updateBtn = (msgs: readonly Msg[]) => findAll(draw(msgs).tree, hasClass('na-update'))
+  assert.equal(updateBtn([]).length, 0)
+  assert.equal(updateBtn([{ type: 'update', update: { kind: 'current', version: '0.9.20' } }]).length, 0)
+  const ready = draw([{ type: 'update', update: { kind: 'available', current: '0.9.20', latest: '0.9.21' } }])
+  const btn = one(ready.tree, hasClass('na-update'), 'update button')
+  assert.equal(textOf(btn), 'Update 0.9.21')
+  fire(btn, 'onClick')
+  assert.deepEqual(ready.acts, [{ kind: 'update' }])
+  const busy = updateBtn([{ type: 'update', update: { kind: 'updating', current: '0.9.20', latest: '0.9.21' } }])
+  assert.equal(busy[0]?.props.disabled, true)
+})

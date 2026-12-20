@@ -29,6 +29,9 @@ export const refused = (stdout: string): boolean => /"accepted"\s*:\s*false/.tes
 /** Where the CLI lives: the app's own copy first (a worker's PATH may lack it), else `orca` on PATH. */
 export const CLI_PATHS: readonly string[] = ['/Applications/Orca.app/Contents/Resources/bin/orca']
 
+/** The CLI to run: the first of `paths` that exists, else `orca` on PATH. */
+export const orcaBin = (paths: readonly string[] = CLI_PATHS, exists: (path: string) => boolean = existsSync): string => paths.find(exists) ?? 'orca'
+
 export const nodeOrcaCli = (paths: readonly string[] = CLI_PATHS, exists: (path: string) => boolean = existsSync): OrcaCli => {
   const bin = paths.find(exists) ?? 'orca'
   return (terminalId, text, enter) =>
