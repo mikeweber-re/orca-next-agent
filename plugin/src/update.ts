@@ -2,11 +2,12 @@
 // the panel's Update button take it without a new approval?
 //
 // Orca reloads a dev folder as soon as its files change and lets code edits run on the old approval,
-// but new access, a higher execution level or changed commands, shortcuts, panels or status bar
-// items need a new one. After `git merge` the worker is restarted at once, so if the new version
-// needs approval the plugin goes to pending and its panel is gone. So the check compares the two
-// manifests before anything is merged: only an update that keeps the approval is offered as a button.
-// The others say so, and the person updates from a terminal and approves the new grants there.
+// but a new manifest `version`, new access, a higher execution level or changed commands, shortcuts,
+// panels or status bar items need a new one. After `git merge` the worker is restarted at once, so if
+// the new files need approval the plugin goes to pending and its panel is gone. So releases count up
+// BUILD in src/build.ts and leave the manifest version alone until access changes; the check compares
+// builds, then the two manifests, before anything is merged. Only an update that keeps the approval
+// is offered as a button; the others say so, and the person updates from a terminal and approves.
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
@@ -24,8 +25,17 @@ export type UpdateState =
 
 type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly why: string }
 
-/** The manifest Orca runs now and the one on origin/main, as text, and origin/main's commit. */
-export type Snapshot = { readonly local: string; readonly remote: string; readonly commit: string }
+/**
+ * The manifest and src/build.ts in the folder Orca runs and on origin/main, as text, and origin/main's
+ * commit. A build file is null where it does not exist yet (before 0.9.21): its manifest version stands in.
+ */
+export type Snapshot = {
+  readonly local: string
+  readonly remote: string
+  readonly localBuild: string | null
+  readonly remoteBuild: string | null
+  readonly commit: string
+}
 
 export type Updater = {
   /** Fetches origin/main and reads both manifests; never throws. */
@@ -83,6 +93,9 @@ export const approvalChanges = (local: Manifest, remote: Manifest): string[] => 
   ]
 }
 
+/** BUILD's value in a src/build.ts text, or null. */
+export const parseBuild = (text: string | null): string | null => (text ? (/BUILD\s*=\s*['"]([^'"]+)['"]/.exec(text)?.[1] ?? null) : null)
+
 /** The state a fetch leads to, and the commit to merge when the button may take it. */
 export const judge = (fetched: Result<Snapshot>): { readonly state: UpdateState; readonly commit: string | null } => {
   if (!fetched.ok) return { state: { kind: 'unknown', why: fetched.why }, commit: null }
@@ -90,11 +103,13 @@ export const judge = (fetched: Result<Snapshot>): { readonly state: UpdateState;
   const remote = parseManifest(fetched.value.remote)
   if (!local) return { state: { kind: 'unknown', why: 'could not read this folder’s orca-plugin.json' }, commit: null }
   if (!remote) return { state: { kind: 'unknown', why: 'could not read orca-plugin.json on origin/main' }, commit: null }
-  if (compareVersions(remote.version, local.version) <= 0) return { state: { kind: 'current', version: local.version }, commit: null }
-  const changes = approvalChanges(local, remote)
+  const current = parseBuild(fetched.value.localBuild) ?? local.version
+  const latest = parseBuild(fetched.value.remoteBuild) ?? remote.version
+  if (compareVersions(latest, current) <= 0) return { state: { kind: 'current', version: current }, commit: null }
+  const changes = [...(local.version === remote.version ? [] : ['manifest version']), ...approvalChanges(local, remote)]
   return changes.length > 0
-    ? { state: { kind: 'manual', current: local.version, latest: remote.version, changes }, commit: null }
-    : { state: { kind: 'available', current: local.version, latest: remote.version }, commit: fetched.value.commit }
+    ? { state: { kind: 'manual', current, latest, changes }, commit: null }
+    : { state: { kind: 'available', current, latest }, commit: fetched.value.commit }
 }
 
 /** The notification for a new version, or null for states that get none. */
@@ -104,6 +119,9 @@ export const updateNotice = (state: UpdateState): { readonly title: string; read
     : state.kind === 'manual'
       ? { title: `Next Agent ${state.latest} is available`, body: `It changes ${state.changes.join(', ')}, so update it from a terminal and approve the new grants.` }
       : null
+
+/** The release number's file, relative to the plugin folder. */
+const BUILD_FILE = 'src/build.ts'
 
 /** The plugin folder (the one holding orca-plugin.json): this file sits in its src/. */
 export const PLUGIN_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -128,11 +146,14 @@ export const nodeUpdater = (orcaBin: string, pluginDir: string = PLUGIN_DIR, exe
       if (!fetched.ok) return fetched
       const commit = await git(['rev-parse', 'origin/main'])
       if (!commit.ok) return commit
-      const path = [relative(top.value.trim(), pluginDir), 'orca-plugin.json'].filter(Boolean).join('/').split(sep).join('/')
-      const remote = await git(['show', `${commit.value.trim()}:${path}`])
+      const at = (file: string) => `${commit.value.trim()}:${[relative(top.value.trim(), pluginDir).split(sep).join('/'), file].filter(Boolean).join('/')}`
+      const remote = await git(['show', at('orca-plugin.json')])
       if (!remote.ok) return remote
+      const remoteBuild = await git(['show', at(BUILD_FILE)])
       try {
-        return { ok: true, value: { local: await readFile(join(pluginDir, 'orca-plugin.json'), 'utf8'), remote: remote.value, commit: commit.value.trim() } }
+        const local = await readFile(join(pluginDir, 'orca-plugin.json'), 'utf8')
+        const localBuild = await readFile(join(pluginDir, BUILD_FILE), 'utf8').catch(() => null)
+        return { ok: true, value: { local, remote: remote.value, localBuild, remoteBuild: remoteBuild.ok ? remoteBuild.value : null, commit: commit.value.trim() } }
       } catch (error) {
         return { ok: false, why: `could not read orca-plugin.json (${error instanceof Error ? error.message : String(error)})` }
       }

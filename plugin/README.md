@@ -783,21 +783,24 @@ Pure parts: `src/html/themes.ts` (presets, matching, import and export, the draf
 ## Update button (since 0.9.21)
 
 The worker checks `origin/main` 15 s after it starts and every 30 min after that (`git fetch` in
-the plugin's own folder, found from `src/update.ts`'s path). When `orca-plugin.json` there has a
-newer version, you get one desktop notification and the header shows a button beside the gear:
+the plugin's own folder, found from `src/update.ts`'s path). When `BUILD` in `src/build.ts` there is
+newer, you get one desktop notification and the header shows a button beside the gear:
 
-- **Update 0.9.x**: the new version asks for the same access, so pressing fast-forwards the folder to
-  the commit that was checked (`git merge --ff-only`) and runs `orca plugin dev reload`. Orca
+- **Update 0.9.x**: the manifest still needs the same approval, so pressing fast-forwards the folder
+  to the commit that was checked (`git merge --ff-only`) and runs `orca plugin dev reload`. Orca
   restarts the worker on the new files, and its first check sends "Next Agent updated to 0.9.x".
   It refuses when the folder isn't on `main` or has uncommitted changes.
-- **0.9.x available**: the new manifest adds capabilities or changes the execution level, commands,
-  keybindings, panels, status bar items, hooks or events. Those need a new approval, and after a
-  merge Orca would stop the plugin until someone approves it, so the button doesn't merge. Pressing
-  it says what changed. Update by hand: `git pull`, then `orca plugin enable local.next-agent` prints
-  the fingerprint to approve.
+- **0.9.x available**: the new manifest changes its `version`, adds capabilities, or changes the
+  execution level, commands, keybindings, panels, status bar items, hooks or events. Orca wants a new
+  approval for any of those, and after a merge it would stop the plugin until someone approves, so
+  the button doesn't merge. Pressing it says what changed. Update by hand: `git pull`, then
+  `orca plugin enable local.next-agent` prints the fingerprint to approve.
 
-Settings and description changes don't count as access changes. The check never passes
-`--approve`.
+**Releasing:** count up `BUILD` in `src/build.ts` with every release. Leave `orca-plugin.json`'s
+`version` alone unless access, commands, shortcuts, panels or status bar items change, because Orca
+asks for re-approval whenever that version changes (tested: 0.9.21 in the manifest went pending; the
+same code labeled 0.9.20 kept running). Settings and description changes don't need approval. The
+check never passes `--approve`.
 
 ## Client config (since 0.5.0)
 
