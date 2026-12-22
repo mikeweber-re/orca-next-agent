@@ -10,7 +10,7 @@ The script is not bound to anything.
 | Shortcut | Built in: `Ctrl+Shift+U` everywhere, also `Cmd+Shift+U` on macOS (since 0.3.1), plus a status bar counter; the `shortcuts` setting turns the keys off (since 0.3.2); change or clear any key in Orca Settings > Shortcuts (hints follow since 0.8.4) | Bind it yourself (macOS Shortcuts, "Run Shell Script") |
 | Pane focus | runtime `terminal.reveal` (workspace, tab, pane; since 0.2.1), else `workspace.open` + host `terminal.focus` | `orca terminal switch` (focuses the pane, does not bring its tab forward) |
 | Sees agents already waiting at start | Yes (`agents.list` at start, since 0.2.0) | Yes |
-| Agents on paired Orca hosts | Yes: polled every 5 s, same badge, revealed with the host id (since 0.2.2) | No |
+| Agents on paired Orca hosts | Yes: polled every 5 s, same badge, revealed with the host id (since 0.2.2); in the Working and Idle lists, session types and idle pickup, with a status line per host (since 0.9.22) | No |
 | Auto jump after you answer | Yes, off by default; `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS) or the status bar item toggles it (since 0.3.0) | No |
 | Sidebar panel | Yes: everyone in line with wait time, click to jump, auto jump switch (since 0.4.0); one list of compact cards with state badges, one card open at a time, controls in a bar at the top (since 0.6.0); an HTML panel with one-line rows, working and idle lists, hover cards, keyboard moves and a settings view (since 0.9.0) | No |
 | Pending tool call | Yes: each panel card shows what its agent wants to run ("Bash `git push --force`"), from the `agent.tool.before` hook; not for SSH/WSL agents | No |

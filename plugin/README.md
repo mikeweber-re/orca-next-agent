@@ -61,8 +61,11 @@ list, top to bottom:
 - A "Stalled" box when an agent's terminal closed while it waited (Resume, Dismiss).
 - Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker
   first answers.
-- Folded sections, each with its count: Working, Idle (panes not in line, with Jump), Snoozed,
-  Resolved, and More (today's wait-time stats, then Group by).
+- Folded sections, each with its count: Working, Idle (panes not in line, with Jump; paired hosts'
+  panes too since 0.9.22, marked "on <host>"), Snoozed, Resolved, and More (today's wait-time stats,
+  then Group by).
+- Since 0.9.22, one small line per paired host: its id and when it last answered, or that it is
+  failing. Nothing without paired hosts.
 
 Every row is one line that never wraps, at the sidebar's usual ~300 px and narrower: state dot,
 title (cut with an ellipsis; the full title is in its tooltip and label), state, wait time, Jump,
@@ -217,8 +220,9 @@ the rest of the file as you wrote it. A value `parseConfig` rejects, or a file t
 JSON, leaves the file alone and the panel says why. Names come from host `workspace.list` (its
 `project` field, else `project.list` by `projectId`). The worker keeps them and reads them again on
 `workspace.created`, `workspace.removed` and `workspace.changed`, and when a pane's workspace is
-not among them (at most every 10 s). A paired-host pane whose workspace this Orca does not list
-goes under its host id; a pane with no known workspace goes under "Unknown workspace" (or
+not among them (at most every 10 s; once for a paired host's workspace, since 0.9.22). A paired-host
+pane whose workspace this Orca does not list goes under the workspace and repository names its host
+gives (since 0.9.22), else under its host id; under a workspace header its row still says the host. A pane with no known workspace goes under "Unknown workspace" (or
 "Unknown project"). `src/grouping.ts` holds the names and the grouping (pure, unit-tested).
 
 ### Readable previews (since 0.5.10)
@@ -269,13 +273,21 @@ server, any number of them) count in the same badge and are jump targets like lo
   drops panes whose terminal is gone (`terminal.list`), then brings the pane's workspace, tab and
   pane forward with Orca's runtime `terminal.reveal`.
 - Paired hosts: Orca sends no `agent.status.changed` events for them and the host API does not
-  list them. Every 30 s the worker reads which paired hosts this Orca knows (the local runtime's
-  `agent.list` reports them in `hostScope.omittedHostIds`, as `runtime:<environment id>`). Every
+  list them. Every 30 s the worker reads which paired hosts this Orca knows, from two places: the
+  local runtime's `agent.list` (`hostScope.omittedHostIds`, as `runtime:<environment id>`) and, since
+  0.9.22, the environments saved in Orca (its own `listEnvironments`). Those records hold pairing
+  secrets, so only their ids are kept. While one source fails, the hosts known before stay. Every
   5 s it polls each host's `agent.list`; each poll replaces that host's entries. A host that fails
   is polled again with backoff (up to 2 min) and drops out of the line after 2 failed polls in a
-  row; a host Orca no longer lists drops out at the next read. A press waits at most 250 ms for a
-  poll. Its panes are revealed with `terminal.reveal` and `executionHostId: "runtime:<id>"`, as
+  row; a host neither source names drops out at the next read. Hosts are polled apart from each
+  other, and a press waits at most 250 ms, only for hosts whose panes it knows. Its panes are revealed with `terminal.reveal` and `executionHostId: "runtime:<id>"`, as
   Orca's CLI does; there is no host-call fallback for them.
+- Paired panes in the Working and Idle lists (since 0.9.22): Jump asks the host again first, then
+  reveals the pane the same way. A pane that is gone, a host that does not answer or a failed reveal
+  says so; nothing on this machine is tried instead.
+- Session types see a paired pane's workspace, repository and path (the part of its worktree id
+  after `::`) since 0.9.22, from Orca's own names or else the host's `agent.list`.
+- Not for paired panes: answers, Enter, the button grid, auto-form and approve rules.
 - `src/reveal.ts`: the runtime calls (tab reveal, paired hosts, remote agent lists). Host API 1.10 has no call that activates a tab: host
   `terminal.focus` (and `orca terminal switch`) focuses the pane inside its tab but leaves another
   workspace or tab on screen. So the worker loads Orca's own CLI RuntimeClient once at start
@@ -407,6 +419,11 @@ The jump arms it like any other, so the normal chain goes on from there. It logs
 `auto: idle pickup <key> (...)` or `auto: no idle pickup for <key> (<reason>)`, and the jump log
 names it `source: "idle"`. Orca can't see typing or reading in a plain shell or editor tab, or a
 switch in a popped-out window, so it can jump while you do that.
+
+Paired panes count too since 0.9.22: one that starts asking between two polls is picked up once per
+wait. Panes already asking at a host's first answer, or its first after it dropped out, are not, as
+for local panes found at start. A paired workspace in front of you holds the pickup back while a pane
+in it works or asks, if Orca's focus report names the host's worktree id (not confirmed live).
 
 It does nothing when:
 
