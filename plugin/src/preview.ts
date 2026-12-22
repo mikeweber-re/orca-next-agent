@@ -46,6 +46,16 @@ export const dropChrome = (lines: readonly string[]): string[] => {
   return kept.filter((line) => !HINT.test(line) && !BOX_ONLY.test(line))
 }
 
+/** Lines of a screen `promptLines` keeps: enough to hold a permission prompt with its command and choices. */
+const PROMPT_LINES = 20
+
+/** The end of a rendered screen as text to compare: chrome, spinner and blank lines dropped, each line trimmed. */
+export const promptLines = (screen: readonly string[]): readonly string[] =>
+  dropChrome(screen.flatMap((line) => line.split('\n')).map(cleanLine))
+    .filter((line) => line.trim() !== '' && !STATUS.test(line))
+    .map((line) => line.trim())
+    .slice(-PROMPT_LINES)
+
 /** From the agent's last message mark on, or all lines when none shows (a long message, or another agent). */
 export const lastMessage = (lines: readonly string[]): string[] => {
   const start = lastIndex(lines, (line) => MESSAGE.test(line))

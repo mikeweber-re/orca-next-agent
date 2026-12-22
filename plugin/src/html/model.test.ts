@@ -81,12 +81,13 @@ test('promptView: none while unread or off, unreadable, empty, text with a finis
   assert.ok(noCleanup.kind === 'text' && !noCleanup.finished)
 })
 
-test('answerChoices: Approve and Deny plus buttons they do not repeat on a local permission; plain buttons on a question; none on a paired host', () => {
+test('answerChoices: Approve and Deny plus buttons they do not repeat on a local permission; plain buttons on a question; a paired host only when answerable', () => {
   const permission = answerChoices(row({ state: 'blocked', pending: 'Bash `x`' }), config(), undefined)
   assert.deepEqual(permission.map((c) => c.label), ['Approve', 'Deny', 'Yes, always'])
   assert.deepEqual(permission.slice(0, 2).map((c) => c.as), ['approved', 'denied'])
   assert.deepEqual(answerChoices(row(), config(), undefined).map((c) => c.label), ['Yes', 'Yes, always', 'No'])
   assert.deepEqual(answerChoices(row({ host: 'box', state: 'blocked' }), config(), undefined), [])
+  assert.deepEqual(answerChoices(row({ host: 'box', state: 'blocked', answerable: true }), config(), { local: false } as FeedItem).map((c) => c.label), ['Approve', 'Deny', 'Yes, always'])
   const noFeed = config((c) => ({ ...c, feed: { ...c.feed, enabled: false } }))
   assert.deepEqual(answerChoices(row({ state: 'blocked' }), noFeed, undefined).map((c) => c.label), ['Yes', 'Yes, always', 'No'])
   const remoteItem = { local: false } as FeedItem
@@ -98,6 +99,7 @@ test('answerChoices: Approve and Deny plus buttons they do not repeat on a local
 test('offersReply: local panes with answers and replies on', () => {
   assert.equal(offersReply(row(), config(), undefined), true)
   assert.equal(offersReply(row({ host: 'box' }), config(), undefined), false)
+  assert.equal(offersReply(row({ host: 'box', answerable: true }), config(), undefined), true)
   assert.equal(offersReply(row(), config(), { local: false } as FeedItem), false)
   assert.equal(offersReply(row(), config((c) => ({ ...c, answers: { ...c.answers, reply: false } })), undefined), false)
 })

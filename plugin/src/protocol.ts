@@ -25,6 +25,8 @@ export type PanelRow = {
   readonly since: number
   /** The paired host's name, or its id when it has none; absent for this machine. */
   readonly host?: string
+  /** A paired host's pane whose prompt the panel has read and may still answer, once per wait (src/remoteanswer.ts). */
+  readonly answerable?: true
   /** The tool call the agent is waiting to run, e.g. "Bash `git push --force`" (see src/pending.ts). */
   readonly pending?: string
   /** The whole tool call, only when `pending` leaves some of it out (cut, or a multi-line command). */
@@ -137,7 +139,8 @@ declare module 'orca' {
     /** Snoozes, unsnoozes, pins or unpins the agent with this key; answers what happened. */
     'queue.hold': { input: { key: string; action: HoldAction }; output: { ok: boolean; message: string } }
     /**
-     * Types `text` into this pane's terminal (then Enter when `enter`); this machine's panes only.
+     * Types `text` into this pane's terminal (then Enter when `enter`). A paired host's pane is checked
+     * again first (src/remoteanswer.ts) and takes one answer per wait.
      * Answers what happened. The pane leaves the line by itself when its agent starts working.
      */
     'queue.answer': {

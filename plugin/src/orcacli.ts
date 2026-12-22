@@ -10,13 +10,14 @@ import { expandHome } from './formlog'
 
 export type CliResult = { readonly ok: true } | { readonly ok: false; readonly error: string }
 
-/** Sends text to one terminal; never throws. */
-export type OrcaCli = (terminalId: string, text: string, enter: boolean) => Promise<CliResult>
+/** Sends text to one terminal, on this machine or on the paired environment named; never throws. */
+export type OrcaCli = (terminalId: string, text: string, enter: boolean, environment?: string) => Promise<CliResult>
 
 /** The arguments for `orca terminal send`, as an array (never a shell string). Without --enter the text goes to the pty as is, so "\u001b" is Esc. */
-export const sendArgs = (terminalId: string, text: string, enter: boolean): string[] => [
+export const sendArgs = (terminalId: string, text: string, enter: boolean, environment?: string): string[] => [
   'terminal',
   'send',
+  ...(environment === undefined ? [] : ['--environment', environment]),
   '--terminal',
   terminalId,
   '--text',
@@ -36,9 +37,9 @@ export const orcaBin = (paths: readonly string[] = CLI_PATHS, exists: (path: str
 
 export const nodeOrcaCli = (paths: readonly string[] = CLI_PATHS, exists: (path: string) => boolean = existsSync): OrcaCli => {
   const bin = paths.find(exists) ?? 'orca'
-  return (terminalId, text, enter) =>
+  return (terminalId, text, enter, environment) =>
     new Promise((resolve) => {
-      execFile(bin, sendArgs(terminalId, text, enter), { timeout: 15_000 }, (error, stdout, stderr) => {
+      execFile(bin, sendArgs(terminalId, text, enter, environment), { timeout: 15_000 }, (error, stdout, stderr) => {
         if (error) {
           const code = (error as { code?: unknown }).code
           resolve({ ok: false, error: code === 'ENOENT' ? `orca CLI not found (${bin})` : `${String(stderr || error.message).trim().slice(0, 200)}` })
@@ -50,8 +51,8 @@ export const nodeOrcaCli = (paths: readonly string[] = CLI_PATHS, exists: (path:
 
 /** A CLI stand-in for tests: records each send and answers with `result`. */
 export const memoryOrcaCli = (result: CliResult = { ok: true }) => {
-  const sends: { terminalId: string; text: string; enter: boolean }[] = []
-  const cli: OrcaCli = async (terminalId, text, enter) => (sends.push({ terminalId, text, enter }), result)
+  const sends: { terminalId: string; text: string; enter: boolean; environment?: string }[] = []
+  const cli: OrcaCli = async (terminalId, text, enter, environment) => (sends.push({ terminalId, text, enter, ...(environment === undefined ? {} : { environment }) }), result)
   return { cli, sends }
 }
 

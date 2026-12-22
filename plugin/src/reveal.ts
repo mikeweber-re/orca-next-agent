@@ -24,6 +24,7 @@
 import { createRequire } from 'node:module'
 
 import type { RemotePane, RuntimeAgent } from './queue'
+import type { RemoteScreen } from './remoteanswer'
 
 export type RevealResult = { ok: true } | { ok: false; reason: string }
 export type RevealTab = (terminalId: string) => Promise<RevealResult>
@@ -40,6 +41,11 @@ export type RemoteHosts = {
   reveal: (pane: RemotePane) => Promise<RevealResult>
   /** The newest lines of a paired pane's terminal, at most `maxLines`; null when that host lists no terminal for the pane. */
   readTail: (pane: RemotePane, maxLines: number) => Promise<readonly string[] | null>
+  /**
+   * What a paired pane's terminal shows right now, and its handle, looked up again on each call; null when the host lists
+   * no terminal for the pane or gives no rendered screen. Absent: paired panes cannot be answered from the panel.
+   */
+  readScreen?: (pane: RemotePane) => Promise<RemoteScreen | null>
 }
 
 const OUT = '/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out'
@@ -61,7 +67,7 @@ type ShowResult = { terminal: ShownTerminal }
 type RevealReply = { reveal: { navigated?: boolean } }
 type AgentListReply = { agents: RuntimeAgent[]; hostScope?: { omittedHostIds?: string[] } }
 type TerminalListReply = { terminals: { handle: string; tabId?: string | null; leafId?: string | null }[] }
-type TerminalReadReply = { terminal: { tail: string[] } }
+type TerminalReadReply = { terminal: { tail: string[]; source?: string; draft?: string | null } }
 
 export const toRuntimeHostId = (environmentId: string): string => `${RUNTIME_PREFIX}${encodeURIComponent(environmentId)}`
 
@@ -206,6 +212,19 @@ const readSavedHosts = async (): Promise<readonly SavedHost[]> => {
   return savedHosts(await listEnvironments(getDefaultUserDataPath()))
 }
 
+/** More rows than any screen shows. */
+const SCREEN_LINES = 400
+
+/** A paired pane's terminal handle, asked of its host now, with the client that reaches it. */
+const paneTerminal = async (pane: RemotePane): Promise<{ readonly call: RuntimeCall; readonly handle: string } | null> => {
+  const environment = environmentOf(pane.hostId)
+  if (environment === null) throw new Error(`${pane.hostId} is not a paired runtime host`)
+  const call = await loadClient(environment)
+  const { terminals } = (await call('terminal.list', { worktree: `id:${pane.worktreeId}` })).result as TerminalListReply
+  const terminal = findPaneTerminal(terminals, pane)
+  return terminal ? { call, handle: terminal.handle } : null
+}
+
 export const remoteHosts: RemoteHosts = {
   listHosts: async () => {
     const reply = (await (await loadClient())('agent.list', {})).result as AgentListReply
@@ -231,12 +250,16 @@ export const remoteHosts: RemoteHosts = {
   // A paired host's `agent.list` names no terminal, so find the pane's terminal by its tab and leaf
   // in that host's `terminal.list` for the worktree, as `orca terminal list --worktree id:...` does.
   readTail: async (pane, maxLines) => {
-    const environment = environmentOf(pane.hostId)
-    if (environment === null) throw new Error(`${pane.hostId} is not a paired runtime host`)
-    const call = await loadClient(environment)
-    const { terminals } = (await call('terminal.list', { worktree: `id:${pane.worktreeId}` })).result as TerminalListReply
-    const terminal = findPaneTerminal(terminals, pane)
-    if (!terminal) return null
-    return ((await call('terminal.read', { terminal: terminal.handle, limit: maxLines })).result as TerminalReadReply).terminal.tail
+    const found = await paneTerminal(pane)
+    if (!found) return null
+    return ((await found.call('terminal.read', { terminal: found.handle, limit: maxLines })).result as TerminalReadReply).terminal.tail
+  },
+  readScreen: async (pane) => {
+    const found = await paneTerminal(pane)
+    if (!found) return null
+    const { terminal } = (await found.call('terminal.read', { terminal: found.handle, screen: true, limit: SCREEN_LINES })).result as TerminalReadReply
+    // Accumulated output keeps a prompt after it was answered, so only a rendered screen counts.
+    if (terminal.source !== 'screen') return null
+    return { handle: found.handle, lines: terminal.tail, ...(terminal.draft ? { draft: terminal.draft } : {}) }
   }
 }

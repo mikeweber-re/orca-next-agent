@@ -301,7 +301,8 @@ server, any number of them) count in the same badge and are jump targets like lo
   says so; nothing on this machine is tried instead.
 - Session types see a paired pane's workspace, repository and path (the part of its worktree id
   after `::`) since 0.9.22, from Orca's own names or else the host's `agent.list`.
-- Not for paired panes: answers, Enter, the button grid, auto-form and approve rules.
+- Paired panes can be answered from their card since 0.9.28 (see Answers for the checks). Not for
+  them: Enter, the button grid, auto-form and approve rules.
 - `src/reveal.ts`: the runtime calls (tab reveal, paired hosts, remote agent lists). Host API 1.10 has no call that activates a tab: host
   `terminal.focus` (and `orca terminal switch`) focuses the pane inside its tab but leaves another
   workspace or tab on screen. So the worker loads Orca's own CLI RuntimeClient once at start
@@ -507,10 +508,13 @@ No is Esc, not a digit, because Claude numbers No 3 or 4 depending on the menu. 
   to jump to it. `src/answer.ts` holds that check (pure, unit-tested).
 - The pane stays in line after an answer. It leaves by itself when its agent reports `working`,
   the same as when you type in the terminal, so auto jump and the pending call behave as usual.
-- Paired-host cards get no buttons and no reply box, and the worker refuses their keys. Host
-  `terminal.sendText` reaches this machine's terminals only. Orca's runtime client (the one
-  `src/reveal.ts` uses to read paired terminals) could send to them, as `orca terminal send
-  --environment` does, but this plugin does not use it for typing.
+- Paired-host cards (since 0.9.28) get the buttons and the reply box once the worker has read the
+  pane's prompt (`preview.enabled` on). A press asks the host again and sends with `orca terminal send
+  --environment` only if every check holds: the host answers now, the pane has the same state and
+  `updatedAt` the panel showed, its terminal is looked up again, the rendered screen still ends in the
+  same prompt, and its input box holds no unsent text. Any failed check refuses with a note and reads
+  the prompt again. Each wait takes one answer; a send that failed is not repeated, since it may have
+  arrived. `src/remoteanswer.ts` holds the checks (pure, unit-tested).
 - `answers.enabled: false` hides the buttons and the box and the worker refuses `queue.answer`;
   `answers.reply: false` hides only the box.
 
@@ -550,7 +554,7 @@ and `rules.list` is empty by default: the plugin approves nothing without a rule
   terminal that no approve rule takes, the call finishing (`agent.tool.after`), or more than 5 s
   passing cancels it. A label no button has leaves the question for you (logged).
 - Never for paired-host panes: status events and the hook only come from this machine, and
-  `src/answer.ts` refuses paired panes as for the panel buttons.
+  `src/answer.ts` refuses paired panes.
 - The worker logs every refusal and every automatic answer (`rules: ...`), and the panel lists
   each automatic answer as "auto-approved: <call>" for a minute.
 - A rule with a missing or bad field, an unknown key, or a `match` that is not a valid regular

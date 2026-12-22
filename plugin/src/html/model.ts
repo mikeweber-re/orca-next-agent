@@ -152,17 +152,20 @@ export type AnswerChoice = {
   readonly tooltip: string
 }
 
-/** Approve and Deny show for a local permission request with the feed on. */
+/** Whether an answer can reach the pane: a paired host's when the worker says so, this machine's with a terminal. */
+const reachable = (row: PanelRow, item: FeedItem | undefined): boolean => (row.host ? row.answerable === true : (item?.local ?? true))
+
+/** Approve and Deny show for a permission request that can be answered, with the feed on. */
 export const offersApproval = (row: PanelRow, config: Config, item: FeedItem | undefined): boolean =>
-  config.feed.enabled && kindOf(row) === 'permission' && !row.host && (item?.local ?? true)
+  config.feed.enabled && kindOf(row) === 'permission' && reachable(row, item)
 
 /** Answer buttons that do not type the same thing as Approve or Deny. */
 const extraButtons = (buttons: readonly AnswerButton[], approve: TypedAnswer, deny: TypedAnswer): readonly AnswerButton[] =>
   buttons.filter((button) => ![approve, deny].some((same) => same.text === button.text && same.enter === button.enter))
 
-/** Approve, Deny and the answer buttons; none for a paired-host pane (host calls reach this machine only). */
+/** Approve, Deny and the answer buttons; none for a paired-host pane that cannot be answered now. */
 export const answerChoices = (row: PanelRow, config: Config, item: FeedItem | undefined): readonly AnswerChoice[] => {
-  if (row.host) return []
+  if (row.host && !reachable(row, item)) return []
   const { answers, feed } = config
   const approval = offersApproval(row, config, item)
   const buttons = !answers.enabled ? [] : approval ? extraButtons(answers.buttons, feed.approveAnswer, feed.denyAnswer) : answers.buttons
@@ -182,9 +185,9 @@ export const answerChoices = (row: PanelRow, config: Config, item: FeedItem | un
     : typed
 }
 
-/** The reply box shows for this machine's panes with answers and replies on. */
+/** The reply box shows for panes that can be answered, with answers and replies on. */
 export const offersReply = (row: PanelRow, config: Config, item: FeedItem | undefined): boolean =>
-  config.answers.enabled && config.answers.reply && !row.host && (item?.local ?? true)
+  config.answers.enabled && config.answers.reply && reachable(row, item)
 
 /** The small icons on an open card, in order. */
 export type HoldIcon = 'refresh' | 'pin' | 'snooze'

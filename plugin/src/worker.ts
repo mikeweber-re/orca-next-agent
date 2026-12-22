@@ -23,8 +23,8 @@ import {
   type RemoteLabels,
   type Waiting
 } from './queue'
-import { mergeHosts, preloadReveal, remoteHosts, revealTab, sameTitleTerminal, type RemoteHosts, type RevealTab } from './reveal'
-import type { AutoApprovedRow, HoldAction, HostRow, PanelLine, PanelSection, StalledRow } from './protocol'
+import { environmentOf, mergeHosts, preloadReveal, remoteHosts, revealTab, sameTitleTerminal, type RemoteHosts, type RevealTab } from './reveal'
+import type { AutoApprovedRow, HoldAction, HostRow, PanelLine, PanelRow, PanelSection, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, decideIdlePickup, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, timingOf, type Armed } from './auto'
@@ -39,7 +39,7 @@ import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-f
 import { answerTarget } from './answer'
 import { ENTER, type EnterState, type JumpTarget } from './enter'
 import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
-import { keepKeys, keysToRead, previewReadLines, toPreviewText, type Preview } from './preview'
+import { keepKeys, keysToRead, previewReadLines, promptLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
 import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
 import { countRest, formItem, statusItems } from './statusbar'
@@ -52,6 +52,7 @@ import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type Jump
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, notAllowed, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
 import { coldNotice, planCold, type CachedPane } from './coldalert'
+import { askChanged, askId, screenGate, type SeenAsk } from './remoteanswer'
 import { nodeOrcaCli, nodeOrcaLayouts, orcaBin, type OrcaCli, type OrcaLayouts, nodeRunStats, type RunStats } from './orcacli'
 import { judge, nodeUpdater, PENDING_KEY, UPDATE_CHECK_MS, UPDATE_FIRST_MS, updateNotice, type Updater, type UpdateState } from './update'
 import { isArrowKey, pressPayload } from './buttons'
@@ -582,10 +583,34 @@ export const makeWorker = (deps: Deps): Worker => {
     let previews: ReadonlyMap<string, Preview> = new Map()
     const reading = new Set<string>()
 
+    /** What the panel showed of each paired pane's prompt, by queue key; and the waits already answered from the panel. */
+    let seenAsks: ReadonlyMap<string, SeenAsk> = new Map()
+    let remoteAnswered: ReadonlySet<string> = new Set()
+    /** Paired panes with an answer being checked or sent. */
+    const answering = new Set<string>()
+
+    /** Whether the panel may offer answers for this paired pane: its prompt was read in this very wait, and got none yet. */
+    const answerable = (key: string): boolean => {
+      const pane = queue.get(key)
+      const seen = seenAsks.get(key)
+      return Boolean(
+        config.preview.enabled && pane?.remote && seen && seen.prompt !== null && seen.prompt.length > 0 && seen.state === pane.state && seen.updatedAt === pane.updatedAt && !remoteAnswered.has(askId(key, seen))
+      )
+    }
+    const markAnswerable = <T extends PanelRow>(row: T): T => (row.host && answerable(row.key) ? { ...row, answerable: true as const } : row)
+
+    /** Paired panes that started a new wait in the same state since their screen was read. */
+    const staleAsks = (): string[] =>
+      [...queue].flatMap(([key, w]) => {
+        const seen = seenAsks.get(key)
+        return w.remote && seen && seen.updatedAt !== w.updatedAt && !reading.has(key) ? [key] : []
+      })
+
     const panelLine = (): PanelLine => {
       const now = deps.now()
       const recent = approved.filter((a) => now - a.at < AUTO_APPROVED_SHOW_MS)
-      const base = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf, hostName, (id) => kinds.get(id))
+      const all = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf, hostName, (id) => kinds.get(id))
+      const base: PanelLine = { ...all, rows: all.rows.map(markAnswerable) }
       return recent.length > 0 ? { ...base, autoApproved: [...recent] } : base
     }
 
@@ -638,7 +663,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const postRows = (): void => {
       if (!config.panel.enabled) return
       refreshOnMiss()
-      if (config.preview.enabled) readPreviews(keysToRead(panelLine().rows, previews, reading))
+      if (config.preview.enabled) readPreviews([...new Set([...keysToRead(panelLine().rows, previews, reading), ...staleAsks()])])
       const payload = panelLine()
       if (config.feed.enabled) stepAndPostFeed(payload)
       const sent = JSON.stringify(payload)
@@ -731,9 +756,18 @@ export const makeWorker = (deps: Deps): Worker => {
       return (await orca.host.call('terminal.read', { terminalId: target.terminalId, maxLines })).lines
     }
 
+    /** Notes what a paired pane's screen shows, for the check before an answer is typed there. Never throws. */
+    const readAsk = async (key: string, target: Waiting): Promise<void> => {
+      if (!target.remote || target.updatedAt === undefined || !deps.remote.readScreen) return
+      const screen = await deps.remote.readScreen(target.remote).catch((error: unknown) => (orca.log(`preview: screen of ${key} failed (${errorText(error)})`), null))
+      if (queue.has(key)) seenAsks = new Map([...seenAsks, [key, { state: target.state, updatedAt: target.updatedAt, prompt: screen ? promptLines(screen.lines) : null }]])
+    }
+
     /** Reads each pane's terminal once per state it enters (or on refresh), then posts the rows again. */
     const readPreviews = (keys: readonly string[]): void => {
       previews = keepKeys(previews, new Set(queue.keys()))
+      seenAsks = new Map([...seenAsks].filter(([key]) => queue.has(key)))
+      remoteAnswered = new Set([...remoteAnswered].filter((id) => [...queue.keys()].some((key) => id.startsWith(`${key}|`))))
       keys.forEach((key) => {
         const target = queue.get(key)
         if (!target) return
@@ -744,7 +778,8 @@ export const makeWorker = (deps: Deps): Worker => {
             (tail) => (tail === null ? null : toPreviewText(tail, lines, { cleanup, done: target.state === 'done' })),
             (error: unknown) => (orca.log(`preview: read ${key} failed (${errorText(error)})`), null)
           )
-          .then((read) => {
+          .then(async (read) => {
+            await readAsk(key, target)
             reading.delete(key)
             // Left the line while the read ran: nothing to show.
             if (!queue.has(key)) return
@@ -1743,13 +1778,57 @@ export const makeWorker = (deps: Deps): Worker => {
       await applyConfig()
       return { ok: true as const, config }
     })
+    /**
+     * Types a panel answer into a paired host's pane. The host is asked again at the press: same state and
+     * stamp as the panel showed, the pane's terminal looked up now, and the same prompt on its screen. One send
+     * per wait, never retried, since a send that failed may still have landed.
+     */
+    const answerRemote = async (key: string, target: Waiting, text: string, enter: boolean, as: PanelAnswerKind | undefined): Promise<{ ok: boolean; message: string }> => {
+      const label = target.title ?? target.paneKey
+      const pane = target.remote
+      const seen = seenAsks.get(key)
+      const refuse = (why: string): { ok: false; message: string } => {
+        orca.log(`answer: ${key} refused (${why})`)
+        if (config.preview.enabled && queue.has(key) && !reading.has(key)) readPreviews([key])
+        return { ok: false, message: `Not sent to ${label}: ${why}. Jump to it, or try again once the panel shows its prompt.` }
+      }
+      const environment = pane ? environmentOf(pane.hostId) : null
+      if (!pane || environment === null || !deps.remote.readScreen) return { ok: false, message: `${label} is on a paired host; jump to it to answer` }
+      if (!seen || !answerable(key)) return refuse(seen && remoteAnswered.has(askId(key, seen)) ? 'it already got an answer for this wait' : 'the panel has not read its prompt')
+      if (answering.has(key)) return { ok: false, message: `An answer to ${label} is already on its way` }
+      answering.add(key)
+      try {
+        const changed = askChanged(seen, target.paneKey, await deps.remote.listAgents(pane.hostId))
+        if (changed) return refuse(changed)
+        const gate = screenGate(seen, await deps.remote.readScreen(pane))
+        if (!gate.ok) return refuse(gate.why)
+        // The reads took a moment: the switches, the line and the shown prompt must still stand.
+        const blocked = sendBlocked()
+        if (blocked) return { ok: false, message: blocked }
+        if (seenAsks.get(key) !== seen || !answerable(key)) return refuse('it changed since the panel read it')
+        remoteAnswered = new Set([...remoteAnswered, askId(key, seen)])
+        const sent = await orcaCli(gate.handle, text, enter, environment)
+        orca.log(`answer: ${key} ${gate.handle} ${text.length} char(s)${enter ? ' + Enter' : ''} ${sent.ok ? 'sent' : `failed (${sent.error})`}`)
+        postRows()
+        if (!sent.ok) return { ok: false, message: `The answer to ${label} may not have arrived (${sent.error}). Jump to it to check.` }
+        if (as) answered = new Map([...answered, [key, { kind: as, at: deps.now() }]])
+        return { ok: true, message: `Answered ${label} on ${hostName(pane.hostId)}` }
+      } catch (error) {
+        return refuse(`its host did not answer (${errorText(error)})`)
+      } finally {
+        answering.delete(key)
+      }
+    }
+
     // The pane stays in line: it leaves by itself when its agent goes working, as after a typed answer.
     orca.panels.handle('queue.answer', async ({ key, text, enter, as }) => {
       if (as && !config.feed.enabled) return { ok: false, message: 'The feed is turned off (feed.enabled in config.json)' }
       if (!as && !config.answers.enabled) return { ok: false, message: 'Answers are turned off (answers.enabled in config.json)' }
+      const far = queue.get(key)
+      const blocked = sendBlocked()
+      if (far?.remote) return blocked ? { ok: false, message: blocked } : answerRemote(key, far, text, enter, as)
       const target = answerTarget(queue, key)
       if (!target.ok) return target
-      const blocked = sendBlocked()
       if (blocked) return { ok: false, message: blocked }
       try {
         const { accepted } = await orca.host.call('terminal.sendText', { terminalId: target.terminalId, text, enter })

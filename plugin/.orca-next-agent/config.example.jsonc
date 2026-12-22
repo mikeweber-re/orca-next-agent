@@ -216,8 +216,9 @@
 
   "answers": {
     // boolean. Default: true.
-    // Show answer buttons on each waiting agent's card in the panel, for agents on this machine.
-    // A press types the button's text into that agent's terminal. Paired-host agents get none.
+    // Show answer buttons on each waiting agent's card in the panel.
+    // A press types the button's text into that agent's terminal. A paired-host agent gets them once its
+    // prompt was read (preview.enabled), and takes one answer per wait.
     "enabled": true,
 
     // array of { "label": string (not empty), "text": string, "enter": boolean }.

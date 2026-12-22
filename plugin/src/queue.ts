@@ -24,6 +24,8 @@ export type Waiting = {
   readonly agent?: string
   /** What a paired host calls the pane's workspace and repository; absent for this machine's panes. */
   readonly labels?: RemoteLabels
+  /** A paired pane's `updatedAt` in its host's last list; absent for this machine's panes. */
+  readonly updatedAt?: number
 }
 
 /** The workspace and repository names in a paired host's `agent.list` row. */
@@ -207,7 +209,8 @@ export const replaceHost = (queue: Queue, hostId: string, agents: readonly Runti
       since: prior && prior.state === a.state ? Math.min(prior.since, a.updatedAt) : a.updatedAt,
       remote: { hostId, worktreeId: a.worktreeId, ...splitPaneKey(a.paneKey) },
       agent: a.agent ?? undefined,
-      labels: labelsOf(a)
+      labels: labelsOf(a),
+      updatedAt: a.updatedAt
     })
   })
   return next
