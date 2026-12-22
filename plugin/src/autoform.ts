@@ -27,7 +27,8 @@ export type AutoFormConfig = {
   readonly allow: readonly AllowRule[]
   /**
    * Sessions whose forms are always left for Mike, by name (globs), whatever their session type,
-   * workspace or `allow` says, and in a dry run too. With any entry, a pane with no known name is left.
+   * workspace or `allow` says, and in a dry run too. With any entry, a pane `agentStats.command` gives
+   * no session name for is left as well.
    */
   readonly denySessions: readonly string[]
   /** At most this many answers per hour across all panes. */
@@ -185,14 +186,15 @@ export const notAllowed = (questions: readonly Question[], allow: readonly Allow
 }
 
 /**
- * Null when no name the pane goes by is on `denySessions`, else why its forms are left. `names` are
- * its titles and its session name; a title like "Nick · session" also counts as each of its parts.
+ * Null when the pane's session is known and not on `denySessions`, else why its forms are left.
+ * `session` is the name the stats program gave for the terminal: only it can clear a pane, because an
+ * agent can change its own title. `titles` can only deny; "Nick · session" also counts as each part.
  */
-export const deniedSession = (names: readonly (string | null | undefined)[], denySessions: readonly string[]): string | null => {
+export const deniedSession = (session: string | null, titles: readonly (string | null | undefined)[], denySessions: readonly string[]): string | null => {
   if (denySessions.length === 0) return null
-  const known = names.flatMap((n) => (n ? [n, ...n.split('·')] : [])).filter((n) => n.trim() !== '')
-  if (known.length === 0) return 'session name unknown (autoForm.denySessions is set)'
-  return denySessions.some((g) => known.some((n) => globMatch(g, n))) ? 'session in autoForm.denySessions' : null
+  const names = [session, ...titles].flatMap((n) => (n ? [n, ...n.split('·')] : []))
+  if (denySessions.some((g) => names.some((n) => globMatch(g, n)))) return 'session in autoForm.denySessions'
+  return session === null || session.trim() === '' ? 'session name unknown (autoForm.denySessions is set)' : null
 }
 
 /** The pane's session type, as src/categories.ts resolved it. */

@@ -190,7 +190,7 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
         readOnly: true,
         default: 'autoForm.denySessions in config.json lists session names whose forms always go to you.',
         label: 'Denied sessions',
-        help: 'It wins over session types and the allow list.',
+        help: 'It wins over session types and the allow list. With any name there, forms from panes agentStats.command gives no session name for go to you too.',
         open: { file: 'config', label: 'Edit list' }
       },
       {

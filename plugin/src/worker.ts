@@ -904,13 +904,14 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** Context and cache figures (src/agentstats.ts), the read in flight, when the last one started, and for which command. */
     let agentStats: AgentStatsPayload = NO_AGENT_STATS
-    /** Session names by terminal id, from the last good stats read. */
-    let sessionNames: ReadonlyMap<string, readonly string[]> = new Map()
+    /** Session names by terminal id, from the last stats read; empty before the first one and after a failed one. */
+    let sessionNames: ReadonlyMap<string, string> = new Map()
 
-    /** Why this terminal's forms are always left (`autoForm.denySessions`), or null: every name the worker knows for it counts. */
+    /** Why this terminal's forms are always left (`autoForm.denySessions`), or null: only the stats program's session name can clear it. */
     const sessionDenied = (terminalId: string | undefined): string | null =>
       deniedSession(
-        terminalId ? [queue.get(terminalId)?.title, states.get(terminalId)?.title, ...(sessionNames.get(terminalId) ?? [])] : [],
+        (terminalId ? sessionNames.get(terminalId) : undefined) ?? null,
+        terminalId ? [queue.get(terminalId)?.title, states.get(terminalId)?.title] : [],
         config.autoForm.denySessions
       )
     let readingStats: Promise<void> | null = null
@@ -976,7 +977,8 @@ export const makeWorker = (deps: Deps): Worker => {
       loggedStats = log
       const unusable = !ran.ok || (parsed.stats.length === 0 && parsed.problems.length > 0)
       setAgentStats(unusable ? { ...agentStats, error: parsed.problems[0] ?? 'failed' } : { byKey: toByKey(parsed.stats), readAt: deps.now(), error: null })
-      if (!unusable) sessionNames = new Map(parsed.stats.map((s) => [s.handle, [s.session, s.label].filter((n): n is string => n !== undefined)]))
+      // Old names may belong to a session that has since left the terminal, so a failed read forgets them.
+      sessionNames = unusable ? new Map() : new Map(parsed.stats.flatMap((s): [string, string][] => (s.session ? [[s.handle, s.session]] : [])))
       // Old figures may miss a turn that warmed the cache, so a failed read alerts about nothing.
       if (!unusable) await checkCold()
     }
@@ -2419,7 +2421,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const form = pendingForms.get(key)
       if (!form || form.phase !== 'waiting') return
       if (!autoFormOn) return dropForm(key, 'cancelled-pending', 'auto-form turned off')
-      // Again: the list may have changed, or the pane's name only now be known.
+      // Again: the list may have changed, or the pane's name be different or gone.
       const denied = sessionDenied(form.terminalId)
       if (denied) return dropForm(key, 'left-for-mike', denied)
       if (pausedOn) return dropForm(key, 'left-for-mike', 'paused (pauseAll)')

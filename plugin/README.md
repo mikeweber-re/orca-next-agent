@@ -191,9 +191,12 @@ one, set `autoForm.dryRun` and read what it would have answered on the Decisions
 
 **Denied sessions** (since 0.9.29): `autoForm.denySessions` lists session names (`*` globs, any case)
 whose forms always go to you. It is checked first, so no session type, workspace or allow rule gets
-past it, and a dry run logs them as left, not as "would answer". A name matches the pane's title, any
-part of a title split by `·`, or the `session` and `label` that `agentStats.command` reports. With any
-name listed, a pane with no known name is left for you. A list with a bad entry denies every session.
+past it, and a dry run logs them as left, not as "would answer". With any name listed, a form is
+answered only when `agentStats.command` gives a `session` for its terminal and that name is not listed
+(since 0.9.30): without a stats program, before its first answer, after a failed read or with no row
+for the terminal, forms are left for you. A pane's title, or any part of it split by `·`, can also deny
+but never clears a pane, since an agent can change its title. A list with a bad entry denies every
+session.
 
 Orca settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`, `pauseAll`)
 are written with `orca.settings.set`; config.json options go through the worker's `config.set`,

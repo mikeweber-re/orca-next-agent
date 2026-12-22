@@ -341,8 +341,8 @@
 
     // array of session names (* globs, any case). Default: [].
     // Forms from these sessions always go to you, whatever the session type, the allow list or a dry
-    // run says. With any name here, a pane whose name is not known is left for you too. A list with a
-    // bad entry denies every session until it is fixed.
+    // run says. With any name here, auto-form needs agentStats.command: a pane it gives no session
+    // name for is left for you too. A list with a bad entry denies every session until it is fixed.
     // Example: ["my-session", "*-manual"]
     "denySessions": [],
 

@@ -187,11 +187,13 @@ test('allow list: empty allows all; else every header must match a rule for the 
   assert.equal(notAllowed([q('')], allow, 'tickets'), 'Q1: header "" not in autoForm.allow')
 })
 
-test('denied sessions: any known name counts, title parts too; an unknown name is denied once the list is set', () => {
-  assert.equal(deniedSession([null, undefined], []), null)
+test('denied sessions: only the session name clears a pane; a title can deny, never clear', () => {
+  assert.equal(deniedSession(null, [], []), null)
   const deny = ['solo', '*-manual']
-  const why = 'session in autoForm.denySessions'
-  for (const names of [['solo'], ['Nick · Solo'], ['renamed tab', 'solo'], [null, 'x-manual']]) assert.equal(deniedSession(names, deny), why, names.join())
-  assert.equal(deniedSession(['solo-2', 'PROJ-1 · other'], deny), null)
-  for (const names of [[], [null, undefined], [' ']]) assert.equal(deniedSession(names, deny), 'session name unknown (autoForm.denySessions is set)')
+  const listed = 'session in autoForm.denySessions'
+  const unknown = 'session name unknown (autoForm.denySessions is set)'
+  assert.equal(deniedSession('other', ['PROJ-1 · other'], deny), null)
+  assert.equal(deniedSession('Solo', ['Fix the login bug'], deny), listed)
+  for (const title of ['solo', 'Nick · Solo', 'x-manual']) for (const session of ['other', null]) assert.equal(deniedSession(session, [title], deny), listed, title)
+  for (const session of [null, '', ' ']) assert.equal(deniedSession(session, ['Fix the login bug', undefined], deny), unknown)
 })

@@ -11,7 +11,7 @@ import type { PanelLine } from './protocol'
 import { memoryJumpLog } from './jumplog'
 import { cancelMessage } from './formdelay'
 import { FIRST_ENABLE_KEY, memoryFormLog } from './formlog'
-import { memoryOrcaCli, type CliResult } from './orcacli'
+import { memoryOrcaCli, type CliResult, type RunResult } from './orcacli'
 import type { FileLinker } from './filelink'
 
 /** The fields of a statusBar.update call these tests read. */
@@ -1230,10 +1230,13 @@ const formHost = (settings: Record<string, boolean> = {}) =>
     }
   })
 
-const formWorker = async (settings: Record<string, boolean>, configText: Record<string, unknown> | null) => {
+/** A stats answer naming the session in each terminal. */
+const sessionsRun = (sessions: Record<string, string>): RunResult => ({ ok: true, stdout: JSON.stringify(Object.entries(sessions).map(([handle, session]) => ({ handle, session }))) })
+
+const formWorker = async (settings: Record<string, boolean>, configText: Record<string, unknown> | null, runStats?: () => Promise<RunResult>) => {
   const file = memoryConfigFiles()
   if (configText) file.change(JSON.stringify(configText))
-  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files })
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: Date.now, configFiles: file.files, ...(runStats ? { runStats } : {}) })
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: formHost(settings) })
   await new Promise((r) => setTimeout(r, 20))
   // Status events tie each terminal to its workspace's list id (the hook names neither).
@@ -1360,25 +1363,45 @@ test('auto-form allow list: only listed headers are answered, and a deny word st
   await worker.deactivate()
 })
 
-test('auto-form denied sessions: never answered, whatever the type, workspace or allow list says, dry run included', async () => {
-  const allow = [{ header: '*' }]
+const DENY = { agentStats: { command: ['/bin/stats'] }, categories: [TICKETS], categoryDefaults: { autoForm: true } }
+const LEFT_LISTED = 'auto-form: left for you (session in autoForm.denySessions)'
+const LEFT_UNKNOWN = 'auto-form: left for you (session name unknown (autoForm.denySessions is set))'
+
+/** Fires one form at a denySessions worker whose panes the stats program names (or fails to), under a title. */
+const fireDenied = async (run: RunResult, title: string, dryRun: boolean) => {
+  const { worker } = await formWorker({ autoForm: true }, { ...DENY, autoForm: { delayMinutes: 0, allow: [{ header: '*' }], dryRun, denySessions: ['solo'] } }, async () => run)
+  await worker.request('panel.visible', { visible: true })
+  await worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title, state: 'working', receivedAt: 2 })
+  await new Promise((r) => setTimeout(r, 20))
+  const { kind } = (await worker.hooks.fire('agent.tool.before', ask('term_ticket', [modelQ]))) as { kind: string }
+  const logs = [...worker.logs]
+  await worker.deactivate()
+  return { kind, logs, wouldAnswer: logs.some((l) => l.includes('would answer') || l.startsWith('auto-form: answered')) }
+}
+
+test('auto-form denied sessions: never answered, whatever the type, workspace, title or allow list says, dry run included', async () => {
   for (const dryRun of [false, true]) {
-    const { worker } = await formWorker({ autoForm: true }, { categories: [TICKETS], categoryDefaults: { autoForm: true }, autoForm: { delayMinutes: 0, allow, dryRun, denySessions: ['solo'] } })
-    const kind = async (callId: string) => ((await worker.hooks.fire('agent.tool.before', ask('term_ticket', [modelQ], callId))) as { kind: string }).kind
-    const title = (t: string) => worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: t, state: 'working', receivedAt: 2 })
-    await title('Nick · solo')
-    assert.equal(await kind('c1'), 'continue')
-    assert.ok(worker.logs.includes('auto-form: left for you (session in autoForm.denySessions)'), worker.logs.join('\n'))
-    assert.ok(!worker.logs.some((l) => l.includes('would answer') || l.startsWith('auto-form: answered')))
-    // A pane the worker has no name for is left as well.
-    const unknown = (await worker.hooks.fire('agent.tool.before', ask('term_new', [modelQ], 'c2'))) as { kind: string }
-    assert.equal(unknown.kind, 'continue')
-    assert.ok(worker.logs.includes('auto-form: left for you (session name unknown (autoForm.denySessions is set))'))
-    // The same form in another session is still handled.
-    await title('PROJ-1234 agent')
-    assert.equal(await kind('c3'), dryRun ? 'continue' : 'deny')
-    assert.equal(worker.logs.some((l) => l.includes('dry run, would answer')), dryRun)
-    await worker.deactivate()
+    for (const [run, title] of [
+      [sessionsRun({ term_ticket: 'solo' }), 'Fix the login bug'],
+      [sessionsRun({ term_ticket: 'other' }), 'Nick · solo']
+    ] as const) {
+      const denied = await fireDenied(run, title, dryRun)
+      assert.deepEqual([denied.kind, denied.wouldAnswer], ['continue', false], title)
+      assert.ok(denied.logs.includes(LEFT_LISTED), denied.logs.join('\n'))
+    }
+    // Another session, named by the stats program: handled as before.
+    const other = await fireDenied(sessionsRun({ term_ticket: 'other' }), 'Fix the login bug', dryRun)
+    assert.deepEqual([other.kind, other.wouldAnswer], [dryRun ? 'continue' : 'deny', true], other.logs.join('\n'))
+  }
+})
+
+test('auto-form denied sessions: a topic title with no stats row, or a failed first stats read, is left', async () => {
+  for (const dryRun of [false, true]) {
+    for (const run of [sessionsRun({ term_else: 'other' }), sessionsRun({}), { ok: false, why: 'exit 1' } as const]) {
+      const left = await fireDenied(run, 'Fix the login bug', dryRun)
+      assert.deepEqual([left.kind, left.wouldAnswer], ['continue', false])
+      assert.ok(left.logs.includes(LEFT_UNKNOWN), left.logs.join('\n'))
+    }
   }
 })
 
@@ -1388,9 +1411,9 @@ const FORM_SCREEN = ['☐ Model', 'Which model?', '❯ 1. Opus (Recommended)', '
 const EMPTY_BOX = ['⏺ Interrupted', RULE_LINE, '❯ ', RULE_LINE]
 const TYPED_BOX = [RULE_LINE, '❯ something Mike typed', RULE_LINE]
 
-type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; top?: Record<string, unknown>; sendThrows?: boolean }
+type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; top?: Record<string, unknown>; sendThrows?: boolean; runStats?: () => Promise<RunResult> }
 
-const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, top = {}, sendThrows = false }: DelayOptions = {}) => {
+const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, top = {}, sendThrows = false, runStats }: DelayOptions = {}) => {
   let now = 1_000_000
   const timers: { fn: () => void; at: number }[] = []
   const screen = { lines: FORM_SCREEN }
@@ -1412,7 +1435,8 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
     },
     configFiles: file.files,
     formLog: formLog.log,
-    orcaCli: orcaCli.cli
+    orcaCli: orcaCli.cli,
+    ...(runStats ? { runStats } : {})
   })
   const host = mockHost({
     settings: { autoForm: true },
@@ -1489,15 +1513,29 @@ test('delayed auto-form: the form shows; after the delay Esc, then once it close
   await d.worker.deactivate()
 })
 
-test('delayed auto-form: a pane that turns out to be a denied session during the delay gets no Esc', async () => {
-  const d = await delayWorker({ config: { denySessions: ['solo'] } })
-  await d.askForm()
-  assert.ok(d.worker.logs.some((l) => l.includes('qualifies; waiting 5 min')))
-  await d.worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'solo', state: 'waiting', receivedAt: 1_000_001 })
-  await d.advance(5 * 60_000)
-  assert.deepEqual(d.sent(), [])
-  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', 'session in autoForm.denySessions'])
-  await d.worker.deactivate()
+test('delayed auto-form: no Esc when, by the end of the delay, the session is denied, its stats row is gone or the read failed', async () => {
+  const cases: readonly (readonly [RunResult, string, string])[] = [
+    [sessionsRun({ term_ticket: 'solo' }), 'PROJ-1234 agent', 'session in autoForm.denySessions'],
+    [sessionsRun({ term_ticket: 'other' }), 'solo', 'session in autoForm.denySessions'],
+    [sessionsRun({}), 'PROJ-1234 agent', 'session name unknown (autoForm.denySessions is set)'],
+    [{ ok: false, why: 'exit 1' }, 'PROJ-1234 agent', 'session name unknown (autoForm.denySessions is set)']
+  ]
+  for (const [later, title, why] of cases) {
+    let run = sessionsRun({ term_ticket: 'other' })
+    const d = await delayWorker({ config: { denySessions: ['solo'] }, top: { agentStats: { command: ['/bin/stats'], pollSeconds: 15 } }, runStats: async () => run })
+    await d.worker.request('panel.visible', { visible: true })
+    await new Promise((r) => setTimeout(r, 20))
+    await d.askForm()
+    assert.ok(d.worker.logs.some((l) => l.includes('qualifies; waiting 5 min')), d.worker.logs.join('\n'))
+    run = later
+    await d.advance(60_000)
+    await d.worker.request('panel.visible', { visible: true })
+    await d.worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title, state: 'waiting', receivedAt: 1_060_001 })
+    await d.advance(4 * 60_000)
+    assert.deepEqual(d.sent(), [])
+    assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', why])
+    await d.worker.deactivate()
+  }
 })
 
 test('delayed auto-form: no state event, but the empty box is back after every check: the message still goes; a form that never closes is left for Mike', async () => {
