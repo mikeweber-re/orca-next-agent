@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { FormLogRecord } from '../formlog'
-import { clockTime, decisionKey, decisionTitle, filterCounts, filterDecisions, questionLine, whyLine } from './decisions'
+import { clockTime, decisionKey, decisionTitle, filterCounts, filterDecisions, leftTally, questionLine, whyLine } from './decisions'
 
 const entry = (ts: number, decision: FormLogRecord['decision'], extra: Partial<FormLogRecord> = {}): FormLogRecord => ({
   ts,
@@ -39,4 +39,15 @@ test('lines: header: pick, or the header alone; why only when not answered; titl
 test('clockTime: local hours and minutes, two digits each', () => {
   assert.equal(clockTime(new Date(2026, 11, 17, 9, 5).getTime()), '09:05')
   assert.equal(clockTime(new Date(2026, 11, 17, 23, 41).getTime()), '23:41')
+})
+
+test('why left: counted by kind, most common first; answered and cancelled are not counted', () => {
+  const left = (why: string) => entry(1, 'left-for-mike', { why })
+  assert.deepEqual(leftTally([entry(2, 'answered'), left('Q1: deny word "push"'), left('session type office has autoForm off'), left('Q2: deny word "merge"'), left('Q1: header "X" not in autoForm.allow'), left('odd')]), [
+    ['deny word', 2],
+    ['type off', 1],
+    ['not on allow list', 1],
+    ['other', 1]
+  ])
+  assert.deepEqual(leftTally([entry(1, 'answered')]), [])
 })

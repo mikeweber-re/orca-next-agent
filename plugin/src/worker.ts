@@ -49,7 +49,7 @@ import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from
 import { mergePaneState, remotePaneStates, toPaneLists, type PaneLists, type PaneState, type RemotePaneState } from './panes'
 import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
-import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
+import { appendAudit, denyText, formHash, NO_RATE, outOfScope, notAllowed, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
 import { coldNotice, planCold, type CachedPane } from './coldalert'
 import { nodeOrcaCli, nodeOrcaLayouts, orcaBin, type OrcaCli, type OrcaLayouts, nodeRunStats, type RunStats } from './orcacli'
@@ -1967,6 +1967,8 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!verdict.ok) return skip(verdict.why)
       const form = parseForm(event.input)
       const questions = form.ok ? form.questions : []
+      const outside = notAllowed(questions, config.autoForm.allow, type.id)
+      if (outside) return skip(outside)
       // The delayed path types into the pane later: it must know which pane and which call.
       if (path === 'cancel-message' && (!event.terminalId || !event.callId)) return skip('no terminal or call id to wait on')
       const hash = formHash(questions)

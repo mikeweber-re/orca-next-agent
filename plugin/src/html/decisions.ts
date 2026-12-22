@@ -47,6 +47,24 @@ export const questionLine = (question: FormLogQuestion): string => {
 /** The why line, shown for every decision but `answered` (where it only repeats the picks). */
 export const whyLine = (entry: FormLogRecord): string | null => (entry.decision === 'answered' || entry.why === '' ? null : entry.why)
 
+/** What kept a form from being answered, coarse enough to count. */
+const REASONS: readonly (readonly [RegExp, string])[] = [
+  [/deny word/, 'deny word'],
+  [/session type .* has autoForm off/, 'type off'],
+  [/not in autoForm\.allow$/, 'not on allow list'],
+  [/recommended options/, 'no single Recommended'],
+  [/multi-select/, 'multi-select'],
+  [/approval tag/, 'approval tag'],
+  [/limit of|same form asked again/, 'limit'],
+  [/^dry run/, 'dry run, would answer']
+]
+
+/** Why the forms left for Mike were left, most common first; empty when none were. */
+export const leftTally = (entries: readonly FormLogRecord[]): readonly (readonly [string, number])[] => {
+  const reasons = filterDecisions(entries, 'left').map((e) => REASONS.find(([pattern]) => pattern.test(e.why))?.[1] ?? 'other')
+  return [...new Set(reasons)].map((r) => [r, reasons.filter((x) => x === r).length] as const).sort((a, b) => b[1] - a[1])
+}
+
 const two = (n: number): string => String(n).padStart(2, '0')
 
 /** Local wall-clock time, "14:03". */

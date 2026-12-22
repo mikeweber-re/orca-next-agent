@@ -1348,6 +1348,18 @@ test('auto-form: past perHour it leaves forms for Mike and notifies once; the to
   await worker.deactivate()
 })
 
+test('auto-form allow list: only listed headers are answered, and a deny word still wins', async () => {
+  const { worker } = await formWorker({ autoForm: true }, { categories: [TICKETS], autoForm: { delayMinutes: 0, allow: [{ header: modelQ.header, type: 'tickets' }] } })
+  const fire = async (questions: JsonValue[]) => ((await worker.hooks.fire('agent.tool.before', ask('term_ticket', questions))) as { kind: string }).kind
+  const other = { ...modelQ, header: 'Else' }
+  assert.equal(await fire([modelQ, other]), 'continue')
+  assert.ok(worker.logs.includes('auto-form: left for you (Q2: header "Else" not in autoForm.allow)'), worker.logs.join('\n'))
+  assert.equal(await fire([{ ...modelQ, question: 'Push it?' }]), 'continue')
+  assert.ok(worker.logs.includes('auto-form: left for you (Q1: deny word "push")'))
+  assert.equal(await fire([modelQ]), 'deny')
+  await worker.deactivate()
+})
+
 // Delayed auto-form (autoForm.delayMinutes > 0): the form shows; after the delay Esc, then one [auto-form] message.
 const RULE_LINE = '─'.repeat(40)
 const FORM_SCREEN = ['☐ Model', 'Which model?', '❯ 1. Opus (Recommended)', '  2. Sonnet', 'Enter to select · Esc to cancel']

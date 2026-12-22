@@ -44,6 +44,7 @@ import {
   FILTER_LABEL,
   filterCounts,
   filterDecisions,
+  leftTally,
   questionLine,
   whyLine,
   type DecisionFilter
@@ -621,6 +622,7 @@ const Decisions = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const entries = payload?.entries ?? []
   const counts = filterCounts(entries)
   const shown = filterDecisions(entries, state.decisionFilter)
+  const tally = leftTally(entries).map(([why, n]) => `${why} ${n}`).join(' · ')
   const hint = 'Controlled by the Decision log setting (Settings > Auto-form).'
   const body =
     payload === null
@@ -644,6 +646,7 @@ const Decisions = ({ state, on }: { state: PanelState; on: On }): VNode => {
         >${FILTER_LABEL[id]}<span class="na-count">${counts[id]}</span></button>`
       )}
     </div>
+    ${tally !== '' && html`<p class="na-muted na-dec-tally" title="Why the forms in this list were left for you">Why left: ${tally}</p>`}
     ${payload !== null && entries.length > 0 && !payload.enabled && html`<p class="na-muted">The decision log is off; these are older lines. ${hint}</p>`}
     ${body}
   </section>`

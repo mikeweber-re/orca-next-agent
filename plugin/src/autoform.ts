@@ -20,6 +20,11 @@ export type AutoFormConfig = {
   readonly agents: readonly string[]
   /** A form where any of these words (or a common form of it) shows anywhere is left for Mike. */
   readonly denyWords: readonly string[]
+  /**
+   * Which forms may be answered at all: every question must match a rule. Empty: any form the other
+   * checks pass. It only narrows; deny words, approval tags and the Recommended rule still apply.
+   */
+  readonly allow: readonly AllowRule[]
   /** At most this many answers per hour across all panes. */
   readonly perHour: number
   /** At most this many answers per hour in one workspace; null: same as `perHour`. */
@@ -34,6 +39,9 @@ export type AutoFormConfig = {
   readonly log: { readonly enabled: boolean; readonly path: string }
 }
 
+/** A question this rule covers: its header matches the glob, in this session type when `type` is set. */
+export type AllowRule = { readonly header: string; readonly type?: string }
+
 /**
  * Built-in deny words: generic actions with outside effects. Words for one team's own tools or rules
  * belong in that team's config.json (`autoForm.denyWords`), on top of these.
@@ -47,6 +55,7 @@ export const DEFAULT_DENY_WORDS: readonly string[] = [
 export const DEFAULT_AUTO_FORM: AutoFormConfig = {
   agents: ['claude'],
   denyWords: DEFAULT_DENY_WORDS,
+  allow: [],
   perHour: 10,
   perWorkspaceHour: null,
   dryRun: false,
@@ -150,6 +159,24 @@ const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.tri
 /** A simple glob: `*` matches any run of characters, everything else is literal; whole string, any case. */
 export const globMatch = (glob: string, text: string): boolean =>
   new RegExp(`^${glob.trim().split('*').map(escape).join('.*')}$`, 'i').test(text.trim())
+
+/** Why an `autoForm.allow` entry is not usable, or null. */
+export const allowProblem = (value: unknown): string | null => {
+  if (!isObject(value)) return 'expected { header: glob, type?: session type id }'
+  const unknown = Object.keys(value).filter((k) => k !== 'header' && k !== 'type')
+  if (unknown.length > 0) return `unknown key ${unknown.join(', ')} (use header, type)`
+  if (typeof value.header !== 'string' || value.header.trim() === '') return 'header: expected a non-empty glob'
+  if (value.type !== undefined && (typeof value.type !== 'string' || value.type.trim() === '')) return 'type: expected a session type id'
+  return null
+}
+
+/** Null when every question's header matches a rule for this session type (or there are no rules), else why not. */
+export const notAllowed = (questions: readonly Question[], allow: readonly AllowRule[], typeId: string): string | null => {
+  if (allow.length === 0) return null
+  const rules = allow.filter((r) => r.type === undefined || same(r.type, typeId))
+  const at = questions.findIndex((q) => !rules.some((r) => globMatch(r.header, q.header)))
+  return at < 0 ? null : `Q${at + 1}: header "${shown(questions[at]?.header ?? '')}" not in autoForm.allow`
+}
 
 /** The pane's session type, as src/categories.ts resolved it. */
 export type PlaceType = { readonly id: string; readonly autoForm: boolean }

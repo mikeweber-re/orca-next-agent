@@ -174,6 +174,16 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
         help: 'A form that mentions any of these goes to you. Built-in words stay; add your own.'
       },
       {
+        id: 'autoForm.allowNote',
+        source: cfg('autoForm'),
+        kind: 'rule',
+        readOnly: true,
+        default: 'autoForm.allow in config.json lists the question headers auto-form may answer. Empty: any form that passes the other checks.',
+        label: 'Allow list',
+        help: 'It only narrows: deny words still win.',
+        open: { file: 'config', label: 'Edit list' }
+      },
+      {
         id: 'autoForm.recommendedOnly',
         source: cfg('autoForm'),
         kind: 'rule',
@@ -372,6 +382,7 @@ export const FILE_ONLY: readonly string[] = [
   'feed.denyAnswer.text',
   'feed.denyAnswer.enter',
   'autoForm.log.path',
+  'autoForm.allow',
   'agentStats.command',
   'agentStats.pollSeconds',
   'agentStats.timeoutSeconds',

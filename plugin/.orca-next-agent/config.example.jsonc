@@ -330,6 +330,14 @@
       "plugin", "install", "enable", "grant", "permission"
     ],
 
+    // array of { "header": glob, "type"?: session type id }. Default: [] (no allow list).
+    // With entries, a form is answered only when the header of every question matches one ("*" is
+    // any run of characters, any case), in that session type when "type" is set. It only narrows:
+    // deny words, approval tags and the one-Recommended rule still apply, and the session type
+    // still needs autoForm on. A bad entry is skipped; a list with only bad entries allows nothing.
+    // Example: [{ "header": "Resume" }, { "header": "Handoff*", "type": "tickets" }]
+    "allow": [],
+
     // whole number, 0 to 100. Default: 10.
     // At most this many forms answered per hour across all panes; past that, forms go to you and
     // you get one notification. The same form asked again in the same pane always goes to you.

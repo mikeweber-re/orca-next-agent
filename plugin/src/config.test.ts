@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
+import { notAllowed } from './autoform'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText, patchConfigText, unsetConfigText } from './config'
 
 /** Drops `//` and `/* *\/` comments outside strings: enough JSONC for the example file. */
@@ -298,4 +299,15 @@ test('panel.show: all on by default; each key on its own; a wrong type keeps the
   const bad = parseConfig({ panel: { show: { arrows: 'no' } } })
   assert.equal(bad.config.panel.show.arrows, true)
   assert.equal(bad.problems.length, 1)
+})
+
+test('autoForm.allow: bad rules are skipped with a problem; a list that is all bad allows nothing, never everything', () => {
+  const some = parseConfig({ autoForm: { allow: [{ header: 'Resume' }, { header: '' }, { header: 'x', tpye: 'y' }] } })
+  assert.deepEqual(some.config.autoForm.allow, [{ header: 'Resume' }])
+  assert.equal(some.problems.length, 2)
+  for (const allow of ['Resume', [{ heder: 'Resume' }]]) {
+    const none = parseConfig({ autoForm: { allow } })
+    assert.equal(none.problems.length, 1)
+    assert.ok(notAllowed([{ question: 'q', header: 'Resume', options: [] }], none.config.autoForm.allow, 'office') !== null)
+  }
 })

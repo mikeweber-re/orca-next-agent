@@ -116,6 +116,8 @@ workspace (or the agent when the log has none) and the agent, the decision, a "d
 nothing was picked) and, unless it was answered, why. Click an entry to see each question in full
 with its options, the pick marked, and the wait, terminal and path.
 
+Since 0.9.27 a line above the list counts why the forms in it were left ("deny word 62 · type off 31").
+
 When the log is empty or off, the tab says so and points at the Decision log setting (Settings >
 Auto-form). Turning the log off keeps showing the lines already written, with a note. The tab you
 pick stays for as long as the panel is open; each open starts on Queue, and a Working or Idle
@@ -179,6 +181,13 @@ block draws instead of a row.
 The built-in deny words are generic since 0.9.6 (merge, push, deploy, delete, send, secret and the
 like). Words for your own tools go in `autoForm.denyWords`; a list there replaces the built-in one,
 so keep the built-in words in it.
+
+**Allow list** (since 0.9.27): `autoForm.allow` in config.json lists rules like
+`{ "header": "Resume" }` or `{ "header": "Handoff*", "type": "tickets" }`. With any rule there, a form is
+answered only when every question's header matches one (`*` globs, any case; `type` is a session type
+id). It only narrows: deny words, approval tags, the one-Recommended rule and each type's `autoForm`
+switch still apply. Empty is no allow list. A list whose entries are all bad allows nothing. To try
+one, set `autoForm.dryRun` and read what it would have answered on the Decisions tab.
 
 Orca settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`, `pauseAll`)
 are written with `orca.settings.set`; config.json options go through the worker's `config.set`,

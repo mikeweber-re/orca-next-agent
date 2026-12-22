@@ -14,8 +14,7 @@ import {
   parseForm,
   rateCheck,
   recommendedAnswers,
-  type AuditEntry
-} from './autoform'
+  type AuditEntry, notAllowed } from './autoform'
 
 const option = (label: string, extra: Record<string, unknown> = {}) => ({ label, description: `${label} does a thing`, ...extra })
 const question = (header: string, labels: readonly string[], extra: Record<string, unknown> = {}) => ({
@@ -174,4 +173,15 @@ test('globs: * is any run of characters, whole name, any case', () => {
   // Regex characters are literal.
   assert.ok(!globMatch('PROJ.1', 'PROJX1'))
   assert.ok(globMatch('HomeBase (main)', 'homebase (main)'))
+})
+
+test('allow list: empty allows all; else every header must match a rule for the session type', () => {
+  const q = (header: string) => ({ question: 'Go?', header, options: [] })
+  assert.equal(notAllowed([q('Anything')], [], 'office'), null)
+  const allow = [{ header: 'Resume' }, { header: 'hand*', type: 'tickets' }]
+  assert.equal(notAllowed([q('resume ')], allow, 'office'), null)
+  assert.equal(notAllowed([q('Resume run')], allow, 'office'), 'Q1: header "Resume run" not in autoForm.allow')
+  assert.equal(notAllowed([q('Resume'), q('Handoff')], allow, 'tickets'), null)
+  assert.equal(notAllowed([q('Resume'), q('Handoff')], allow, 'office'), 'Q2: header "Handoff" not in autoForm.allow')
+  assert.equal(notAllowed([q('')], allow, 'tickets'), 'Q1: header "" not in autoForm.allow')
 })

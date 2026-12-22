@@ -15,7 +15,7 @@ export const PANEL_LAYOUT = ['top', 'bottom'] as const
 export type PanelLayout = (typeof PANEL_LAYOUT)[number]
 
 import { ruleProblem, type Rule } from './rules'
-import { DEFAULT_AUTO_FORM, type AutoFormConfig } from './autoform'
+import { allowProblem, DEFAULT_AUTO_FORM, type AutoFormConfig } from './autoform'
 import { checkCategory, checkControls, DEFAULT_CONTROLS, migrateAutoFormScope, type Category, type Controls } from './categories'
 import { hoursProblem, type Hours } from './hours'
 import { checkButtons, type PanelButton } from './buttons'
@@ -311,6 +311,7 @@ type Leaf =
   | { readonly kind: 'int'; readonly min: number; readonly max: number }
   | { readonly kind: 'buttons' }
   | { readonly kind: 'rules' }
+  | { readonly kind: 'allowRules' }
   | { readonly kind: 'string' }
   | { readonly kind: 'strings' }
   | { readonly kind: 'hours' }
@@ -353,6 +354,7 @@ const SPEC: Spec = {
   autoForm: {
     agents: { kind: 'strings' },
     denyWords: { kind: 'strings' },
+    allow: { kind: 'allowRules' },
     perHour: { kind: 'int', min: 0, max: 100 },
     perWorkspaceHour: { kind: 'intOrNull', min: 0, max: 100 },
     delayMinutes: { kind: 'number', min: 0 },
@@ -424,6 +426,9 @@ const clampInt = (leaf: { min: number; max: number }, value: unknown, path: stri
   return clamped === value ? { value } : { value: clamped, problem: `${path}: ${value} is outside ${leaf.min}..${leaf.max} or not whole; using ${clamped}` }
 }
 
+/** An allow list no form passes: a rule for a session type no pane can have. */
+const ALLOW_NOTHING = [{ header: '*', type: '(none)' }] as const
+
 const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
   if (leaf.kind === 'hours') {
     if (value === null) return { value: null }
@@ -477,6 +482,14 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
     const checked = value.map((item, index) => ({ item, problem: ruleProblem(item), index }))
     const bad = checked.flatMap(({ problem, index }) => (problem ? [`${path}[${index}]: ${problem}; rule skipped`] : []))
     return { value: checked.filter(({ problem }) => problem === null).map(({ item }) => item), ...(bad.length > 0 ? { problem: bad } : {}) }
+  }
+  if (leaf.kind === 'allowRules') {
+    // A list that is all bad must not read as empty: empty allows every form. A rule that matches nothing takes its place.
+    if (!Array.isArray(value)) return { value: ALLOW_NOTHING, problem: `${path}: expected an array, got ${typeName(value)}; no form is allowed until it is fixed` }
+    const checked = value.map((item, index) => ({ item, problem: allowProblem(item), index }))
+    const bad = checked.flatMap(({ problem, index }) => (problem ? [`${path}[${index}]: ${problem}; rule skipped`] : []))
+    const good = checked.filter(({ problem }) => problem === null).map(({ item }) => item)
+    return { value: good.length === 0 && bad.length > 0 ? ALLOW_NOTHING : good, ...(bad.length > 0 ? { problem: bad } : {}) }
   }
   if (leaf.kind === 'buttons') {
     if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }
