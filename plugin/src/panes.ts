@@ -1,5 +1,5 @@
 // Panes that are not in line: who is working and who sits idle, for the HTML panel. Pure: no Orca calls.
-import type { AgentState } from './queue'
+import { labelsOf, remoteKey, splitPaneKey, type AgentState, type RemoteLabels, type RemotePane, type RuntimeAgent } from './queue'
 
 /** What the worker remembers about each local pane (keyed by terminal id, else pane key). */
 export type PaneState = {
@@ -12,6 +12,42 @@ export type PaneState = {
   readonly since?: number
 }
 
+/** What the worker remembers about each pane on a paired host, from its last poll (keyed by `remoteKey`). */
+export type RemotePaneState = PaneState & {
+  readonly hostId: string
+  readonly paneKey: string
+  /** Where to reveal it; null when the host named no workspace. */
+  readonly remote: RemotePane | null
+  readonly labels: RemoteLabels
+}
+
+/**
+ * One poll of a paired host as pane states. `workspaceId` is the host's worktree id. A pane still in
+ * the state `before` held keeps its start time; a pane listed twice keeps the older row.
+ */
+export const remotePaneStates = (
+  hostId: string,
+  agents: readonly RuntimeAgent[],
+  before: ReadonlyMap<string, RemotePaneState> = new Map()
+): ReadonlyMap<string, RemotePaneState> =>
+  agents.reduce<Map<string, RemotePaneState>>((acc, a) => {
+    const key = remoteKey(hostId, a.paneKey)
+    const kept = acc.get(key)
+    if (kept?.since !== undefined && kept.since <= a.updatedAt) return acc
+    const prior = before.get(key)
+    return acc.set(key, {
+      state: a.state,
+      workspaceId: a.worktreeId,
+      since: prior?.since !== undefined && prior.state === a.state ? Math.min(prior.since, a.updatedAt) : a.updatedAt,
+      ...(a.title ? { title: a.title } : {}),
+      ...(a.agent ? { agent: a.agent } : {}),
+      hostId,
+      paneKey: a.paneKey,
+      remote: a.worktreeId === null ? null : { hostId, worktreeId: a.worktreeId, ...splitPaneKey(a.paneKey) },
+      labels: labelsOf(a)
+    })
+  }, new Map())
+
 /** One working or idle pane, as the HTML panel draws it. */
 export type PaneRow = {
   readonly key: string
@@ -20,6 +56,8 @@ export type PaneRow = {
   readonly since?: number
   readonly agent?: string
   readonly workspace?: string
+  /** The paired host's id, absent for this machine. */
+  readonly host?: string
 }
 
 export type PaneLists = { readonly working: readonly PaneRow[]; readonly idle: readonly PaneRow[] }
@@ -28,24 +66,27 @@ export const NO_PANES: PaneLists = { working: [], idle: [] }
 
 /**
  * Working panes, then idle ones (done and not in line), each oldest first, titled by the pane's
- * title or its key. `workspaceName` maps a workspace id to its name when known.
+ * title or its key. `workspaceName` maps a workspace id to its name when known; a paired pane falls
+ * back to its host's own name for the workspace.
  */
 export const toPaneLists = (
-  states: ReadonlyMap<string, PaneState>,
+  states: ReadonlyMap<string, PaneState | RemotePaneState>,
   inLine: ReadonlySet<string>,
   workspaceName: (id: string) => string | undefined = () => undefined
 ): PaneLists => {
   const rows = [...states]
     .filter(([key, s]) => s.state === 'working' || (s.state === 'done' && !inLine.has(key)))
     .map(([key, s]): PaneRow => {
-      const workspace = s.workspaceId ? workspaceName(s.workspaceId) : undefined
+      const far = 'hostId' in s ? s : null
+      const workspace = (s.workspaceId ? workspaceName(s.workspaceId) : undefined) ?? far?.labels.workspace
       return {
         key,
-        title: s.title ?? key,
+        title: s.title ?? far?.paneKey ?? key,
         state: s.state === 'working' ? 'working' : 'idle',
         ...(s.since !== undefined ? { since: s.since } : {}),
         ...(s.agent ? { agent: s.agent } : {}),
-        ...(workspace ? { workspace } : {})
+        ...(workspace ? { workspace } : {}),
+        ...(far ? { host: far.hostId } : {})
       }
     })
     .sort((a, b) => (a.since ?? 0) - (b.since ?? 0))

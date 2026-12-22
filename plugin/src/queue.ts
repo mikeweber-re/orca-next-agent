@@ -22,7 +22,12 @@ export type Waiting = {
   readonly sessionId?: string
   /** The agent kind (claude, codex, ...), from `agents.list`; status events do not say. */
   readonly agent?: string
+  /** What a paired host calls the pane's workspace and repository; absent for this machine's panes. */
+  readonly labels?: RemoteLabels
 }
+
+/** The workspace and repository names in a paired host's `agent.list` row. */
+export type RemoteLabels = { readonly workspace?: string; readonly repo?: string }
 
 /** Where a pane on a paired host lives, as that host's `agent.list` and the desktop's `terminal.reveal` name it. */
 export type RemotePane = {
@@ -42,6 +47,10 @@ export type RuntimeAgent = {
   readonly title?: string | null
   readonly state: AgentState
   readonly updatedAt: number
+  /** The workspace's name on that host. */
+  readonly workspace?: string | null
+  /** The repository's name on that host. */
+  readonly repo?: string | null
 }
 
 /** Keyed by terminal id when Orca names one, else by pane key; host and pane key for paired hosts (see `entryKey`). */
@@ -162,6 +171,17 @@ export const splitPaneKey = (paneKey: string): { tabId: string; leafId: string |
 /** Queue key of a paired host's pane: the host id keeps panes on different hosts apart. */
 export const remoteKey = (hostId: string, paneKey: string): string => `${hostId}|${paneKey}`
 
+export const labelsOf = (a: RuntimeAgent): RemoteLabels => ({
+  ...(a.workspace ? { workspace: a.workspace } : {}),
+  ...(a.repo ? { repo: a.repo } : {})
+})
+
+/** The path in a worktree id (`<repo id>::<path>`), or null when it has none. */
+export const worktreePath = (worktreeId: string): string | null => {
+  const at = worktreeId.indexOf('::')
+  return at < 0 ? null : worktreeId.slice(at + 2) || null
+}
+
 /**
  * Replaces one paired host's entries with what its `agent.list` reports now. There are no events for
  * paired hosts, so each poll is the whole truth for that host: panes it no longer lists, or lists as
@@ -185,7 +205,9 @@ export const replaceHost = (queue: Queue, hostId: string, agents: readonly Runti
       title: a.title ?? undefined,
       state: a.state,
       since: prior && prior.state === a.state ? Math.min(prior.since, a.updatedAt) : a.updatedAt,
-      remote: { hostId, worktreeId: a.worktreeId, ...splitPaneKey(a.paneKey) }
+      remote: { hostId, worktreeId: a.worktreeId, ...splitPaneKey(a.paneKey) },
+      agent: a.agent ?? undefined,
+      labels: labelsOf(a)
     })
   })
   return next

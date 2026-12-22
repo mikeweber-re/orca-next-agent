@@ -1,7 +1,7 @@
 // Which workspace and project each waiting agent belongs to, and the panel's groups. Pure: no Orca calls.
 import type { GroupBy } from './config'
 import type { PanelRow } from './protocol'
-import type { Waiting } from './queue'
+import { worktreePath, type RemoteLabels, type Waiting } from './queue'
 
 /** One workspace as `workspace.list` (and `project.list`, for the project name) describes it. */
 export type WorkspaceName = { readonly name: string; readonly project: string | null; readonly path?: string | null }
@@ -30,19 +30,38 @@ export const needsProjectList = (workspaces: readonly ListedWorkspace[]): boolea
 export const workspaceIdOf = (w: Waiting): string | null =>
   w.remote ? w.remote.worktreeId : (w.workspaceListId ?? w.workspaceId)
 
-/** The workspace and project names for a row, when the cache knows the pane's workspace. */
+export type RemotePlace = { readonly workspace: string | null; readonly project: string | null; readonly path: string | null }
+
+/** A paired pane's place: Orca's own names first, else what the host's `agent.list` says. */
+export const remotePlace = (worktreeId: string | null, labels: RemoteLabels, names: Names): RemotePlace => {
+  const found = worktreeId === null ? undefined : names.get(worktreeId)
+  return {
+    workspace: found?.name ?? labels.workspace ?? null,
+    project: found?.project ?? labels.repo ?? null,
+    path: found?.path ?? (worktreeId === null ? null : worktreePath(worktreeId))
+  }
+}
+
+/** The workspace and project names for a row, when the cache (or the pane's paired host) names them. */
 export const namesFor = (w: Waiting, names: Names): { workspace?: string; project?: string } => {
+  if (w.remote) {
+    const { workspace, project } = remotePlace(w.remote.worktreeId, w.labels ?? {}, names)
+    return { ...(workspace ? { workspace } : {}), ...(project ? { project } : {}) }
+  }
   const id = workspaceIdOf(w)
   const found = id === null ? undefined : names.get(id)
   if (!found) return {}
   return { workspace: found.name, ...(found.project ? { project: found.project } : {}) }
 }
 
-/** True when some pane's workspace is missing from the cache: time to read `workspace.list` again. */
-export const hasMiss = (queue: Iterable<Waiting>, names: Names): boolean =>
+/**
+ * True when some pane's workspace is missing from the cache: time to read `workspace.list` again.
+ * `unlisted` holds paired worktree ids the last read did not name: asking again would not help.
+ */
+export const hasMiss = (queue: Iterable<Waiting>, names: Names, unlisted: ReadonlySet<string> = new Set()): boolean =>
   [...queue].some((w) => {
     const id = workspaceIdOf(w)
-    return id !== null && !names.has(id)
+    return id !== null && !names.has(id) && !(w.remote && unlisted.has(id))
   })
 
 export type PanelGroup = { readonly key: string; readonly label: string; readonly rows: readonly PanelRow[] }

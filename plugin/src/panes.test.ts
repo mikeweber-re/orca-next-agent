@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
-import { mergePaneState, toPaneLists, type PaneState } from './panes'
+import { mergePaneState, remotePaneStates, toPaneLists, type PaneState } from './panes'
+import type { RuntimeAgent } from './queue'
 
 const states = new Map<string, PaneState>([
   ['t_work2', { state: 'working', workspaceId: 'ev-w', title: 'later', since: 20, agent: 'codex' }],
@@ -29,4 +30,17 @@ test('a later event without a title or agent keeps the ones known; since resets 
     since: 9
   })
   assert.deepEqual(mergePaneState(before, { state: 'done', workspaceId: 'w' }), { state: 'done', workspaceId: 'w', title: 'kept', agent: 'claude' })
+})
+
+const far = (paneKey: string, state: RuntimeAgent['state'], updatedAt: number, extra: Partial<RuntimeAgent> = {}): RuntimeAgent => ({ paneKey, worktreeId: 'repo::/srv/ops', state, updatedAt, ...extra })
+
+test('a poll of a paired host as pane states: the start time holds while the state does; no title falls back to the pane key', () => {
+  const first = remotePaneStates('runtime:x', [far('t:l', 'working', 10, { title: null, workspace: 'master', repo: 'ops' })])
+  const second = remotePaneStates('runtime:x', [far('t:l', 'working', 30, { title: 'story' })], first)
+  assert.equal(second.get('runtime:x|t:l')?.since, 10)
+  assert.equal(remotePaneStates('runtime:x', [far('t:l', 'done', 40)], second).get('runtime:x|t:l')?.since, 40)
+  assert.deepEqual(toPaneLists(first, new Set()).working, [{ key: 'runtime:x|t:l', title: 't:l', state: 'working', since: 10, workspace: 'master', host: 'runtime:x' }])
+  // Orca's own name for the workspace wins over the host's.
+  assert.equal(toPaneLists(first, new Set(), (id) => (id === 'repo::/srv/ops' ? 'Ops' : undefined)).working[0]?.workspace, 'Ops')
+  assert.deepEqual(toPaneLists(remotePaneStates('runtime:x', [far('t:l', 'done', 1)]), new Set(['runtime:x|t:l'])).idle, [])
 })

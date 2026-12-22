@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { groupRows, hasMiss, namesFor, needsProjectList, toNames } from './grouping'
+import { groupRows, hasMiss, namesFor, needsProjectList, remotePlace, toNames } from './grouping'
 import type { PanelRow } from './protocol'
 import type { Waiting } from './queue'
 
@@ -70,4 +70,20 @@ test('names come from workspace.list, project names from project.list when a row
   assert.equal(hasMiss([local, remote], names), false)
   assert.equal(hasMiss([local, lost], names), true)
   assert.equal(hasMiss([{ ...local, workspaceListId: undefined, workspaceId: null }], names), false)
+})
+
+test('a paired pane is named by Orca first, then by its host; its path is the part of the worktree id after "::"', () => {
+  const labels = { workspace: 'master', repo: 'ops (Dev Server)' }
+  assert.deepEqual(remotePlace('r1::/srv/ops', labels, new Map()), { workspace: 'master', project: 'ops (Dev Server)', path: '/srv/ops' })
+  const names = toNames([{ id: 'r1::/srv/ops', name: 'Ops', project: 'ops', path: '/srv/ops' }])
+  assert.deepEqual(remotePlace('r1::/srv/ops', labels, names), { workspace: 'Ops', project: 'ops', path: '/srv/ops' })
+  assert.deepEqual(remotePlace('plain', {}, new Map()), { workspace: null, project: null, path: null })
+})
+
+test('a paired workspace the last read did not name is not a miss again; a local one still is', () => {
+  const pane = (extra: Partial<Waiting>): Waiting => ({ paneKey: 'p', workspaceId: null, terminalId: undefined, title: 'p', state: 'waiting', since: 1, ...extra })
+  const remote = pane({ remote: { hostId: 'runtime:x', worktreeId: 'r::/a', tabId: 'p', leafId: null } })
+  assert.equal(hasMiss([remote], new Map()), true)
+  assert.equal(hasMiss([remote], new Map(), new Set(['r::/a'])), false)
+  assert.equal(hasMiss([pane({ workspaceId: 'w' })], new Map(), new Set(['w'])), true)
 })
