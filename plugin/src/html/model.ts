@@ -154,6 +154,8 @@ export const holdIcons = (config: Config): readonly HoldIcon[] => [
 export type ResolvedEntry = {
   readonly key: string
   readonly title: string
+  /** The agent kind, when the history knows it. */
+  readonly agent?: string
   readonly description: string
   readonly icon: 'check' | 'close'
   readonly at: number
@@ -162,6 +164,7 @@ export type ResolvedEntry = {
 const fromHistory = (item: ResolvedItem): ResolvedEntry => ({
   key: `resolved:${item.key}:${item.at}`,
   title: item.title,
+  ...(item.agent ? { agent: item.agent } : {}),
   description: [RESOLUTION_LABEL[item.how], item.wants.split('\n')[0]].filter(Boolean).join(', '),
   icon: item.how === 'denied' || item.how === 'rule-denied' ? 'close' : 'check',
   at: item.at

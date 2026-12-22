@@ -67,25 +67,27 @@ export const NO_PANES: PaneLists = { working: [], idle: [] }
 /**
  * Working panes, then idle ones (done and not in line), each oldest first, titled by the pane's
  * title or its key. `workspaceName` maps a workspace id to its name when known; a paired pane falls
- * back to its host's own name for the workspace.
+ * back to its host's own name for the workspace. `kindOf` names a pane's agent kind when its state does not.
  */
 export const toPaneLists = (
   states: ReadonlyMap<string, PaneState | RemotePaneState>,
   inLine: ReadonlySet<string>,
   workspaceName: (id: string) => string | undefined = () => undefined,
-  hostName: (id: string) => string = (id) => id
+  hostName: (id: string) => string = (id) => id,
+  kindOf: (key: string) => string | undefined = () => undefined
 ): PaneLists => {
   const rows = [...states]
     .filter(([key, s]) => s.state === 'working' || (s.state === 'done' && !inLine.has(key)))
     .map(([key, s]): PaneRow => {
       const far = 'hostId' in s ? s : null
       const workspace = (s.workspaceId ? workspaceName(s.workspaceId) : undefined) ?? far?.labels.workspace
+      const agent = s.agent ?? kindOf(key)
       return {
         key,
         title: s.title ?? far?.paneKey ?? key,
         state: s.state === 'working' ? 'working' : 'idle',
         ...(s.since !== undefined ? { since: s.since } : {}),
-        ...(s.agent ? { agent: s.agent } : {}),
+        ...(agent ? { agent } : {}),
         ...(workspace ? { workspace } : {}),
         ...(far ? { host: hostName(far.hostId) } : {})
       }

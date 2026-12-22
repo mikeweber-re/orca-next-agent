@@ -53,6 +53,9 @@ list, top to bottom:
   it is on only while that pane is the focused terminal (see Arrow row and button grid). It is
   disabled before your first jump, when the pane is on a paired host, or once its terminal closed.
   `panel.show.enter` false hides it and Jump to next takes the whole row. Narrow sidebars drop the badge.
+- Each agent's title starts with a small mark for its provider (since 0.9.23; `src/html/provider.ts`):
+  Claude, Codex, Antigravity and Gemini have their own, any other shows its first letter, and an agent
+  Orca has not named yet shows none. In Needs you, Working, Idle, Snoozed and Resolved.
 - Under them (since 0.9.12): the arrow row, the target line and your own button grid.
 - Tabs (since 0.9.18): Queue (everything below), Decisions (see Decisions tab) and, since 0.9.19,
   Events (see Live event feed). On Queue, a two-line event ticker sits under the tabs while

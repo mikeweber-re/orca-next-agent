@@ -18,6 +18,8 @@ export type PanelRow = {
   readonly key: string
   readonly title: string
   readonly state: 'blocked' | 'waiting' | 'done'
+  /** The agent kind (claude, codex, ...), once Orca named it. */
+  readonly agent?: string
   /** When the agent entered this state (ms). */
   readonly since: number
   /** The paired host's name, or its id when it has none; absent for this machine. */

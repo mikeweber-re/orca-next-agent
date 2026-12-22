@@ -293,6 +293,7 @@ test('Working, Idle, Snoozed, Resolved and More all start folded with their coun
   const open = draw([...msgs, ...(['working', 'idle', 'snoozed', 'resolved', 'more'] as const).map((section): Msg => ({ type: 'toggle-section', section }))])
   const text = textOf(open.tree)
   assert.ok(text.includes('coder codex · PROJ-2'))
+  assert.equal(findAll(open.tree, byLabel('Codex')).length, 1)
   assert.ok(text.includes('zed done, on box 5m left'))
   assert.ok(text.includes('auto auto-approved: Bash `npm test`, pressed Yes'))
   press(one(open.tree, byLabel('Unsnooze zed')))

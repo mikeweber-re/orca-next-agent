@@ -319,7 +319,7 @@ test('panels get the line in jump order, hear when it changes, and jump by key',
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
   assert.deepEqual(await worker.request('queue.get'), {
     rows: [
-      { key: 'term_old', title: 'old', state: 'waiting', since: 1, workspace: 'w', preview: 'term_old asks' },
+      { key: 'term_old', title: 'old', state: 'waiting', since: 1, agent: 'claude', workspace: 'w', preview: 'term_old asks' },
       { key: 'term_live', title: 'live', state: 'blocked', since: 4, workspace: 'w', preview: 'term_live asks' }
     ],
     snoozed: []
@@ -597,7 +597,7 @@ test('snooze and pin: the badge and the shortcut skip snoozed agents, pinned go 
   assert.equal(badge(), '1')
   const line = await worker.request('queue.get')
   assert.deepEqual(line.rows.map((r) => r.key), ['term_live'])
-  assert.deepEqual(line.snoozed, [{ key: 'term_old', title: 'old', state: 'waiting', since: 1, workspace: 'w', until: 1_000 + 600_000 }])
+  assert.deepEqual(line.snoozed, [{ key: 'term_old', title: 'old', state: 'waiting', since: 1, agent: 'claude', workspace: 'w', until: 1_000 + 600_000 }])
   assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
   assert.equal(await worker.command('next'), 'Jumped to live (waiting)')
 

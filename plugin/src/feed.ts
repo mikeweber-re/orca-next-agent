@@ -28,6 +28,8 @@ export type FeedItem = {
   /** The queue key, as `queue.jump` and `queue.answer` take it. */
   readonly key: string
   readonly title: string
+  /** The agent kind (claude, codex, ...), once Orca named it. */
+  readonly agent?: string
   /** Workspace name, or the paired host for a remote pane. */
   readonly place?: string
   /** When it started waiting (ms). */
@@ -78,6 +80,7 @@ export const toItems = (rows: readonly PanelRow[], terminalIds: ReadonlySet<stri
       return {
         key: row.key,
         title: row.title,
+        ...(row.agent ? { agent: row.agent } : {}),
         ...(place ? { place } : {}),
         since: row.since,
         kind: kindOf(row),

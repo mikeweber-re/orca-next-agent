@@ -101,15 +101,20 @@ type HostPoll = { readonly failures: number; readonly nextAt: number; readonly a
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
 
-const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, names: Names, hostName: (id: string) => string, previews?: ReadonlyMap<string, Preview>) => {
+/** A local terminal's agent kind (claude, codex, ...), when known. */
+type KindOf = (terminalId: string) => string | undefined
+
+const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, names: Names, hostName: (id: string) => string, previews?: ReadonlyMap<string, Preview>, kindOf: KindOf = () => undefined) => {
   const key = entryKey(w)
   const call = w.terminalId && !w.remote ? pending.get(w.terminalId) : undefined
   const preview = previews?.get(key)
+  const agent = w.agent ?? (w.terminalId && !w.remote ? kindOf(w.terminalId) : undefined)
   return {
     key,
     title: w.title ?? w.paneKey,
     state: w.state,
     since: w.since,
+    ...(agent ? { agent } : {}),
     ...(w.remote ? { host: hostName(w.remote.hostId) } : {}),
     ...(call ? { pending: call.summary } : {}),
     ...(call?.full ? { pendingFull: call.full } : {}),
@@ -134,10 +139,11 @@ export const toLine = (
   previews?: ReadonlyMap<string, Preview>,
   names: Names = new Map(),
   priority?: PriorityOf,
-  hostName: (id: string) => string = (id) => id
+  hostName: (id: string) => string = (id) => id,
+  kindOf?: KindOf
 ): PanelLine => ({
-  rows: ordered(awake(queue, holds, now), holds.pinned, priority).map((w) => toRow(w, holds.pinned, pending, names, hostName, previews)),
-  snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending, names, hostName), until: w.until }))
+  rows: ordered(awake(queue, holds, now), holds.pinned, priority).map((w) => toRow(w, holds.pinned, pending, names, hostName, previews, kindOf)),
+  snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending, names, hostName, undefined, kindOf), until: w.until }))
 })
 
 export const toStalledRows = (stalled: StalledMap): StalledRow[] =>
@@ -324,7 +330,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Each paired host's panes and states from its last poll. */
     let remoteStates: ReadonlyMap<string, ReadonlyMap<string, RemotePaneState>> = new Map()
     /**
-     * The provider (claude, codex, ...) of each local terminal, for the Working hover. Status events
+     * The provider (claude, codex, ...) of each local terminal, for the Working hover and the rows' marks. Status events
      * do not say; it comes from `agents.list` (seed, and once per new terminal) and the tool hooks.
      */
     let kinds: ReadonlyMap<string, string> = new Map()
@@ -568,7 +574,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const panelLine = (): PanelLine => {
       const now = deps.now()
       const recent = approved.filter((a) => now - a.at < AUTO_APPROVED_SHOW_MS)
-      const base = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf, hostName)
+      const base = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf, hostName, (id) => kinds.get(id))
       return recent.length > 0 ? { ...base, autoApproved: [...recent] } : base
     }
 
@@ -838,7 +844,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const paneLists = (): PaneLists =>
-      toPaneLists(new Map([...states, ...remotePanes()]), new Set(line().keys()), (id) => names.get(listIds.get(id) ?? id)?.name, hostName)
+      toPaneLists(new Map([...states, ...remotePanes()]), new Set(line().keys()), (id) => names.get(listIds.get(id) ?? id)?.name, hostName, (key) => kinds.get(key))
 
     /** Posts the working and idle panes to open panels when they changed (the HTML panel shows them). */
     const postPanes = (): void => {
@@ -1350,10 +1356,14 @@ export const makeWorker = (deps: Deps): Worker => {
       setQueue(applyEvent(queue, event, await readIncludeDone(orca)))
       const joined = [...line()].filter(([key, w]) => !lineBefore.has(key) && isAsking(w.state)).map(([key]) => key)
       noteState(event.terminalId ?? event.paneKey, effectiveState(event).state, event.workspaceId ?? null, { title: event.title, since: effectiveState(event).since })
-      // The provider only feeds the Working hover: learn it on the side, then refresh the items.
+      // The provider feeds the Working hover and the rows' marks: learn it on the side, then refresh both.
       if (event.terminalId && !kinds.has(event.terminalId) && !kindAsked.has(event.terminalId)) {
         void learnKinds(event.terminalId, event.workspaceListId)
-          .then(async () => (kinds.has(event.terminalId ?? '') ? refreshItems(await readAutoNext(orca)) : undefined))
+          .then(async () => {
+            if (!kinds.has(event.terminalId ?? '')) return
+            postRows()
+            await refreshItems(await readAutoNext(orca))
+          })
           .catch((error: unknown) => orca.log(`kinds: refresh failed (${errorText(error)})`))
       }
       if (wasInLine && event.terminalId && effectiveState(event).state === 'working') pending = forgetTerminal(pending, event.terminalId)

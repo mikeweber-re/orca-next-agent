@@ -19,6 +19,11 @@ test('working panes come first, oldest first; idle is done and not in line; wait
   assert.deepEqual(lists.idle, [{ key: 't_done', title: 't_done', state: 'idle', since: 5 }])
 })
 
+test('kindOf names the agent of a pane whose state does not; the state wins when both do', () => {
+  const lists = toPaneLists(states, new Set(['t_inline']), undefined, undefined, (key) => (key === 't_done' || key === 't_work1' ? 'antigravity' : undefined))
+  assert.deepEqual([...lists.working, ...lists.idle].map((r) => [r.key, r.agent]), [['t_work1', 'claude'], ['t_work2', 'codex'], ['t_done', 'antigravity']])
+})
+
 test('a later event without a title or agent keeps the ones known; since resets on a new state', () => {
   const before: PaneState = { state: 'working', workspaceId: 'w', title: 'kept', agent: 'claude', since: 1 }
   assert.deepEqual(mergePaneState(before, { state: 'working', workspaceId: 'w' }), { ...before })

@@ -49,6 +49,7 @@ import { ArrowRow, ButtonGrid, TargetLine } from './grid-view'
 import type { ButtonTarget } from '../focus'
 import type { PanelButton } from '../buttons'
 import type { PanelShow } from '../config'
+import { providerMark } from './provider'
 import { html, icon, type VNode } from './ui'
 
 /** What the components call; src/html/panel.ts supplies them. */
@@ -359,7 +360,7 @@ const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNod
       onMouseEnter=${(event: { currentTarget: Element }) => (isOpen ? undefined : on.hover(row.key, event.currentTarget))}
     >
       <span class="na-dot" aria-hidden="true"></span>
-      <span class="na-title" title=${row.title}>${row.pinned && html`<span class="na-pin" aria-hidden="true">★</span>`}${row.title}</span>
+      <span class="na-title" title=${row.title}>${providerMark(row.agent)}${row.pinned && html`<span class="na-pin" aria-hidden="true">★</span>`}${row.title}</span>
       <span class="na-state">${row.state}</span>
       <span class=${`na-age${late ? ' is-late' : ''}`} title=${late ? `Waiting ${age}, past ${config.notify.afterMinutes} min` : `Waiting ${age}`}>${age}</span>
       <button class=${`na-jump${isTop ? ' na-jump--next' : ''}`} aria-label=${`Jump to ${row.title}`} title=${jumpTip} onClick=${only(() => on.act({ kind: 'jump-line', key: row.key }))}>Jump</button>
@@ -452,7 +453,7 @@ const PaneLine = ({ row, now, on }: { row: PaneRow; now: number; on: On }): VNod
   return html`<li key=${row.key} class=${`na-item na-item--${row.state}`}>
     <div class="na-row na-row--pane" tabindex="0" data-nav="pane" data-key=${row.key} aria-label=${`${row.title}, ${row.state}${meta ? `, ${meta}` : ''}`}>
       <span class="na-dot" aria-hidden="true"></span>
-      <span class="na-title" title=${row.title}>${row.title}</span>
+      <span class="na-title" title=${row.title}>${providerMark(row.agent)}${row.title}</span>
       <span class="na-meta" title=${meta}>${meta}</span>
       <span class="na-age">${row.since !== undefined ? ago(now - row.since) : ''}</span>
       <button class="na-jump" aria-label=${`Jump to ${row.title}`} title=${`Jump to ${row.title}`} onClick=${only(() => on.act({ kind: 'jump-pane', key: row.key }))}>Jump</button>
@@ -483,7 +484,7 @@ const SnoozedList = ({ rows, now, on }: { rows: readonly SnoozedRow[]; now: numb
       const meta = [row.state, placeOf(row)].filter(Boolean).join(', ')
       return html`<li key=${row.key} class="na-line">
         ${icon('pause')}
-        <span class="na-title" title=${row.title}>${row.title}</span>
+        <span class="na-title" title=${row.title}>${providerMark(row.agent)}${row.title}</span>
         <span class="na-meta" title=${meta}>${meta}</span>
         <span class="na-age" title="Snooze left">${ago(row.until - now)} left</span>
         <button class="na-btn" aria-label=${`Unsnooze ${row.title}`} onClick=${() => on.act({ kind: 'hold', key: row.key, action: 'unsnooze' })}>Unsnooze</button>
@@ -497,7 +498,7 @@ const ResolvedList = ({ entries, now }: { entries: readonly ResolvedEntry[]; now
     ${entries.map(
       (entry) => html`<li key=${entry.key} class=${`na-line na-line--${entry.icon}`}>
         ${icon(entry.icon)}
-        <span class="na-title" title=${entry.title}>${entry.title}</span>
+        <span class="na-title" title=${entry.title}>${providerMark(entry.agent)}${entry.title}</span>
         <span class="na-meta" title=${entry.description}>${entry.description}</span>
         <span class="na-age">${ago(now - entry.at)}</span>
       </li>`

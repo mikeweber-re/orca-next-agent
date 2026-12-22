@@ -157,6 +157,11 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 @keyframes na-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .na-item--working .na-dot { animation: none; } }
 .na-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.na-prov { display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: -2px; color: var(--na-text); }
+.na-prov svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+.na-prov--claude { color: #d97757; }
+.na-prov--antigravity, .na-prov--gemini { color: #4285f4; }
+.na-prov--letter { font-size: 9px; font-weight: 600; line-height: 12px; text-align: center; border-radius: 3px; background: var(--na-line); vertical-align: 0; }
 .na-pin { color: var(--na-accent); margin-right: 3px; }
 .na-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--na-muted); font-size: 11px; }
 .na-state { font-size: 10px; color: var(--na-muted); text-transform: uppercase; letter-spacing: 0.05em; }
