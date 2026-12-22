@@ -258,6 +258,13 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-select { display: flex; align-items: center; gap: 8px; }
 .na-select select { flex: 1; min-width: 0; padding: 2px 4px; border-radius: var(--na-radius); border: 1px solid var(--na-line); background: var(--na-surface); }
 
+/* Paired hosts: one small line each, at the end of the queue. */
+.na-hosts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--na-muted); }
+.na-host { display: flex; gap: 6px; white-space: nowrap; }
+.na-host-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.na-host-status { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.na-host.is-failing .na-host-status { color: var(--na-amber); }
+
 .na-skeleton { display: flex; flex-direction: column; gap: 4px; }
 .na-skeleton span { height: 26px; border-radius: 4px; background: var(--na-surface); animation: na-pulse 1.4s ease-in-out infinite; }
 .na-off { padding: 16px 8px; text-align: center; display: flex; flex-direction: column; gap: 4px; }

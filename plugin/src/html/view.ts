@@ -7,7 +7,7 @@ import type { FeedItem } from '../feed'
 import { groupRows } from '../grouping'
 import { withKey, type KeyHints } from '../keys'
 import type { PaneRow } from '../panes'
-import type { PanelRow, SnoozedRow, StalledRow } from '../protocol'
+import type { HostRow, PanelRow, SnoozedRow, StalledRow } from '../protocol'
 import { formatDuration, type DayStats } from '../stats'
 import type { Action } from './actions'
 import {
@@ -15,6 +15,7 @@ import {
   answerChoices,
   GROUP_LABEL,
   holdIcons,
+  hostStatus,
   isLate,
   needYou,
   offersReply,
@@ -447,7 +448,7 @@ const Fold = ({ id, label, count, open, flash, on, body }: FoldProps): VNode => 
 `
 
 const PaneLine = ({ row, now, on }: { row: PaneRow; now: number; on: On }): VNode => {
-  const meta = [row.agent, row.workspace].filter(Boolean).join(' · ')
+  const meta = [row.agent, row.workspace, row.host && `on ${row.host}`].filter(Boolean).join(' · ')
   return html`<li key=${row.key} class=${`na-item na-item--${row.state}`}>
     <div class="na-row na-row--pane" tabindex="0" data-nav="pane" data-key=${row.key} aria-label=${`${row.title}, ${row.state}${meta ? `, ${meta}` : ''}`}>
       <span class="na-dot" aria-hidden="true"></span>
@@ -461,6 +462,20 @@ const PaneLine = ({ row, now, on }: { row: PaneRow; now: number; on: On }): VNod
 
 const PaneList = ({ rows, now, on, empty }: { rows: readonly PaneRow[]; now: number; on: On; empty: string }): VNode =>
   rows.length === 0 ? html`<p class="na-empty">${empty}</p>` : html`<ul class="na-list">${rows.map((row) => PaneLine({ row, now, on }))}</ul>`
+
+/** One small line per paired host; nothing without any. */
+const HostLines = ({ hosts, now }: { hosts: readonly HostRow[]; now: number }): VNode | null =>
+  hosts.length === 0
+    ? null
+    : html`<ul class="na-hosts" aria-label="Paired hosts">
+        ${hosts.map((host) => {
+          const status = hostStatus(host, now)
+          return html`<li key=${host.id} class=${`na-host${host.failing ? ' is-failing' : ''}`} title=${`${host.id}: ${status}`}>
+            <span class="na-host-name">${host.id}</span>
+            <span class="na-host-status">${status}</span>
+          </li>`
+        })}
+      </ul>`
 
 const SnoozedList = ({ rows, now, on }: { rows: readonly SnoozedRow[]; now: number; on: On }): VNode => html`
   <ul class="na-list" aria-label="Snoozed agents">
@@ -682,7 +697,8 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
           fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, now, on, empty: 'Nobody idle' })),
           snoozed.length > 0 && fold('snoozed', 'Snoozed', snoozed.length, () => SnoozedList({ rows: snoozed, now, on })),
           resolved.length > 0 && fold('resolved', 'Resolved', resolved.length, () => ResolvedList({ entries: resolved, now })),
-          fold('more', 'More', undefined, () => More({ state, on }))
+          fold('more', 'More', undefined, () => More({ state, on })),
+          HostLines({ hosts: state.hosts, now })
         ]}
   </div>`
 }

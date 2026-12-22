@@ -10,6 +10,7 @@ import {
   flipsUp,
   formQuestion,
   holdIcons,
+  hostStatus,
   isLate,
   moveFocus,
   needYou,
@@ -49,6 +50,16 @@ test('rowPlace: grouped by workspace the row leaves the place out; else the pair
   assert.equal(rowPlace(row({ workspace: 'PROJ-1' }), 'workspace'), undefined)
   assert.equal(rowPlace(row({ workspace: 'PROJ-1' }), 'none'), 'PROJ-1')
   assert.equal(rowPlace(row({ workspace: 'PROJ-1', host: 'box' }), 'project'), 'on box')
+  // Under a workspace's header a paired row still says its host; under the host's own header it need not.
+  assert.equal(rowPlace(row({ workspace: 'PROJ-1', host: 'box' }), 'workspace'), 'on box')
+  assert.equal(rowPlace(row({ host: 'box' }), 'workspace'), undefined)
+})
+
+test('hostStatus: when the host last answered, or that it is failing', () => {
+  assert.equal(hostStatus({ id: 'h', answeredAt: 1_000, failing: false }, 5_000), 'answered 4s ago')
+  assert.equal(hostStatus({ id: 'h', answeredAt: 0, failing: true }, 180_000), 'failing, last answered 3m ago')
+  assert.equal(hostStatus({ id: 'h', answeredAt: null, failing: true }, 0), 'failing, never answered')
+  assert.equal(hostStatus({ id: 'h', answeredAt: null, failing: false }, 0), 'not asked yet')
 })
 
 test('isLate: past notify.afterMinutes with notifications on', () => {

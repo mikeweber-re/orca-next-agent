@@ -3,7 +3,7 @@
 import type { AnswerButton, Config, GroupBy, PanelLayout, TypedAnswer } from '../config'
 import { GROUP_BY } from '../config'
 import { kindOf, RESOLUTION_LABEL, type FeedItem, type PanelAnswerKind, type ResolvedItem } from '../feed'
-import type { AutoApprovedRow, PanelRow } from '../protocol'
+import type { AutoApprovedRow, HostRow, PanelRow } from '../protocol'
 
 /** "40s", "4m", "2h", "3d". */
 export const ago = (ms: number): string => {
@@ -20,8 +20,19 @@ export const needYou = (count: number): string => `${count} need${count === 1 ? 
 /** Where the agent runs: its paired host, else its workspace. */
 export const placeOf = (row: Pick<PanelRow, 'host' | 'workspace'>): string | undefined => (row.host ? `on ${row.host}` : row.workspace)
 
-/** Grouped by workspace, the group header already names the place, so the row does not. */
-export const rowPlace = (row: PanelRow, groupBy: GroupBy): string | undefined => (groupBy === 'workspace' ? undefined : placeOf(row))
+/**
+ * Grouped by workspace, the group header already names the place, so the row does not; a paired pane
+ * under a workspace's name still says its host.
+ */
+export const rowPlace = (row: PanelRow, groupBy: GroupBy): string | undefined =>
+  groupBy === 'workspace' && !(row.host && row.workspace) ? undefined : placeOf(row)
+
+/** "answered 4s ago", or that the host is failing and when it last answered. */
+export const hostStatus = (host: HostRow, now: number): string => {
+  const last = host.answeredAt === null ? null : `answered ${ago(now - host.answeredAt)} ago`
+  if (host.failing) return last === null ? 'failing, never answered' : `failing, last ${last}`
+  return last ?? 'not asked yet'
+}
 
 /** The wait time turns amber once it passes `notify.afterMinutes` (with notifications on). */
 export const isLate = (row: Pick<PanelRow, 'since'>, config: Config, now: number): boolean =>

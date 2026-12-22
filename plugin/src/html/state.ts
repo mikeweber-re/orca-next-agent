@@ -9,7 +9,7 @@ import { applyButtonEdit, buttonChanges, buttonsFrom, type ButtonEdit, type Butt
 import type { Feed } from '../feed'
 import type { KeyHints } from '../keys'
 import { NO_PANES, type PaneLists } from '../panes'
-import type { PanelLine, PanelSection, StalledRow, TypePreviewRow } from '../protocol'
+import type { HostRow, PanelLine, PanelSection, StalledRow, TypePreviewRow } from '../protocol'
 import type { DayStats } from '../stats'
 import type { DecisionsPayload } from '../decisions'
 import type { DecisionFilter } from './decisions'
@@ -32,6 +32,8 @@ export type PanelState = {
   /** null until the worker first answers. */
   readonly line: PanelLine | null
   readonly panes: PaneLists
+  /** Paired hosts and when each last answered. */
+  readonly hosts: readonly HostRow[]
   /** Agents whose terminal closed while they waited. */
   readonly stalled: readonly StalledRow[]
   /** null until the worker first answers. */
@@ -132,6 +134,7 @@ export const initialState = (now: number): PanelState => ({
   update: null,
   line: null,
   panes: NO_PANES,
+  hosts: [],
   stalled: [],
   feed: null,
   config: DEFAULT_CONFIG,
@@ -179,6 +182,7 @@ export type Msg =
   | { readonly type: 'update'; readonly update: UpdateState }
   | { readonly type: 'line'; readonly line: PanelLine }
   | { readonly type: 'panes'; readonly panes: PaneLists }
+  | { readonly type: 'hosts'; readonly hosts: readonly HostRow[] }
   | { readonly type: 'stalled'; readonly stalled: readonly StalledRow[] }
   | { readonly type: 'feed'; readonly feed: Feed }
   | { readonly type: 'config'; readonly config: Config }
@@ -264,6 +268,8 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, line: msg.line }
     case 'panes':
       return { ...state, panes: msg.panes }
+    case 'hosts':
+      return { ...state, hosts: msg.hosts }
     case 'stalled':
       return { ...state, stalled: msg.stalled }
     case 'feed':
