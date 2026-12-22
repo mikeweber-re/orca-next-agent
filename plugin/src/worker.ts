@@ -1672,6 +1672,7 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.panels.handle('update.get', () => update)
     orca.panels.handle('update.check', () => checkUpdate())
     orca.panels.handle('update.apply', () => applyUpdate())
+    orca.panels.handle('update.reload', () => updateAndReload())
     orca.panels.handle('panel.visible', ({ visible }, { panel }) => {
       seenPanels = reportVisible(seenPanels, panel.id, visible, deps.now())
       return { ok: true as const }
@@ -2568,6 +2569,19 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.log(`update: failed (${applied.why})`)
       setUpdate({ kind: 'failed', current, latest, why: applied.why })
       return { ok: false, message: `Update failed: ${applied.why}` }
+    }
+    /** The header's reload button: takes a newer version when there is one, else restarts on the files here. */
+    const updateAndReload = async (): Promise<{ ok: boolean; message: string }> => {
+      if (!updater) return { ok: false, message: 'No update check in this worker' }
+      if (update.kind === 'updating') return { ok: false, message: `Already updating to ${update.latest}` }
+      const state = await checkUpdate()
+      if (state.kind === 'available' || state.kind === 'manual') return applyUpdate()
+      const reloaded = await updater.reload()
+      orca.log(`update: reload ${reloaded.ok ? 'asked for' : `failed (${reloaded.why})`}`)
+      if (!reloaded.ok) return { ok: false, message: `Reload failed: ${reloaded.why}` }
+      return state.kind === 'current'
+        ? { ok: true, message: `Already on the latest (${state.version}); reloading` }
+        : { ok: true, message: `Could not check GitHub${state.kind === 'unknown' ? ` (${state.why})` : ''}; reloading this version` }
     }
     // After an Update press the worker restarts on the new files: say whether it landed.
     const confirmUpdate = async (): Promise<void> => {

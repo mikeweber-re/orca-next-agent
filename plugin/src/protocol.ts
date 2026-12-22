@@ -213,6 +213,8 @@ declare module 'orca' {
     'update.check': { output: UpdateState }
     /** The Update button: fast-forwards the folder when the check allows it; Orca then restarts the worker. */
     'update.apply': { output: { ok: boolean; message: string } }
+    /** Checks origin/main, takes a newer version when there is one, and reloads the plugin either way. */
+    'update.reload': { output: { ok: boolean; message: string } }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel when who is in line, or their state, changes. */

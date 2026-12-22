@@ -105,6 +105,7 @@ const TopBar = ({ update, count, auto, idle, form, enter, keys, buttons, target,
     <div class="na-bar-row na-bar-title">
       <span class="na-brand">Orca Next Agent</span>
       ${UpdateButton({ update, on })}
+      ${ReloadButton({ update, on })}
       ${Gear({ on })}
     </div>
     <div class="na-bar-row na-bar-controls">
@@ -184,6 +185,10 @@ const UpdateButton = ({ update, on }: { update: UpdateState | null; on: On }): V
     ? html`<button class=${`na-update${update?.kind === 'available' ? ' is-ready' : ''}`} disabled=${label.busy} title=${label.tip} aria-label=${label.tip} onClick=${() => on.act({ kind: 'update' })}>${label.text}</button>`
     : null
 }
+
+/** Always there: pulls a newer version from GitHub when there is one, then reloads the plugin. */
+const ReloadButton = ({ update, on }: { update: UpdateState | null; on: On }): VNode =>
+  html`<button class="na-icon-btn na-reload" aria-label="Update and reload" title="Update and reload: get the latest version from GitHub, then restart the plugin" disabled=${update?.kind === 'updating'} onClick=${() => on.act({ kind: 'update-reload' })}>${icon('refresh')}</button>`
 
 const Gear = ({ on }: { on: On }): VNode =>
   html`<button class="na-icon-btn na-gear" aria-label="Settings" title="Settings" onClick=${() => on.msg({ type: 'view', view: 'settings' })}>${icon('gear')}</button>`

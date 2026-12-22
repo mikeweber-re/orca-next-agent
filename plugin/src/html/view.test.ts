@@ -497,6 +497,14 @@ test('ticker: on the Queue tab the newest two events of the last 8 s; a press op
   assert.ok(PANEL_CSS.includes('animation: na-ticker 8s ease-out forwards'))
 })
 
+test('reload button: always there, off while an update runs', () => {
+  const idle = draw([])
+  press(one(idle.tree, byLabel('Update and reload')))
+  assert.deepEqual(idle.acts, [{ kind: 'update-reload' }])
+  const busy = draw([{ type: 'update', update: { kind: 'updating', current: '0.9.23', latest: '0.9.24' } }])
+  assert.equal(one(busy.tree, byLabel('Update and reload')).props.disabled, true)
+})
+
 test('update button: hidden while current, Update when available, disabled while updating', () => {
   const updateBtn = (msgs: readonly Msg[]) => findAll(draw(msgs).tree, hasClass('na-update'))
   assert.equal(updateBtn([]).length, 0)

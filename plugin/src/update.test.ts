@@ -85,6 +85,47 @@ test('nodeUpdater.apply refuses another branch or local edits, and merges the ex
   assert.deepEqual(calls.at(-1), ['orca', 'plugin', 'dev', 'reload', '/p', '--json'])
 })
 
+test('nodeUpdater.reload reads the folder, then restarts the worker; a failed read restarts nothing', async () => {
+  const calls: string[][] = []
+  const exec = (ok: boolean) => async (bin: string, args: readonly string[]) => (calls.push([bin, ...args]), ok ? { ok: true as const, value: '' } : { ok: false as const, why: 'needs approval' })
+  assert.deepEqual(await nodeUpdater('orca', '/p', exec(true), 0).reload(), { ok: true, value: null })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(calls, [['orca', 'plugin', 'dev', 'reload', '/p', '--json'], ['orca', 'plugin', 'restart', 'local.next-agent', '--json']])
+  calls.length = 0
+  assert.deepEqual(await nodeUpdater('orca', '/p', exec(false), 0).reload(), { ok: false, why: 'needs approval' })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(calls.length, 1)
+})
+
+test('worker: update.reload merges a newer version, reloads when current or offline, and refuses one that needs approval', async () => {
+  const { mockHost, mountWorker } = await import('orca/testing')
+  const { makeWorker } = await import('./worker')
+  const run = async (fetched: Parameters<typeof judge>[0], reload: { ok: true; value: null } | { ok: false; why: string } = { ok: true, value: null }) => {
+    const did: string[] = []
+    const main = makeWorker({
+      revealTab: async () => ({ ok: true }),
+      preloadReveal: async () => null,
+      remote: noPairedHosts,
+      pollMs: 0,
+      now: () => 0,
+      schedule: () => () => undefined,
+      updater: { fetch: async () => fetched, apply: async (c) => (did.push(`merge ${c}`), { ok: true, value: null }), reload: async () => (did.push('reload'), reload) },
+      updateCheckMs: 60_000
+    })
+    const w = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: mockHost({ results: { 'notifications.show': { delivered: true } } }) })
+    const answer = await w.request('update.reload')
+    await w.deactivate()
+    return { did, answer }
+  }
+  const m = manifest('0.9.20')
+  assert.deepEqual(await run(snap(m, m, '0.9.23', '0.9.24')), { did: ['merge abc123'], answer: { ok: true, message: 'Updating to 0.9.24; the plugin restarts' } })
+  assert.deepEqual(await run(snap(m, m, '0.9.24', '0.9.24')), { did: ['reload'], answer: { ok: true, message: 'Already on the latest (0.9.24); reloading' } })
+  assert.deepEqual(await run({ ok: false, why: 'offline' }), { did: ['reload'], answer: { ok: true, message: 'Could not check GitHub (offline); reloading this version' } })
+  assert.deepEqual(await run(snap(m, m, '0.9.24', '0.9.24'), { ok: false, why: 'no CLI' }), { did: ['reload'], answer: { ok: false, message: 'Reload failed: no CLI' } })
+  const grants = await run(snap(m, manifest('0.9.21'), '0.9.23', '0.9.24'))
+  assert.deepEqual([grants.did, grants.answer.ok], [[], false])
+})
+
 test('worker: announces a new version once, Update merges the checked commit, and the restart confirms it', async () => {
   const { mockHost, mountWorker } = await import('orca/testing')
   const { makeWorker } = await import('./worker')
@@ -99,7 +140,7 @@ test('worker: announces a new version once, Update merges the checked commit, an
     pollMs: 0,
     now: () => 0,
     schedule: (fn, ms) => (timers.push({ fn, ms }), () => undefined),
-    updater: { fetch: async () => snap(manifest('0.9.20'), remote, '0.9.20', remoteBuild), apply: async (c) => (merged.push(c), { ok: true, value: null }) },
+    updater: { fetch: async () => snap(manifest('0.9.20'), remote, '0.9.20', remoteBuild), apply: async (c) => (merged.push(c), { ok: true, value: null }), reload: async () => ({ ok: false, why: 'unused' }) },
     updateCheckMs: 60_000
   })
   const host = mockHost({ results: { 'notifications.show': { delivered: true } } })
@@ -120,7 +161,7 @@ test('worker: announces a new version once, Update merges the checked commit, an
     pollMs: 0,
     now: () => 0,
     schedule: (fn, ms) => (timers.push({ fn, ms }), () => undefined),
-    updater: { fetch: async () => snap(manifest('0.9.20'), remote, '0.9.21', remoteBuild), apply: async () => ({ ok: false, why: 'unused' }) },
+    updater: { fetch: async () => snap(manifest('0.9.20'), remote, '0.9.21', remoteBuild), apply: async () => ({ ok: false, why: 'unused' }), reload: async () => ({ ok: false, why: 'unused' }) },
     updateCheckMs: 60_000
   })
   const w2 = await mountWorker({ default: again.activate, deactivate: again.deactivate }, { host })

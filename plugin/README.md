@@ -816,6 +816,11 @@ newer, you get one desktop notification and the header shows a button beside the
   the button doesn't merge. Pressing it says what changed. Update by hand: `git pull`, then
   `orca plugin enable local.next-agent` prints the fingerprint to approve.
 
+**Reload button** (since 0.9.24): the round arrow beside the gear, always shown. It checks `origin/main`
+at once. A newer version goes the same way as the Update button, with the same refusals. With nothing
+newer, or GitHub out of reach, it restarts the plugin on the files already here (`orca plugin dev reload`,
+then `orca plugin restart`, since a reload alone leaves the worker running when no file changed).
+
 **Releasing:** count up `BUILD` in `src/build.ts` with every release. Leave `orca-plugin.json`'s
 `version` alone unless access, commands, shortcuts, panels or status bar items change, because Orca
 asks for re-approval whenever that version changes (tested: 0.9.21 in the manifest went pending; the

@@ -42,6 +42,8 @@ export type Updater = {
   readonly fetch: () => Promise<Result<Snapshot>>
   /** Fast-forwards the folder to `commit` (on main, no local edits) and asks Orca to reload it; never throws. */
   readonly apply: (commit: string) => Promise<Result<null>>
+  /** Has Orca read the folder again, then restarts the worker shortly after answering; never throws. */
+  readonly reload: () => Promise<Result<null>>
 }
 
 /** Storage key: the version an Update press moved to, so the restarted worker can say it landed. */
@@ -120,6 +122,11 @@ export const updateNotice = (state: UpdateState): { readonly title: string; read
       ? { title: `Next Agent ${state.latest} is available`, body: `It changes ${state.changes.join(', ')}, so update it from a terminal and approve the new grants.` }
       : null
 
+/** The plugin's key in Orca: the manifest's publisher and name. */
+const PLUGIN_KEY = 'local.next-agent'
+/** Time for the panel to get its answer before the worker it asked stops (ms). */
+const RESTART_AFTER_MS = 500
+
 /** The release number's file, relative to the plugin folder. */
 const BUILD_FILE = 'src/build.ts'
 
@@ -136,7 +143,7 @@ const run: Run = (bin, args, timeoutMs) =>
   })
 
 /** git and the orca CLI in `pluginDir`'s repository. `orcaBin`: the CLI path, as src/orcacli.ts finds it. */
-export const nodeUpdater = (orcaBin: string, pluginDir: string = PLUGIN_DIR, exec: Run = run): Updater => {
+export const nodeUpdater = (orcaBin: string, pluginDir: string = PLUGIN_DIR, exec: Run = run, restartAfterMs: number = RESTART_AFTER_MS): Updater => {
   const git = (args: readonly string[], timeoutMs = 15_000) => exec('git', ['-C', pluginDir, ...args], timeoutMs)
   return {
     fetch: async () => {
@@ -170,6 +177,14 @@ export const nodeUpdater = (orcaBin: string, pluginDir: string = PLUGIN_DIR, exe
       // Orca reloads on the file change by itself, which may stop this worker before the CLI answers;
       // the reload is for a watcher that missed it. Its answer does not change the outcome.
       void exec(orcaBin, ['plugin', 'dev', 'reload', pluginDir, '--json'], 30_000)
+      return { ok: true, value: null }
+    },
+    reload: async () => {
+      // `dev reload` picks up a file change Orca's watcher missed, and leaves the worker alone when
+      // nothing changed; `restart` always starts it fresh.
+      const read = await exec(orcaBin, ['plugin', 'dev', 'reload', pluginDir, '--json'], 30_000)
+      if (!read.ok) return read
+      setTimeout(() => void exec(orcaBin, ['plugin', 'restart', PLUGIN_KEY, '--json'], 30_000), restartAfterMs)
       return { ok: true, value: null }
     }
   }

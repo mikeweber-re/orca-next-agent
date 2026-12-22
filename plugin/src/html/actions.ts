@@ -38,6 +38,7 @@ export type Action =
   | { readonly kind: 'types-preview'; readonly categories: readonly unknown[]; readonly categoryDefaults: Controls }
   /** The Update button: the worker fast-forwards the plugin folder, or says why not. */
   | { readonly kind: 'update' }
+  | { readonly kind: 'update-reload' }
 
 export type Bridge = {
   readonly request: PluginBridgeApi['request']
@@ -47,7 +48,11 @@ export type Bridge = {
 
 /** What the panel changes before the worker answers: a sent reply empties its box. */
 export const before = (action: Action): readonly Msg[] =>
-  action.kind === 'reply' && action.text.trim() !== '' ? [{ type: 'draft', key: action.key, text: '' }] : []
+  action.kind === 'reply' && action.text.trim() !== ''
+    ? [{ type: 'draft', key: action.key, text: '' }]
+    : action.kind === 'update-reload'
+      ? [{ type: 'note', note: 'Checking GitHub for a newer version…' }]
+      : []
 
 /** Jumps and resumes that worked say so; anything else is a problem worth showing. */
 const WORKED = /^(Jumped to|Resumed) /
@@ -119,6 +124,8 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
       const { panes } = await request('categories.preview', { categories: [...action.categories], categoryDefaults: action.categoryDefaults })
       return [{ type: 'cat-preview', panes }]
     }
+    case 'update-reload':
+      return [{ type: 'note', note: (await request('update.reload')).message }]
     case 'update': {
       return [{ type: 'note', note: (await request('update.apply')).message }]
     }
