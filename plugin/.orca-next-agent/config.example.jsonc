@@ -339,6 +339,13 @@
     // Example: [{ "header": "Resume" }, { "header": "Handoff*", "type": "tickets" }]
     "allow": [],
 
+    // array of session names (* globs, any case). Default: [].
+    // Forms from these sessions always go to you, whatever the session type, the allow list or a dry
+    // run says. With any name here, a pane whose name is not known is left for you too. A list with a
+    // bad entry denies every session until it is fixed.
+    // Example: ["my-session", "*-manual"]
+    "denySessions": [],
+
     // whole number, 0 to 100. Default: 10.
     // At most this many forms answered per hour across all panes; past that, forms go to you and
     // you get one notification. The same form asked again in the same pane always goes to you.

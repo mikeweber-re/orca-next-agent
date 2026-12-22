@@ -312,6 +312,7 @@ type Leaf =
   | { readonly kind: 'buttons' }
   | { readonly kind: 'rules' }
   | { readonly kind: 'allowRules' }
+  | { readonly kind: 'denyGlobs' }
   | { readonly kind: 'string' }
   | { readonly kind: 'strings' }
   | { readonly kind: 'hours' }
@@ -355,6 +356,7 @@ const SPEC: Spec = {
     agents: { kind: 'strings' },
     denyWords: { kind: 'strings' },
     allow: { kind: 'allowRules' },
+    denySessions: { kind: 'denyGlobs' },
     perHour: { kind: 'int', min: 0, max: 100 },
     perWorkspaceHour: { kind: 'intOrNull', min: 0, max: 100 },
     delayMinutes: { kind: 'number', min: 0 },
@@ -429,6 +431,9 @@ const clampInt = (leaf: { min: number; max: number }, value: unknown, path: stri
 /** An allow list no form passes: a rule for a session type no pane can have. */
 const ALLOW_NOTHING = [{ header: '*', type: '(none)' }] as const
 
+/** A deny list that covers every name: what a deny list that can't be read turns into. */
+const DENY_ALL = ['*'] as const
+
 const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
   if (leaf.kind === 'hours') {
     if (value === null) return { value: null }
@@ -490,6 +495,12 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
     const bad = checked.flatMap(({ problem, index }) => (problem ? [`${path}[${index}]: ${problem}; rule skipped`] : []))
     const good = checked.filter(({ problem }) => problem === null).map(({ item }) => item)
     return { value: good.length === 0 && bad.length > 0 ? ALLOW_NOTHING : good, ...(bad.length > 0 ? { problem: bad } : {}) }
+  }
+  if (leaf.kind === 'denyGlobs') {
+    // One bad entry may be the name that had to be denied, so any problem denies all.
+    return Array.isArray(value) && value.every((item) => typeof item === 'string' && item.trim() !== '')
+      ? { value }
+      : { value: DENY_ALL, problem: `${path}: expected an array of non-empty strings; every session is denied until it is fixed` }
   }
   if (leaf.kind === 'buttons') {
     if (!Array.isArray(value)) return { problem: `${path}: expected an array, got ${typeName(value)}` }

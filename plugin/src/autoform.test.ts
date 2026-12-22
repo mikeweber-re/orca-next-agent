@@ -4,6 +4,7 @@ import {
   appendAudit,
   DEFAULT_AUTO_FORM,
   DEFAULT_DENY_WORDS,
+  deniedSession,
   denyText,
   formHash,
   globMatch,
@@ -184,4 +185,13 @@ test('allow list: empty allows all; else every header must match a rule for the 
   assert.equal(notAllowed([q('Resume'), q('Handoff')], allow, 'tickets'), null)
   assert.equal(notAllowed([q('Resume'), q('Handoff')], allow, 'office'), 'Q2: header "Handoff" not in autoForm.allow')
   assert.equal(notAllowed([q('')], allow, 'tickets'), 'Q1: header "" not in autoForm.allow')
+})
+
+test('denied sessions: any known name counts, title parts too; an unknown name is denied once the list is set', () => {
+  assert.equal(deniedSession([null, undefined], []), null)
+  const deny = ['solo', '*-manual']
+  const why = 'session in autoForm.denySessions'
+  for (const names of [['solo'], ['Nick · Solo'], ['renamed tab', 'solo'], [null, 'x-manual']]) assert.equal(deniedSession(names, deny), why, names.join())
+  assert.equal(deniedSession(['solo-2', 'PROJ-1 · other'], deny), null)
+  for (const names of [[], [null, undefined], [' ']]) assert.equal(deniedSession(names, deny), 'session name unknown (autoForm.denySessions is set)')
 })

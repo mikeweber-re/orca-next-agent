@@ -51,6 +51,7 @@ export const whyLine = (entry: FormLogRecord): string | null => (entry.decision 
 const REASONS: readonly (readonly [RegExp, string])[] = [
   [/deny word/, 'deny word'],
   [/session type .* has autoForm off/, 'type off'],
+  [/autoForm\.denySessions/, 'denied session'],
   [/not in autoForm\.allow$/, 'not on allow list'],
   [/recommended options/, 'no single Recommended'],
   [/multi-select/, 'multi-select'],

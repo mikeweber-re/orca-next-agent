@@ -49,7 +49,7 @@ import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from
 import { mergePaneState, remotePaneStates, toPaneLists, type PaneLists, type PaneState, type RemotePaneState } from './panes'
 import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
-import { appendAudit, denyText, formHash, NO_RATE, outOfScope, notAllowed, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
+import { appendAudit, deniedSession, denyText, formHash, NO_RATE, outOfScope, notAllowed, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
 import { coldNotice, planCold, type CachedPane } from './coldalert'
 import { askChanged, askId, screenGate, type SeenAsk } from './remoteanswer'
@@ -904,6 +904,15 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** Context and cache figures (src/agentstats.ts), the read in flight, when the last one started, and for which command. */
     let agentStats: AgentStatsPayload = NO_AGENT_STATS
+    /** Session names by terminal id, from the last good stats read. */
+    let sessionNames: ReadonlyMap<string, readonly string[]> = new Map()
+
+    /** Why this terminal's forms are always left (`autoForm.denySessions`), or null: every name the worker knows for it counts. */
+    const sessionDenied = (terminalId: string | undefined): string | null =>
+      deniedSession(
+        terminalId ? [queue.get(terminalId)?.title, states.get(terminalId)?.title, ...(sessionNames.get(terminalId) ?? [])] : [],
+        config.autoForm.denySessions
+      )
     let readingStats: Promise<void> | null = null
     let statsReadAt = Number.NEGATIVE_INFINITY
     let statsCommand = '[]'
@@ -967,11 +976,12 @@ export const makeWorker = (deps: Deps): Worker => {
       loggedStats = log
       const unusable = !ran.ok || (parsed.stats.length === 0 && parsed.problems.length > 0)
       setAgentStats(unusable ? { ...agentStats, error: parsed.problems[0] ?? 'failed' } : { byKey: toByKey(parsed.stats), readAt: deps.now(), error: null })
+      if (!unusable) sessionNames = new Map(parsed.stats.map((s) => [s.handle, [s.session, s.label].filter((n): n is string => n !== undefined)]))
       // Old figures may miss a turn that warmed the cache, so a failed read alerts about nothing.
       if (!unusable) await checkCold()
     }
 
-    /** Reads the stats when a panel is in view (or a session type wants cold alerts) and the last read is `pollSeconds` old; one read at a time. */
+    /** Reads the stats when a panel is in view (or a session type wants cold alerts, or auto-form needs session names) and the last read is `pollSeconds` old; one read at a time. */
     const pollStats = (): void => {
       const { command, pollSeconds } = config.agentStats
       const sent = JSON.stringify(command)
@@ -980,9 +990,10 @@ export const makeWorker = (deps: Deps): Worker => {
         statsReadAt = Number.NEGATIVE_INFINITY
         loggedStats = ''
         setAgentStats(NO_AGENT_STATS)
+        sessionNames = new Map()
       }
       const now = deps.now()
-      const wanted = (config.panel.enabled && panelShown(seenPanels, now)) || coldAlertOn()
+      const wanted = (config.panel.enabled && panelShown(seenPanels, now)) || coldAlertOn() || (autoFormOn && config.autoForm.denySessions.length > 0)
       if (command.length === 0 || readingStats || !wanted || now - statsReadAt < pollSeconds * 1000) return
       statsReadAt = now
       readingStats = readStats(command, sent)
@@ -2025,6 +2036,8 @@ export const makeWorker = (deps: Deps): Worker => {
         })
         return null
       }
+      const denied = sessionDenied(event.terminalId)
+      if (denied) return skip(denied)
       if (pausedOn) return skip('paused (pauseAll)')
       const hours = config.autoForm.activeHours
       if (hours && !inHours(hours, now)) return skip(`outside autoForm.activeHours ${hoursText(hours)}`)
@@ -2406,6 +2419,9 @@ export const makeWorker = (deps: Deps): Worker => {
       const form = pendingForms.get(key)
       if (!form || form.phase !== 'waiting') return
       if (!autoFormOn) return dropForm(key, 'cancelled-pending', 'auto-form turned off')
+      // Again: the list may have changed, or the pane's name only now be known.
+      const denied = sessionDenied(form.terminalId)
+      if (denied) return dropForm(key, 'left-for-mike', denied)
       if (pausedOn) return dropForm(key, 'left-for-mike', 'paused (pauseAll)')
       const hours = config.autoForm.activeHours
       if (hours && !inHours(hours, deps.now())) return dropForm(key, 'left-for-mike', `outside autoForm.activeHours ${hoursText(hours)}`)

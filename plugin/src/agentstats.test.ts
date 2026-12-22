@@ -237,3 +237,20 @@ test('cold alert in the worker: off by default, works with no panel, skips worki
   assert.equal((await run(on, 'waiting')).shown, 0)
   assert.equal((await run({ ...on, notify: { quietHours: { from: '00:00', to: '23:59' } } }, 'done')).shown, 0)
 })
+
+test('auto-form denied sessions: the source\'s session name denies a pane whose title says something else, read with no panel in view', async () => {
+  const named: RunResult = { ok: true, stdout: JSON.stringify([{ handle: 'term_a', session: 'solo' }]) }
+  const m = await mountStats(async () => named, ['/bin/stats'], {
+    categoryDefaults: { autoForm: true },
+    autoForm: { delayMinutes: 0, denySessions: ['solo'] }
+  })
+  assert.match(await m.worker.command('toggle-auto-form') as string, /^Auto-form on for/)
+  m.clock.now += 15_000
+  await m.see(false)
+  assert.equal(m.runs.length, 1)
+  const options = [{ label: 'Yes (Recommended)', description: '' }, { label: 'No', description: '' }]
+  const call = { agent: 'claude', workspaceId: 'w', terminalId: 'term_a', tool: 'AskUserQuestion', input: { questions: [{ question: 'Go?', header: 'Go', options }] }, callId: 'c1' }
+  assert.equal(((await m.worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'continue')
+  assert.ok(m.worker.logs.includes('auto-form: left for you (session in autoForm.denySessions)'), m.worker.logs.join('\n'))
+  await m.worker.deactivate()
+})

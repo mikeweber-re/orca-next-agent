@@ -184,6 +184,16 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
         open: { file: 'config', label: 'Edit list' }
       },
       {
+        id: 'autoForm.denySessionsNote',
+        source: cfg('autoForm'),
+        kind: 'rule',
+        readOnly: true,
+        default: 'autoForm.denySessions in config.json lists session names whose forms always go to you.',
+        label: 'Denied sessions',
+        help: 'It wins over session types and the allow list.',
+        open: { file: 'config', label: 'Edit list' }
+      },
+      {
         id: 'autoForm.recommendedOnly',
         source: cfg('autoForm'),
         kind: 'rule',
@@ -383,6 +393,7 @@ export const FILE_ONLY: readonly string[] = [
   'feed.denyAnswer.enter',
   'autoForm.log.path',
   'autoForm.allow',
+  'autoForm.denySessions',
   'agentStats.command',
   'agentStats.pollSeconds',
   'agentStats.timeoutSeconds',

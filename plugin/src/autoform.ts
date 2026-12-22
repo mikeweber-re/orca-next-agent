@@ -25,6 +25,11 @@ export type AutoFormConfig = {
    * checks pass. It only narrows; deny words, approval tags and the Recommended rule still apply.
    */
   readonly allow: readonly AllowRule[]
+  /**
+   * Sessions whose forms are always left for Mike, by name (globs), whatever their session type,
+   * workspace or `allow` says, and in a dry run too. With any entry, a pane with no known name is left.
+   */
+  readonly denySessions: readonly string[]
   /** At most this many answers per hour across all panes. */
   readonly perHour: number
   /** At most this many answers per hour in one workspace; null: same as `perHour`. */
@@ -56,6 +61,7 @@ export const DEFAULT_AUTO_FORM: AutoFormConfig = {
   agents: ['claude'],
   denyWords: DEFAULT_DENY_WORDS,
   allow: [],
+  denySessions: [],
   perHour: 10,
   perWorkspaceHour: null,
   dryRun: false,
@@ -176,6 +182,17 @@ export const notAllowed = (questions: readonly Question[], allow: readonly Allow
   const rules = allow.filter((r) => r.type === undefined || same(r.type, typeId))
   const at = questions.findIndex((q) => !rules.some((r) => globMatch(r.header, q.header)))
   return at < 0 ? null : `Q${at + 1}: header "${shown(questions[at]?.header ?? '')}" not in autoForm.allow`
+}
+
+/**
+ * Null when no name the pane goes by is on `denySessions`, else why its forms are left. `names` are
+ * its titles and its session name; a title like "Nick · session" also counts as each of its parts.
+ */
+export const deniedSession = (names: readonly (string | null | undefined)[], denySessions: readonly string[]): string | null => {
+  if (denySessions.length === 0) return null
+  const known = names.flatMap((n) => (n ? [n, ...n.split('·')] : [])).filter((n) => n.trim() !== '')
+  if (known.length === 0) return 'session name unknown (autoForm.denySessions is set)'
+  return denySessions.some((g) => known.some((n) => globMatch(g, n))) ? 'session in autoForm.denySessions' : null
 }
 
 /** The pane's session type, as src/categories.ts resolved it. */

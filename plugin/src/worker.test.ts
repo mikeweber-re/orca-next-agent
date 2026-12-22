@@ -1360,6 +1360,28 @@ test('auto-form allow list: only listed headers are answered, and a deny word st
   await worker.deactivate()
 })
 
+test('auto-form denied sessions: never answered, whatever the type, workspace or allow list says, dry run included', async () => {
+  const allow = [{ header: '*' }]
+  for (const dryRun of [false, true]) {
+    const { worker } = await formWorker({ autoForm: true }, { categories: [TICKETS], categoryDefaults: { autoForm: true }, autoForm: { delayMinutes: 0, allow, dryRun, denySessions: ['solo'] } })
+    const kind = async (callId: string) => ((await worker.hooks.fire('agent.tool.before', ask('term_ticket', [modelQ], callId))) as { kind: string }).kind
+    const title = (t: string) => worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: t, state: 'working', receivedAt: 2 })
+    await title('Nick · solo')
+    assert.equal(await kind('c1'), 'continue')
+    assert.ok(worker.logs.includes('auto-form: left for you (session in autoForm.denySessions)'), worker.logs.join('\n'))
+    assert.ok(!worker.logs.some((l) => l.includes('would answer') || l.startsWith('auto-form: answered')))
+    // A pane the worker has no name for is left as well.
+    const unknown = (await worker.hooks.fire('agent.tool.before', ask('term_new', [modelQ], 'c2'))) as { kind: string }
+    assert.equal(unknown.kind, 'continue')
+    assert.ok(worker.logs.includes('auto-form: left for you (session name unknown (autoForm.denySessions is set))'))
+    // The same form in another session is still handled.
+    await title('PROJ-1234 agent')
+    assert.equal(await kind('c3'), dryRun ? 'continue' : 'deny')
+    assert.equal(worker.logs.some((l) => l.includes('dry run, would answer')), dryRun)
+    await worker.deactivate()
+  }
+})
+
 // Delayed auto-form (autoForm.delayMinutes > 0): the form shows; after the delay Esc, then one [auto-form] message.
 const RULE_LINE = '─'.repeat(40)
 const FORM_SCREEN = ['☐ Model', 'Which model?', '❯ 1. Opus (Recommended)', '  2. Sonnet', 'Enter to select · Esc to cancel']
@@ -1464,6 +1486,17 @@ test('delayed auto-form: the form shows; after the delay Esc, then once it close
   assert.ok(history.some((h) => h.key === 'term_ticket' && h.how === 'auto-form'), JSON.stringify(history))
   assert.equal((d.worker.host.data().storage[AUTO_FORM_LOG_KEY] as unknown[]).length, 1)
   assert.equal(d.timers.length > 0 ? d.timers.every((t) => t.at > 1_000_000 + 5 * 60_000 + 300) : true, true)
+  await d.worker.deactivate()
+})
+
+test('delayed auto-form: a pane that turns out to be a denied session during the delay gets no Esc', async () => {
+  const d = await delayWorker({ config: { denySessions: ['solo'] } })
+  await d.askForm()
+  assert.ok(d.worker.logs.some((l) => l.includes('qualifies; waiting 5 min')))
+  await d.worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p1', terminalId: 'term_ticket', title: 'solo', state: 'waiting', receivedAt: 1_000_001 })
+  await d.advance(5 * 60_000)
+  assert.deepEqual(d.sent(), [])
+  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', 'session in autoForm.denySessions'])
   await d.worker.deactivate()
 })
 

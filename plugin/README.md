@@ -189,6 +189,12 @@ id). It only narrows: deny words, approval tags, the one-Recommended rule and ea
 switch still apply. Empty is no allow list. A list whose entries are all bad allows nothing. To try
 one, set `autoForm.dryRun` and read what it would have answered on the Decisions tab.
 
+**Denied sessions** (since 0.9.29): `autoForm.denySessions` lists session names (`*` globs, any case)
+whose forms always go to you. It is checked first, so no session type, workspace or allow rule gets
+past it, and a dry run logs them as left, not as "would answer". A name matches the pane's title, any
+part of a title split by `·`, or the `session` and `label` that `agentStats.command` reports. With any
+name listed, a pane with no known name is left for you. A list with a bad entry denies every session.
+
 Orca settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`, `pauseAll`)
 are written with `orca.settings.set`; config.json options go through the worker's `config.set`,
 which keeps the rest of the file. Shortcuts lists the key each command uses

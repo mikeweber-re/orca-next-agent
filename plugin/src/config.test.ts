@@ -311,3 +311,12 @@ test('autoForm.allow: bad rules are skipped with a problem; a list that is all b
     assert.ok(notAllowed([{ question: 'q', header: 'Resume', options: [] }], none.config.autoForm.allow, 'office') !== null)
   }
 })
+
+test('autoForm.denySessions: a bad list denies every session, never none', () => {
+  assert.deepEqual(parseConfig({ autoForm: { denySessions: ['solo'] } }).config.autoForm.denySessions, ['solo'])
+  assert.deepEqual(parseConfig({}).config.autoForm.denySessions, [])
+  for (const denySessions of ['solo', ['solo', 3], ['solo', ' '], null]) {
+    const { config } = parseConfig({ autoForm: { denySessions } })
+    assert.deepEqual(config.autoForm.denySessions, ['*'], JSON.stringify(denySessions))
+  }
+})
