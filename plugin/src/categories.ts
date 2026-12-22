@@ -35,6 +35,8 @@ export type Controls = {
   readonly approveRules: boolean
   /** Counted in its own status bar item ("bots N"). */
   readonly statusItem: boolean
+  /** A desktop notice before an idle pane's prompt cache goes cold (needs `agentStats.command`). */
+  readonly coldAlert: boolean
   /** Ties in jump order: higher goes first (after pins, within the same state rank). */
   readonly priority: number
   /** Overrides notify.afterMinutes for its panes; null keeps it. */
@@ -42,7 +44,7 @@ export type Controls = {
 }
 
 export type ControlKey = keyof Controls
-export const BOOL_CONTROLS = ['queue', 'count', 'autoJump', 'idlePickup', 'autoForm', 'notify', 'approveRules', 'statusItem'] as const
+export const BOOL_CONTROLS = ['queue', 'count', 'autoJump', 'idlePickup', 'autoForm', 'notify', 'approveRules', 'statusItem', 'coldAlert'] as const
 export const MATCH_LISTS = ['titles', 'workspaces', 'paths', 'projects', 'agents', 'hosts'] as const
 
 /** One row of `categories` in config.json. Omitted controls fall back to `categoryDefaults`. */
@@ -65,6 +67,7 @@ export const DEFAULT_CONTROLS: Controls = {
   notify: true,
   approveRules: true,
   statusItem: false,
+  coldAlert: false,
   priority: 0,
   notifyAfterMinutes: null
 }
@@ -80,7 +83,7 @@ export const BUILTIN_BOT: Category = {
   id: BOT_ID,
   label: 'Bots',
   match: { titles: ['structured-agent-session-*'], dispatched: true },
-  controls: { queue: false, count: false, autoJump: false, idlePickup: false, autoForm: false, notify: false, statusItem: true }
+  controls: { queue: false, count: false, autoJump: false, idlePickup: false, autoForm: false, notify: false, statusItem: true, coldAlert: false }
 }
 
 /** What the worker knows about one pane. Unknown fields are null. */

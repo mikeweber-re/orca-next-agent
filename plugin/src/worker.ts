@@ -51,6 +51,7 @@ import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type Jump
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
+import { coldNotice, planCold, type CachedPane } from './coldalert'
 import { nodeOrcaCli, nodeOrcaLayouts, orcaBin, type OrcaCli, type OrcaLayouts, nodeRunStats, type RunStats } from './orcacli'
 import { judge, nodeUpdater, PENDING_KEY, UPDATE_CHECK_MS, UPDATE_FIRST_MS, updateNotice, type Updater, type UpdateState } from './update'
 import { isArrowKey, pressPayload } from './buttons'
@@ -874,6 +875,46 @@ export const makeWorker = (deps: Deps): Worker => {
     /** The source's problems as last logged, so each read does not log them again. */
     let loggedStats = ''
 
+    /** Idle panes already alerted about in their current cache window (src/coldalert.ts). Memory only: a worker restart forgets it. */
+    let coldAlerted: ReadonlySet<string> = new Set()
+
+    /** Whether some session type wants an alert before its idle panes' caches go cold. */
+    const coldAlertOn = (): boolean =>
+      config.categoryDefaults.coldAlert || effectiveCategories(config.categories).some((c) => c.enabled !== false && c.controls?.coldAlert === true)
+
+    /** After a good stats read: one notice per idle, watched pane whose cache is about to go cold. */
+    const checkCold = async (): Promise<void> => {
+      const now = deps.now()
+      const quiet = config.notify.quietHours
+      if (!coldAlertOn() || (quiet && inHours(quiet, now))) return
+      const panes = Object.entries(agentStats.byKey).flatMap(([key, s]): CachedPane[] => {
+        const pane = states.get(key)
+        if (!pane || s.cacheExpiresAt === undefined) return []
+        const facts = stateFacts(key, pane)
+        return [
+          {
+            key,
+            title: pane.title ?? key,
+            ...(facts.workspace ? { place: facts.workspace } : {}),
+            expiresAt: s.cacheExpiresAt,
+            ...(s.cacheTtlMs !== undefined ? { ttlMs: s.cacheTtlMs } : {}),
+            watched: pane.state === 'done' && typeFor(facts).controls.coldAlert
+          }
+        ]
+      })
+      const plan = planCold(panes, coldAlerted, now, config.agentStats.coldAlertMinutes * 60_000)
+      coldAlerted = plan.alerted
+      for (const pane of plan.due) {
+        const notice = coldNotice(pane, now)
+        try {
+          const { delivered } = await orca.host.call('notifications.show', notice)
+          orca.log(`cold: ${notice.title} delivered=${delivered}`)
+        } catch (error) {
+          orca.log(`cold: notice for ${pane.key} failed (${errorText(error)})`)
+        }
+      }
+    }
+
     const setAgentStats = (next: AgentStatsPayload): void => {
       const changed = JSON.stringify([next.byKey, next.error]) !== JSON.stringify([agentStats.byKey, agentStats.error])
       agentStats = next
@@ -891,9 +932,11 @@ export const makeWorker = (deps: Deps): Worker => {
       loggedStats = log
       const unusable = !ran.ok || (parsed.stats.length === 0 && parsed.problems.length > 0)
       setAgentStats(unusable ? { ...agentStats, error: parsed.problems[0] ?? 'failed' } : { byKey: toByKey(parsed.stats), readAt: deps.now(), error: null })
+      // Old figures may miss a turn that warmed the cache, so a failed read alerts about nothing.
+      if (!unusable) await checkCold()
     }
 
-    /** Reads the stats when a panel is in view and the last read is `pollSeconds` old; one read at a time. */
+    /** Reads the stats when a panel is in view (or a session type wants cold alerts) and the last read is `pollSeconds` old; one read at a time. */
     const pollStats = (): void => {
       const { command, pollSeconds } = config.agentStats
       const sent = JSON.stringify(command)
@@ -904,7 +947,8 @@ export const makeWorker = (deps: Deps): Worker => {
         setAgentStats(NO_AGENT_STATS)
       }
       const now = deps.now()
-      if (command.length === 0 || readingStats || !config.panel.enabled || !panelShown(seenPanels, now) || now - statsReadAt < pollSeconds * 1000) return
+      const wanted = (config.panel.enabled && panelShown(seenPanels, now)) || coldAlertOn()
+      if (command.length === 0 || readingStats || !wanted || now - statsReadAt < pollSeconds * 1000) return
       statsReadAt = now
       readingStats = readStats(command, sent)
         .catch((error: unknown) => orca.log(`agentStats: read failed (${errorText(error)})`))

@@ -37,7 +37,8 @@ export const COLUMNS: readonly (readonly [BoolControl, string, string])[] = [
   ['autoForm', 'F', 'Auto-form'],
   ['notify', 'N', 'Notify'],
   ['approveRules', 'R', 'Approve rules'],
-  ['statusItem', 'S', 'Own status item']
+  ['statusItem', 'S', 'Own status item'],
+  ['coldAlert', 'A', 'Alert before the cache goes cold']
 ]
 
 /** Match lists with what to type in each; agents are picked from a list instead. */

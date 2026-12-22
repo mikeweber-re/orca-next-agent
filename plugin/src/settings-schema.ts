@@ -201,7 +201,8 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
       { id: 'notify.enabled', source: cfg('notify', 'enabled'), kind: 'bool', default: true, label: 'Long waits', help: 'A desktop notice when an agent has waited a while.' },
       { id: 'notify.afterMinutes', source: cfg('notify', 'afterMinutes'), kind: 'number', default: 10, min: 1, unit: 'min', dependsOn: 'notify.enabled', label: 'After', help: 'Notify once per wait after this long.' },
       { id: 'notify.quietHours', source: cfg('notify', 'quietHours'), kind: 'hours', default: null, nullMeans: 'never quiet', dependsOn: 'notify.enabled', label: 'Quiet hours', help: 'No notices inside this local window; long waits get theirs after.' },
-      { id: 'notify.onFirst', source: cfg('notify', 'onFirst'), kind: 'bool', default: false, dependsOn: 'notify.enabled', label: 'First in line', help: 'Also notify when the line goes from empty to one agent.' }
+      { id: 'notify.onFirst', source: cfg('notify', 'onFirst'), kind: 'bool', default: false, dependsOn: 'notify.enabled', label: 'First in line', help: 'Also notify when the line goes from empty to one agent.' },
+      { id: 'agentStats.coldAlertMinutes', source: cfg('agentStats', 'coldAlertMinutes'), kind: 'int', default: 10, min: 1, max: 55, unit: 'min', label: 'Cache going cold', help: 'One notice when an idle agent has this much prompt cache left. Off until a session type turns on column A; needs agentStats.command in config.json.' }
     ]
   },
   {

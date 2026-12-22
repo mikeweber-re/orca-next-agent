@@ -129,6 +129,8 @@ export type RowStats = {
   readonly compactWindow?: number
   /** When the prompt cache goes cold (ms). */
   readonly cacheExpiresAt?: number
+  /** How long the cache lasts after a turn (ms). */
+  readonly cacheTtlMs?: number
 }
 
 /** `byKey`: by terminal id, which is a local row's key. `error`: why the last read failed; the figures are then the ones before it. */
@@ -148,7 +150,8 @@ const toRowStats = (s: AgentStats): RowStats => {
     ...(s.contextUsed !== undefined ? { contextUsed: s.contextUsed } : {}),
     ...(s.contextWindow !== undefined ? { contextWindow: s.contextWindow } : {}),
     ...(s.compactWindow !== undefined ? { compactWindow: s.compactWindow } : {}),
-    ...(s.cacheExpiresAt !== undefined ? { cacheExpiresAt: s.cacheExpiresAt * 1000 } : {})
+    ...(s.cacheExpiresAt !== undefined ? { cacheExpiresAt: s.cacheExpiresAt * 1000 } : {}),
+    ...(s.cacheTtlSec !== undefined ? { cacheTtlMs: s.cacheTtlSec * 1000 } : {})
   }
 }
 

@@ -186,12 +186,19 @@
     "command": [],
 
     // number, whole, 5 to 600. Default: 15.
-    // Seconds between reads. The program runs only while a Next Agent panel is in view.
+    // Seconds between reads. The program runs only while a Next Agent panel is in view, or while a
+    // session type has coldAlert on.
     "pollSeconds": 15,
 
     // number, whole, 1 to 120. Default: 20.
     // The program is stopped after this many seconds; the rows keep the last figures.
-    "timeoutSeconds": 20
+    "timeoutSeconds": 20,
+
+    // number, whole, 1 to 55. Default: 10.
+    // One desktop notice when an idle agent's prompt cache has this many minutes left, for session
+    // types with the "coldAlert" control on (none by default). The program then runs with the panel
+    // closed too.
+    "coldAlertMinutes": 10
   },
 
   "resume": {
@@ -407,10 +414,11 @@
   // queue: in the jump line and panel. count: in the status bar counts. autoJump / idlePickup: may
   // be jumped to. autoForm: forms may be answered. notify: long-wait notices. approveRules: approve
   // rules may answer (deny rules always apply). statusItem: counted in the "Bots N" item.
+  // coldAlert: a notice before an idle pane's prompt cache goes cold (agentStats.coldAlertMinutes).
   // priority: whole number -100 to 100, higher first among equal waits. notifyAfterMinutes:
   // overrides notify.afterMinutes, or null.
   "categoryDefaults": {
     "queue": true, "count": true, "autoJump": true, "idlePickup": true, "autoForm": false,
-    "notify": true, "approveRules": true, "statusItem": false, "priority": 0, "notifyAfterMinutes": null
+    "notify": true, "approveRules": true, "statusItem": false, "coldAlert": false, "priority": 0, "notifyAfterMinutes": null
   }
 }

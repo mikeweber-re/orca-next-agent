@@ -1,6 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
 import { leftPct, NO_AGENT_STATS, parseEntry, parseStats, parseStatsText, toByKey, type AgentStatsPayload } from './agentstats'
+import { coldNotice, planCold, type CachedPane } from './coldalert'
 import { memoryConfigFiles } from './config-files'
 import type { RemoteHosts } from './reveal'
 import { nodeRunStats, type RunResult } from './orcacli'
@@ -93,10 +94,10 @@ const noHosts: RemoteHosts = {
 }
 
 /** A mounted worker with one waiting agent, a fake stats program and a clock the test moves. */
-const mountStats = async (run: () => Promise<RunResult>, command: readonly string[] = ['/bin/stats']) => {
+const mountStats = async (run: () => Promise<RunResult>, command: readonly string[] = ['/bin/stats'], more: Record<string, unknown> = {}) => {
   const clock = { now: 1_000_000 }
   const runs: (readonly string[])[] = []
-  const file = memoryConfigFiles(JSON.stringify({ agentStats: { command, pollSeconds: 15 } }))
+  const file = memoryConfigFiles(JSON.stringify({ agentStats: { command, pollSeconds: 15 }, ...more }))
   const made = makeWorker({
     revealTab: async () => ({ ok: true }),
     preloadReveal: async () => null,
@@ -112,7 +113,8 @@ const mountStats = async (run: () => Promise<RunResult>, command: readonly strin
       'workspace.list': { workspaces: [], truncated: false },
       'terminal.list': { terminals: [{ id: 'term_a' }], truncated: false },
       'agents.list': { agents: [] },
-      'terminal.read': { lines: [], truncated: false }
+      'terminal.read': { lines: [], truncated: false },
+      'notifications.show': { delivered: true }
     }
   })
   const worker = await mountWorker({ default: made.activate, deactivate: made.deactivate }, { host })
@@ -185,4 +187,53 @@ test('a new command drops the old figures, and an answer still on its way for th
   await m.settle()
   assert.equal((await m.stats()).byKey.term_a?.contextLeftPct, 20)
   await m.worker.deactivate()
+})
+
+const MIN = 60_000
+const cached = (key: string, expiresAt: number, extra: Partial<CachedPane> = {}): CachedPane => ({ key, title: key, expiresAt, watched: true, ...extra })
+
+test('cold alert: one per cache window, re-armed by a warm or cold cache; short caches and unwatched panes never', () => {
+  const plan = (panes: readonly CachedPane[], alerted: ReadonlySet<string>, now: number) => planCold(panes, alerted, now, 10 * MIN)
+  const first = plan([cached('a', 20 * MIN), cached('b', 9 * MIN, { watched: false }), cached('c', 4 * MIN, { ttlMs: 5 * MIN }), cached('d', 0)], new Set(), 10 * MIN - 1)
+  assert.deepEqual(first.due, [])
+  const second = plan([cached('a', 20 * MIN)], first.alerted, 10 * MIN)
+  assert.deepEqual(second.due.map((p) => p.key), ['a'])
+  assert.deepEqual(plan([cached('a', 20 * MIN)], second.alerted, 15 * MIN).due, [])
+  const warmed = plan([cached('a', 75 * MIN)], second.alerted, 15 * MIN)
+  assert.equal(warmed.alerted.size, 0)
+  assert.deepEqual(plan([cached('a', 75 * MIN)], warmed.alerted, 66 * MIN).due.map((p) => p.key), ['a'])
+  assert.equal(plan([cached('a', 20 * MIN)], second.alerted, 20 * MIN).alerted.size, 0)
+  assert.deepEqual(plan([cached('b', 20 * MIN, { watched: false })], new Set(), 12 * MIN).due, [])
+  assert.deepEqual(plan([cached('c', 14 * MIN, { ttlMs: 5 * MIN })], new Set(), 10 * MIN).due, [])
+  assert.deepEqual(coldNotice(cached('a', 20 * MIN, { place: 'PROJ-1' }), 11 * MIN), { title: 'a: cache goes cold in 9 min', body: 'Idle in PROJ-1. Send it something to keep the cache warm.' })
+})
+
+test('cold alert in the worker: off by default, works with no panel, skips working and asking panes and quiet hours', async () => {
+  const expires = (ms: number) => async (): Promise<RunResult> => ({ ok: true, stdout: JSON.stringify([{ handle: 'term_a', cacheExpiresAt: ms / 1000, cacheTtlSec: 3600 }]) })
+  const on = { categoryDefaults: { coldAlert: true } }
+  const idle = { workspaceId: 'w', paneKey: 'a', terminalId: 'term_a', title: 'a', state: 'done' as const, receivedAt: 2 }
+  const run = async (more: Record<string, unknown>, state: 'done' | 'working' | 'waiting', sees = false) => {
+    const m = await mountStats(expires(1_000_000 + 9 * MIN), ['/bin/stats'], more)
+    // Mounting already read once for the waiting pane; move past pollSeconds and set the state asked for.
+    await m.worker.emit('agent.status.changed', { ...idle, state })
+    m.clock.now += 15_000
+    if (sees) await m.see()
+    m.file.change(JSON.stringify({ agentStats: { command: ['/bin/stats'], pollSeconds: 15 }, ...more }))
+    await m.settle()
+    m.clock.now += 15_000
+    m.file.change(JSON.stringify({ agentStats: { command: ['/bin/stats'], pollSeconds: 15 }, ...more }))
+    await m.settle()
+    const shown = m.worker.host.callsOf('notifications.show').map((c) => JSON.stringify(c)).filter((c) => c.includes('cache goes cold'))
+    const runs = m.runs.length
+    await m.worker.deactivate()
+    return { shown: shown.length, runs }
+  }
+  assert.deepEqual(await run({}, 'done'), { shown: 0, runs: 0 })
+  assert.equal((await run({}, 'done', true)).shown, 0)
+  const got = await run(on, 'done')
+  assert.equal(got.shown, 1)
+  assert.ok(got.runs >= 2)
+  assert.equal((await run(on, 'working')).shown, 0)
+  assert.equal((await run(on, 'waiting')).shown, 0)
+  assert.equal((await run({ ...on, notify: { quietHours: { from: '00:00', to: '23:59' } } }, 'done')).shown, 0)
 })

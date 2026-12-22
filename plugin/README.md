@@ -635,11 +635,19 @@ terminal handle), `contextLeftPct` and `cacheExpiresAt` (epoch seconds), and opt
 - The context turns amber at 15% left or less, counted to `compactWindow` when the source gives it;
   the cache turns amber in its last 10 minutes.
 - An agent the source does not list shows nothing extra (often Codex, and every paired-host pane).
-- The program runs every `agentStats.pollSeconds` (15), only while a panel is in view, one run at a
-  time, and is stopped after `agentStats.timeoutSeconds` (20). When it fails, rows keep their last
+- The program runs every `agentStats.pollSeconds` (15), only while a panel is in view (or a session
+  type has `coldAlert` on), one run at a time, and is stopped after `agentStats.timeoutSeconds` (20). When it fails, rows keep their last
   figures and a line under the lists says why. The line, jumps and answers never wait on it.
 - `src/agentstats.ts` parses and joins (pure; a copy of Agent Cards' `contract.ts`), `src/orcacli.ts`
   runs the program. Figures travel in their own `agentStats.changed` event, so they never repost the line.
+
+**Cache going cold** (since 0.9.26, off by default): turn on `coldAlert` for a session type (column A in
+the grid) and an idle agent of that type gets one desktop notice when its prompt cache has
+`agentStats.coldAlertMinutes` (10) left, with the panel open or closed. One notice per cache window: a
+turn that warms the cache, or the cache going cold, arms it again. Working and asking agents get none
+(asking ones have the long-wait notice), nor do agents whose cache never lasts longer than the limit.
+`notify.quietHours` holds these back; `notify.enabled` does not. A worker restart forgets which panes
+were already alerted. `src/coldalert.ts` holds the rule (pure).
 
 ## Session types (since 0.9.4)
 
@@ -661,6 +669,7 @@ by an orchestration task. A pane matches a row when any one list matches.
 | `notify` | `true` | Long-wait notifications. |
 | `approveRules` | `true` | Approve rules may answer it (deny rules always apply). |
 | `statusItem` | `false` | Counted in the Bots item. |
+| `coldAlert` | `false` | A notice before an idle pane's prompt cache goes cold (see Context and cache). |
 | `priority` | `0` | Ties in jump order: higher first. |
 | `notifyAfterMinutes` | `null` | Overrides `notify.afterMinutes` for its panes. |
 
@@ -672,9 +681,9 @@ type keeps out of the line.
 ### The grid in settings (since 0.9.6)
 
 The Session types section draws the types as a grid: one row per type in match order, Everything
-else (the `other` row, `categoryDefaults`) pinned last, and the eight on/off controls as columns
+else (the `other` row, `categoryDefaults`) pinned last, and the nine on/off controls as columns
 (Q in line, C counted, J auto jump, I idle pickup, F auto-form, N notify, R approve rules, S own
-status item). A cell the same as Everything else is faded; one the type changes is drawn in full.
+status item, A cold cache alert). A cell the same as Everything else is faded; one the type changes is drawn in full.
 A column whose global switch is off (auto jump, When idle, auto-form, notifications, approve rules)
 is hatched with a note that it has no effect now. Auto jump or idle pickup on with In line off gets
 a warning ring ("Needs In line").
@@ -883,8 +892,9 @@ default.
 | `stats.enabled` | boolean | `true` | Record every wait and show the "Today" panel section (see Wait-time stats). |
 | `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
 | `agentStats.command` | array of strings | `[]` | Program and arguments that print context and cache figures (see Context and cache). Empty: none. |
-| `agentStats.pollSeconds` | number, 5 to 600 | `15` | Seconds between reads while a panel is in view. |
+| `agentStats.pollSeconds` | number, 5 to 600 | `15` | Seconds between reads while a panel is in view or cold alerts are on. |
 | `agentStats.timeoutSeconds` | number, 1 to 120 | `20` | The program is stopped after this long. |
+| `agentStats.coldAlertMinutes` | number, 1 to 55 | `10` | Cache left when an idle agent of a type with `coldAlert` on gets its notice. |
 | `resume.enabled` | boolean | `true` | Keep agents whose terminal closed while they waited, with Resume and Dismiss in the panel (see Stalled agents). |
 | `resume.keepMinutes` | number, at least 1 | `60` | Minutes a stalled agent stays in the panel. |
 | `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on the open card of a local agent (see Answer from the panel). |

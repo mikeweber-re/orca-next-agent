@@ -419,7 +419,7 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-legend { display: flex; flex-wrap: wrap; gap: 2px 9px; color: var(--na-muted); font-size: 10px; }
 .na-legend b { color: var(--na-text); font: 500 10px var(--na-mono); }
 .na-tgrid { display: flex; flex-direction: column; gap: 3px; }
-.na-trow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(8, 22px); align-items: stretch; border-radius: var(--na-radius); background: var(--na-surface); overflow: hidden; }
+.na-trow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(9, 22px); align-items: stretch; border-radius: var(--na-radius); background: var(--na-surface); overflow: hidden; }
 .na-trow.is-open { background: var(--na-raise); border-radius: var(--na-radius) var(--na-radius) 0 0; }
 .na-trow.is-other { margin-top: 3px; }
 .na-trow--head { background: none; }
