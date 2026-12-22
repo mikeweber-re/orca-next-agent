@@ -150,6 +150,12 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
   column-gap: 6px; padding: 7px 5px 5px 11px; min-height: 30px; cursor: pointer; white-space: nowrap; border-radius: 12px;
 }
 .na-row--pane { grid-template-columns: 7px minmax(0, auto) minmax(0, 1fr) auto auto; cursor: default; }
+/* One more column for the context and cache figures, only on rows that have them. */
+.na-row.has-stats { grid-template-columns: 7px minmax(0, 1fr) auto auto auto auto auto; }
+.na-row--pane.has-stats { grid-template-columns: 7px minmax(0, auto) minmax(0, 1fr) auto auto auto; }
+.na-stats { display: inline-flex; gap: 5px; padding: 0 5px; border: 1px solid var(--na-line-strong); border-radius: 999px; font-size: 10px; color: var(--na-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.na-stat.is-low { color: var(--na-amber); font-weight: 600; }
+.na-stats-problem { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .na-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--na-muted); }
 .na-item--blocked .na-dot { background: var(--na-red); }
 .na-item--waiting .na-dot { background: var(--na-accent); }
@@ -170,6 +176,8 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-age { font-variant-numeric: tabular-nums; color: var(--na-muted); min-width: 22px; text-align: right; white-space: nowrap; }
 .na-age.is-late { color: var(--na-amber); font-weight: 600; }
 @media (max-width: 230px) { .na-state { display: none; } }
+/* The figures take the state word's place in a narrow sidebar: the dot's color and the row's label still say it. */
+@media (max-width: 400px) { .na-row.has-stats .na-state { display: none; } }
 
 .na-jump {
   border: 1px solid var(--na-line); background: transparent; border-radius: var(--na-radius); padding: 1px 7px; font-size: 11px;

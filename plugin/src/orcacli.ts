@@ -1,10 +1,12 @@
 // Orca's own CLI, for typing into a pane outside the focused workspace: the host call
 // `terminal.sendText` refuses those ("terminal is outside the active worktree"), while
 // `orca terminal send` takes any pane. Used by delayed auto-form, Enter and the button grid, which
-// also reads the pane layouts here to learn which pane has focus (src/focus.ts).
+// also reads the pane layouts here to learn which pane has focus (src/focus.ts). The stats program
+// (`agentStats.command`) runs from here too.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { layoutsOf } from './focus'
+import { expandHome } from './formlog'
 
 export type CliResult = { readonly ok: true } | { readonly ok: false; readonly error: string }
 
@@ -71,3 +73,20 @@ export const nodeOrcaLayouts = (paths: readonly string[] = CLI_PATHS, exists: (p
       })
     })
 }
+
+/** What a run of the program behind the agent rows' context and cache figures (`agentStats.command`) gave. */
+export type RunResult = { readonly ok: true; readonly stdout: string } | { readonly ok: false; readonly why: string }
+
+/** Runs a program with exactly these arguments (no shell); never throws. */
+export type RunStats = (argv: readonly string[], timeoutMs: number) => Promise<RunResult>
+
+export const nodeRunStats: RunStats = (argv, timeoutMs) =>
+  new Promise((resolve) => {
+    const [file, ...args] = argv
+    if (!file) return resolve({ ok: false, why: 'no program' })
+    execFile(expandHome(file), args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8', shell: false }, (error: (Error & { code?: unknown; killed?: boolean }) | null, stdout: string, stderr: string) => {
+      if (!error) return resolve({ ok: true, stdout })
+      const why = error.killed ? `stopped after ${Math.round(timeoutMs / 1000)} s` : typeof error.code === 'number' ? `exit ${error.code}: ${stderr.trim()}` : error.message
+      resolve({ ok: false, why: why.slice(0, 200) })
+    })
+  })

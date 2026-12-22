@@ -84,6 +84,7 @@ const loadAll = (send: (msg: Msg) => void): void => {
     }),
     orca.plugin.request('panes.get').then((panes): Msg => ({ type: 'panes', panes })),
     orca.plugin.request('hosts.get').then(({ hosts }): Msg => ({ type: 'hosts', hosts })),
+    orca.plugin.request('agentStats.get').then((agentStats): Msg => ({ type: 'agent-stats', agentStats })),
     orca.plugin.request('stalled.get').then(({ stalled }): Msg => ({ type: 'stalled', stalled })),
     orca.plugin.request('config.get').then((config): Msg => ({ type: 'config', config })),
     orca.plugin.request('feed.get').then((feed): Msg => ({ type: 'feed', feed })),
@@ -107,6 +108,10 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('panes.changed', (panes) => send({ type: 'panes', panes })),
   orca.plugin.on('hosts.changed', ({ hosts }) => {
     send({ type: 'hosts', hosts })
+    send({ type: 'tick', now: Date.now() })
+  }),
+  orca.plugin.on('agentStats.changed', (agentStats) => {
+    send({ type: 'agent-stats', agentStats })
     send({ type: 'tick', now: Date.now() })
   }),
   orca.plugin.on('stalled.changed', ({ stalled }) => send({ type: 'stalled', stalled })),

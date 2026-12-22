@@ -179,6 +179,15 @@ export type Config = {
     /** How many days of waits to keep, today included (at least 1). */
     readonly days: number
   }
+  /** Context and cache figures on agent rows (src/agentstats.ts). Not `stats`, which is the wait times. */
+  readonly agentStats: {
+    /** Program and arguments, run with no shell; prints the stats contract v1. Empty: no figures. */
+    readonly command: readonly string[]
+    /** Seconds between reads, while a panel is in view. */
+    readonly pollSeconds: number
+    /** The program is stopped after this many seconds. */
+    readonly timeoutSeconds: number
+  }
   readonly resume: {
     /** Keep agents whose terminal closed while they waited, and offer Resume in the panel. */
     readonly enabled: boolean
@@ -262,6 +271,7 @@ export const DEFAULT_CONFIG: Config = {
   pin: { enabled: true },
   preview: { enabled: true, lines: 12, cleanup: true },
   stats: { enabled: true, days: 7 },
+  agentStats: { command: [], pollSeconds: 15, timeoutSeconds: 20 },
   resume: { enabled: true, keepMinutes: 60 },
   answers: {
     enabled: true,
@@ -327,6 +337,7 @@ const SPEC: Spec = {
   pin: { enabled: bool },
   preview: { enabled: bool, lines: { kind: 'int', min: 1, max: 60 }, cleanup: bool },
   stats: { enabled: bool, days: { kind: 'number', min: 1 } },
+  agentStats: { command: { kind: 'strings' }, pollSeconds: { kind: 'int', min: 5, max: 600 }, timeoutSeconds: { kind: 'int', min: 1, max: 120 } },
   resume: { enabled: bool, keepMinutes: { kind: 'number', min: 1 } },
   answers: { enabled: bool, buttons: { kind: 'buttons' }, reply: bool },
   rules: { enabled: bool, list: { kind: 'rules' } },

@@ -177,6 +177,23 @@
     "days": 7
   },
 
+  "agentStats": {
+    // array of strings. Default: [] (no figures).
+    // A program and its arguments, run with no shell, that prints context and cache figures for
+    // your agents as the Agent Cards stats contract v1: a JSON array with one object per agent
+    // ("handle" is its Orca terminal handle, "contextLeftPct", "cacheExpiresAt" in epoch seconds).
+    // The panel shows them on that agent's row. A leading ~/ in the program is your home folder.
+    "command": [],
+
+    // number, whole, 5 to 600. Default: 15.
+    // Seconds between reads. The program runs only while a Next Agent panel is in view.
+    "pollSeconds": 15,
+
+    // number, whole, 1 to 120. Default: 20.
+    // The program is stopped after this many seconds; the rows keep the last figures.
+    "timeoutSeconds": 20
+  },
+
   "resume": {
     // boolean. Default: true.
     // When the terminal of an agent that was waiting on you closes (closed tab, crash), keep the

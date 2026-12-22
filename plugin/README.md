@@ -56,6 +56,8 @@ list, top to bottom:
 - Each agent's title starts with a small mark for its provider (since 0.9.23; `src/html/provider.ts`):
   Claude, Codex, Antigravity and Gemini have their own, any other shows its first letter, and an agent
   Orca has not named yet shows none. In Needs you, Working, Idle, Snoozed and Resolved.
+- Needs you, Working and Idle rows show the context left and the prompt cache time left ("67% 42m")
+  when a stats source is set (since 0.9.25; see Context and cache).
 - Under them (since 0.9.12): the arrow row, the target line and your own button grid.
 - Tabs (since 0.9.18): Queue (everything below), Decisions (see Decisions tab) and, since 0.9.19,
   Events (see Live event feed). On Queue, a two-line event ticker sits under the tabs while
@@ -620,6 +622,25 @@ and duration in milliseconds.
 - Adding `storage:own` changes what the plugin asks for, so Orca asks to approve it again on the
   next load.
 
+## Context and cache (since 0.9.25, off by default)
+
+`agentStats.command` in config.json names a program (with arguments, run with no shell) that prints
+the Agent Cards stats contract v1: a JSON array, one object per agent, with `handle` (its Orca
+terminal handle), `contextLeftPct` and `cacheExpiresAt` (epoch seconds), and optionally `contextUsed`,
+`contextWindow` and `compactWindow`. The full table is in orca-agent-cards `docs/CONTRACTS.md`.
+
+- Needs you, Working and Idle rows then show "67% 42m": percent of the context window left, and time
+  until the prompt cache goes cold ("cold" after). The tooltip and the hover card spell both out.
+- Under 400 px wide, a Needs you row with figures drops the word for its state; the dot's color still shows it.
+- The context turns amber at 15% left or less, counted to `compactWindow` when the source gives it;
+  the cache turns amber in its last 10 minutes.
+- An agent the source does not list shows nothing extra (often Codex, and every paired-host pane).
+- The program runs every `agentStats.pollSeconds` (15), only while a panel is in view, one run at a
+  time, and is stopped after `agentStats.timeoutSeconds` (20). When it fails, rows keep their last
+  figures and a line under the lists says why. The line, jumps and answers never wait on it.
+- `src/agentstats.ts` parses and joins (pure; a copy of Agent Cards' `contract.ts`), `src/orcacli.ts`
+  runs the program. Figures travel in their own `agentStats.changed` event, so they never repost the line.
+
 ## Session types (since 0.9.4)
 
 `categories` in config.json sorts panes into session types. Each row has an `id`, an optional
@@ -861,6 +882,9 @@ default.
 | `preview.lines` | number, 1 to 60 | `12` | How many lines the preview shows with `preview.cleanup` off; with it on, the open card shows the full prompt, which always holds at least these lines (see Full prompt). Out of range is clamped and a fraction rounded (both logged). |
 | `stats.enabled` | boolean | `true` | Record every wait and show the "Today" panel section (see Wait-time stats). |
 | `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
+| `agentStats.command` | array of strings | `[]` | Program and arguments that print context and cache figures (see Context and cache). Empty: none. |
+| `agentStats.pollSeconds` | number, 5 to 600 | `15` | Seconds between reads while a panel is in view. |
+| `agentStats.timeoutSeconds` | number, 1 to 120 | `20` | The program is stopped after this long. |
 | `resume.enabled` | boolean | `true` | Keep agents whose terminal closed while they waited, with Resume and Dismiss in the panel (see Stalled agents). |
 | `resume.keepMinutes` | number, at least 1 | `60` | Minutes a stalled agent stays in the panel. |
 | `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on the open card of a local agent (see Answer from the panel). |

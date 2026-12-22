@@ -1,5 +1,6 @@
 // What the HTML panel shows, worked out from the worker's data. Pure: no DOM, no Orca calls, so node
 // tests cover every rule here. src/html/view.ts draws it.
+import type { AgentStatsPayload, RowStats } from '../agentstats'
 import type { AnswerButton, Config, GroupBy, PanelLayout, TypedAnswer } from '../config'
 import { GROUP_BY } from '../config'
 import { kindOf, RESOLUTION_LABEL, type FeedItem, type PanelAnswerKind, type ResolvedItem } from '../feed'
@@ -33,6 +34,50 @@ export const hostStatus = (host: HostRow, now: number): string => {
   if (host.failing) return last === null ? 'failing, never answered' : `failing, last ${last}`
   return last ?? 'not asked yet'
 }
+
+/** The prompt cache counts as nearly cold with this much left. */
+const CACHE_LOW_MS = 10 * 60_000
+/** The context counts as low at this percent left, of the size the agent compacts at when the source says it. */
+const CONTEXT_LOW_PCT = 15
+
+const tokens = (n: number): string => (n >= 1_000_000 ? `${Number((n / 1_000_000).toFixed(1))}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+
+export type StatsView = {
+  /** "67%", or null when the source gave none. */
+  readonly context: string | null
+  /** "42m" left, "cold", or null. */
+  readonly cache: string | null
+  readonly contextLow: boolean
+  readonly cacheLow: boolean
+  /** Both in words, for the tooltip and the row's label. */
+  readonly contextText: string | null
+  readonly cacheText: string | null
+}
+
+/** An agent's context and cache figures as its row shows them; null when there are none. */
+export const statsView = (stats: RowStats | undefined, now: number): StatsView | null => {
+  if (!stats) return null
+  const { contextLeftPct: pct, contextUsed, contextWindow, compactWindow, cacheExpiresAt } = stats
+  const left = cacheExpiresAt === undefined ? null : cacheExpiresAt - now
+  const room = compactWindow && contextUsed !== undefined ? 100 - (contextUsed / compactWindow) * 100 : pct
+  const context = pct === undefined ? null : `${Math.round(pct)}%`
+  const cache = left === null ? null : left > 0 ? ago(left) : 'cold'
+  if (context === null && cache === null) return null
+  const used = contextUsed !== undefined && contextWindow !== undefined ? `${tokens(contextUsed)} of ${tokens(contextWindow)} used` : null
+  const detail = [used, compactWindow !== undefined ? `compacts at ${tokens(compactWindow)}` : null].filter(Boolean).join(', ')
+  return {
+    context,
+    cache,
+    contextLow: room !== undefined && room <= CONTEXT_LOW_PCT,
+    cacheLow: left !== null && left > 0 && left <= CACHE_LOW_MS,
+    contextText: context === null ? null : `${context} left${detail ? ` (${detail})` : ''}`,
+    cacheText: cache === null ? null : left !== null && left > 0 ? `${cache} left` : 'cold'
+  }
+}
+
+/** The line under the lists while the stats source fails; null while it works or there is none. */
+export const statsProblem = (payload: AgentStatsPayload, now: number): string | null =>
+  payload.error === null ? null : `Context and cache: ${payload.error}${payload.readAt === null ? '' : `; figures are ${ago(now - payload.readAt)} old`}`
 
 /** The wait time turns amber once it passes `notify.afterMinutes` (with notifications on). */
 export const isLate = (row: Pick<PanelRow, 'since'>, config: Config, now: number): boolean =>

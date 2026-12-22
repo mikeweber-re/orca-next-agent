@@ -1,5 +1,6 @@
 // The HTML panel's state and how each message changes it. Pure: src/html/panel.ts holds the state in
 // a reducer and feeds it the worker's posts, the person's presses and a clock tick.
+import { NO_AGENT_STATS, type AgentStatsPayload } from '../agentstats'
 import type { UpdateState } from '../update'
 import { DEFAULT_CONFIG, type Config } from '../config'
 import { NO_TARGET, type EnterState } from '../enter'
@@ -34,6 +35,8 @@ export type PanelState = {
   readonly panes: PaneLists
   /** Paired hosts and when each last answered. */
   readonly hosts: readonly HostRow[]
+  /** Context and cache figures by row key; empty without a stats source. */
+  readonly agentStats: AgentStatsPayload
   /** Agents whose terminal closed while they waited. */
   readonly stalled: readonly StalledRow[]
   /** null until the worker first answers. */
@@ -135,6 +138,7 @@ export const initialState = (now: number): PanelState => ({
   line: null,
   panes: NO_PANES,
   hosts: [],
+  agentStats: NO_AGENT_STATS,
   stalled: [],
   feed: null,
   config: DEFAULT_CONFIG,
@@ -183,6 +187,7 @@ export type Msg =
   | { readonly type: 'line'; readonly line: PanelLine }
   | { readonly type: 'panes'; readonly panes: PaneLists }
   | { readonly type: 'hosts'; readonly hosts: readonly HostRow[] }
+  | { readonly type: 'agent-stats'; readonly agentStats: AgentStatsPayload }
   | { readonly type: 'stalled'; readonly stalled: readonly StalledRow[] }
   | { readonly type: 'feed'; readonly feed: Feed }
   | { readonly type: 'config'; readonly config: Config }
@@ -270,6 +275,8 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, panes: msg.panes }
     case 'hosts':
       return { ...state, hosts: msg.hosts }
+    case 'agent-stats':
+      return { ...state, agentStats: msg.agentStats }
     case 'stalled':
       return { ...state, stalled: msg.stalled }
     case 'feed':

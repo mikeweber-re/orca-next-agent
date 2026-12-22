@@ -51,12 +51,13 @@ import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type Jump
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
-import { nodeOrcaCli, nodeOrcaLayouts, orcaBin, type OrcaCli, type OrcaLayouts } from './orcacli'
+import { nodeOrcaCli, nodeOrcaLayouts, orcaBin, type OrcaCli, type OrcaLayouts, nodeRunStats, type RunStats } from './orcacli'
 import { judge, nodeUpdater, PENDING_KEY, UPDATE_CHECK_MS, UPDATE_FIRST_MS, updateNotice, type Updater, type UpdateState } from './update'
 import { isArrowKey, pressPayload } from './buttons'
 import { keyBytes } from './keybytes'
 import { activePane, allTerminals, enterFromGate, gateState, type ButtonTarget, type FocusTarget } from './focus'
 import { nodeFileLinker, noFileLinker, type FileLinker } from './filelink'
+import { NO_AGENT_STATS, parseStatsText, toByKey, type AgentStatsPayload } from './agentstats'
 import { DECISIONS_LIMIT, decisionsLimit, readDecisions, type DecisionsPayload } from './decisions'
 import { fromFormLog, fromJumpLog, fromPaneJump, fromResolved, fromRuleApproval, newResolved, pushEvent, type EventDraft, type PanelEvent } from './events'
 import type { ResolvedItem } from './feed'
@@ -73,6 +74,9 @@ const FOCUS_SETTLE_MS = 400
  * make Orca restore a tab the office closed, about 100 to 250 ms after the jump, and that tab lands in front.
  */
 export const RE_REVEAL_MS = 700
+
+/** How often the worker looks whether a stats read is due (`agentStats.pollSeconds` sets how often it is). */
+const STATS_TICK_MS = 2_000
 
 /** How often paired hosts are polled for their agents; they send no events. */
 const POLL_MS = 5_000
@@ -230,6 +234,10 @@ export type Deps = {
   keybindingsFile?: KeybindingsFile
   /** Hard-links a file into the focused workspace for the settings view's file buttons. Defaults to none (every open shows the path with Copy). */
   fileLinker?: FileLinker
+  /** Runs `agentStats.command`. Defaults to none (every read fails). */
+  runStats?: RunStats
+  /** How often a due stats read is looked for (ms). Defaults to 0: only when a panel comes into view or config.json changes; the plugin passes STATS_TICK_MS. */
+  statsTickMs?: number
   /** git in the plugin's own folder, for the Update button (src/update.ts). Defaults to none (the state stays unknown). */
   updater?: Updater
   /** How often origin/main is checked (ms). Defaults to 0: never; the plugin passes UPDATE_CHECK_MS. */
@@ -261,6 +269,8 @@ export const makeWorker = (deps: Deps): Worker => {
   const platform = deps.platform ?? process.platform
   const keybindingsFile = deps.keybindingsFile ?? memoryKeybindingsFile().file
   const fileLinker = deps.fileLinker ?? noFileLinker
+  const runStats: RunStats = deps.runStats ?? (async () => ({ ok: false, why: 'no stats runner in this worker' }))
+  const statsTickMs = deps.statsTickMs ?? 0
   const updater = deps.updater ?? null
   const updateCheckMs = deps.updateCheckMs ?? 0
   /** The keys in use, from Orca's keybindings file over the manifest defaults; read at start and on every change. */
@@ -854,6 +864,53 @@ export const makeWorker = (deps: Deps): Worker => {
       if (sent === postedPanes) return
       postedPanes = sent
       orca.panels.post('panes.changed', lists)
+    }
+
+    /** Context and cache figures (src/agentstats.ts), the read in flight, when the last one started, and for which command. */
+    let agentStats: AgentStatsPayload = NO_AGENT_STATS
+    let readingStats: Promise<void> | null = null
+    let statsReadAt = Number.NEGATIVE_INFINITY
+    let statsCommand = '[]'
+    /** The source's problems as last logged, so each read does not log them again. */
+    let loggedStats = ''
+
+    const setAgentStats = (next: AgentStatsPayload): void => {
+      const changed = JSON.stringify([next.byKey, next.error]) !== JSON.stringify([agentStats.byKey, agentStats.error])
+      agentStats = next
+      if (changed && config.panel.enabled) orca.panels.post('agentStats.changed', agentStats)
+    }
+
+    /** Runs the stats program once. A failure keeps the last figures; nothing else in the worker waits on it. */
+    const readStats = async (command: readonly string[], sent: string): Promise<void> => {
+      const ran = await runStats(command, config.agentStats.timeoutSeconds * 1000)
+      // The command changed while it ran: its answer is for the old one.
+      if (sent !== statsCommand) return
+      const parsed = ran.ok ? parseStatsText(ran.stdout) : { stats: [], problems: [ran.why] }
+      const log = parsed.problems.join('; ').slice(0, 500)
+      if (log !== loggedStats && log !== '') orca.log(`agentStats: ${log}`)
+      loggedStats = log
+      const unusable = !ran.ok || (parsed.stats.length === 0 && parsed.problems.length > 0)
+      setAgentStats(unusable ? { ...agentStats, error: parsed.problems[0] ?? 'failed' } : { byKey: toByKey(parsed.stats), readAt: deps.now(), error: null })
+    }
+
+    /** Reads the stats when a panel is in view and the last read is `pollSeconds` old; one read at a time. */
+    const pollStats = (): void => {
+      const { command, pollSeconds } = config.agentStats
+      const sent = JSON.stringify(command)
+      if (sent !== statsCommand) {
+        statsCommand = sent
+        statsReadAt = Number.NEGATIVE_INFINITY
+        loggedStats = ''
+        setAgentStats(NO_AGENT_STATS)
+      }
+      const now = deps.now()
+      if (command.length === 0 || readingStats || !config.panel.enabled || !panelShown(seenPanels, now) || now - statsReadAt < pollSeconds * 1000) return
+      statsReadAt = now
+      readingStats = readStats(command, sent)
+        .catch((error: unknown) => orca.log(`agentStats: read failed (${errorText(error)})`))
+        .finally(() => {
+          readingStats = null
+        })
     }
 
     const hostRows = (): HostRow[] => [...hosts].map(([id, h]) => ({ id, name: hostName(id), answeredAt: h.answeredAt, failing: h.failures > 0 }))
@@ -1583,6 +1640,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const applyConfig = async (): Promise<void> => {
+      pollStats()
       orca.panels.post('config.changed', config)
       // The log may have moved or turned off.
       postDecisions()
@@ -1675,9 +1733,11 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.panels.handle('update.reload', () => updateAndReload())
     orca.panels.handle('panel.visible', ({ visible }, { panel }) => {
       seenPanels = reportVisible(seenPanels, panel.id, visible, deps.now())
+      pollStats()
       return { ok: true as const }
     })
     orca.panels.handle('panes.get', () => paneLists())
+    orca.panels.handle('agentStats.get', () => agentStats)
     orca.panels.handle('hosts.get', () => ({ hosts: hostRows() }))
     orca.panels.handle('categories.preview', ({ categories, categoryDefaults }) => {
       // Checked as config.json would be, so the list shows what a Save would really do.
@@ -2524,6 +2584,8 @@ export const makeWorker = (deps: Deps): Worker => {
           }, focusPollMs)
         : null
     ;(focusTimer as unknown as { unref?: () => void } | null)?.unref?.()
+    const statsTimer = statsTickMs > 0 ? setInterval(pollStats, statsTickMs) : null
+    ;(statsTimer as unknown as { unref?: () => void } | null)?.unref?.()
     // Update check (src/update.ts): the state the panel shows, the commit the button may merge, and
     // the version already announced, so each new one gets one notification.
     let update: UpdateState = { kind: 'unknown', why: updater ? 'not checked yet' : 'no update check in this worker' }
@@ -2605,6 +2667,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const stopPolls = stop
     stop = () => {
       if (focusTimer) clearInterval(focusTimer)
+      if (statsTimer) clearInterval(statsTimer)
       if (settleTimer) clearTimeout(settleTimer)
       stopPolls()
       stopTimer()
@@ -2645,6 +2708,8 @@ const worker = makeWorker({
   orcaCli: nodeOrcaCli(),
   orcaLayouts: nodeOrcaLayouts(),
   fileLinker: nodeFileLinker,
+  runStats: nodeRunStats,
+  statsTickMs: STATS_TICK_MS,
   updater: nodeUpdater(orcaBin()),
   updateCheckMs: UPDATE_CHECK_MS
 })

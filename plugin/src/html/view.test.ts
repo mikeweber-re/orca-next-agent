@@ -532,3 +532,32 @@ test('a paired pane row says its host; one small line per paired host, none with
   assert.equal(findAll(tree, hasClass('is-failing')).length, 1)
   assert.equal(findAll(draw([]).tree, hasClass('na-hosts')).length, 0)
 })
+
+test('context and cache show on rows that have figures, in the hover card, and count down with the clock', () => {
+  const agentStats = {
+    byKey: {
+      t_a: { contextLeftPct: 67, contextUsed: 350_000, contextWindow: 1_000_000, compactWindow: 400_000, cacheExpiresAt: 54 * MIN },
+      t_w: { contextLeftPct: 90, cacheExpiresAt: 20 * MIN },
+      t_i: { cacheExpiresAt: 5 * MIN }
+    },
+    readAt: 10 * MIN,
+    error: null
+  }
+  const msgs: Msg[] = [{ type: 'agent-stats', agentStats }, { type: 'toggle-section', section: 'working' }, { type: 'toggle-section', section: 'idle' }]
+  const { tree } = draw(msgs)
+  const chip = (t: typeof tree, key: string): El => one(item(t, key), hasClass('na-stats'))
+  assert.equal(textOf(chip(tree, 't_a')), '67% 42m')
+  assert.equal(chip(tree, 't_a').props.title, 'Context: 67% left (350k of 1M used, compacts at 400k)\nPrompt cache: 42m left')
+  assert.deepEqual(findAll(chip(tree, 't_a'), hasClass('is-low')).map(textOf), ['67%'])
+  assert.deepEqual(findAll(chip(tree, 't_w'), hasClass('is-low')).map(textOf), ['8m'])
+  assert.equal(textOf(chip(tree, 't_i')), 'cold')
+  assert.ok(hasClass('has-stats')(rowEl(tree, 't_a')))
+  assert.ok(!hasClass('has-stats')(rowEl(tree, 't_b')))
+  assert.equal(findAll(item(tree, 't_b'), hasClass('na-stats')).length, 0)
+  assert.ok(textOf(one(item(tree, 't_a'), hasClass('na-card'))).includes('context 67% left (350k of 1M used, compacts at 400k) cache 42m left'))
+  assert.equal(textOf(chip(draw(msgs, 13 * MIN).tree, 't_a')), '67% 41m')
+  assert.equal(findAll(tree, hasClass('na-stats-problem')).length, 0)
+  const failing = draw([{ type: 'agent-stats', agentStats: { ...agentStats, error: 'exit 1: boom' } }])
+  assert.equal(textOf(one(failing.tree, hasClass('na-stats-problem'))), 'Context and cache: exit 1: boom; figures are 2m old')
+  assert.equal(textOf(chip(failing.tree, 't_a')), '67% 42m')
+})

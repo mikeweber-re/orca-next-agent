@@ -1,5 +1,6 @@
 // The HTML panel's components. Each is a plain function of its props (no hooks, no DOM), so node
 // tests expand them (src/html/testing.ts). src/html/panel.ts renders `Panel` and wires the handlers.
+import type { RowStats } from '../agentstats'
 import type { UpdateState } from '../update'
 import { GROUP_BY, type Config } from '../config'
 import { enterTitle, type EnterState } from '../enter'
@@ -23,9 +24,12 @@ import {
   promptView,
   resolvedEntries,
   rowPlace,
+  statsProblem,
+  statsView,
   summaryOf,
   type HoldIcon,
-  type ResolvedEntry
+  type ResolvedEntry,
+  type StatsView
 } from './model'
 import { openKey, type Msg, type PanelState, type Section, type Tab } from './state'
 import type { FormLogRecord } from '../formlog'
@@ -226,6 +230,8 @@ const Stalled = ({ lost, now, on }: { lost: readonly StalledRow[]; now: number; 
 type RowContext = {
   readonly config: Config
   readonly item: FeedItem | undefined
+  /** Its context and cache figures; null when the stats source has none for it. */
+  readonly stats: StatsView | null
   readonly isOpen: boolean
   /** First in line: "Jump to next" picks it. Its Jump is the filled one. */
   readonly isTop: boolean
@@ -237,11 +243,20 @@ type RowContext = {
   readonly on: On
 }
 
+/** "67% · 42m": context left, then cache time left. Takes no column when there are no figures. */
+const StatsChip = ({ stats }: { stats: StatsView }): VNode => {
+  const tip = [stats.contextText && `Context: ${stats.contextText}`, stats.cacheText && `Prompt cache: ${stats.cacheText}`].filter(Boolean).join('\n')
+  return html`<span class="na-stats" title=${tip}>
+    ${stats.context && html`<span class=${`na-stat${stats.contextLow ? ' is-low' : ''}`}>${stats.context}</span>`}
+    ${stats.cache && html`<span class=${`na-stat${stats.cacheLow ? ' is-low' : ''}`}>${stats.cache}</span>`}
+  </span>`
+}
+
 /** The hover card: everything the one-line row leaves out. Shows on hover or keyboard focus while the row is closed. */
-const HoverCard = ({ row }: { row: PanelRow }): VNode | null => {
-  const facts = ([['workspace', row.workspace], ['project', row.project], ['host', row.host]] as const).filter(
-    (fact): fact is readonly [string, string] => Boolean(fact[1])
-  )
+const HoverCard = ({ row, stats }: { row: PanelRow; stats: StatsView | null }): VNode | null => {
+  const facts = (
+    [['workspace', row.workspace], ['project', row.project], ['host', row.host], ['context', stats?.contextText], ['cache', stats?.cacheText]] as const
+  ).filter((fact): fact is readonly [string, string] => Boolean(fact[1]))
   const said = row.prompt ?? row.preview
   if (facts.length === 0 && !row.pending && !said) return null
   return html`<div class="na-card" role="tooltip">
@@ -345,7 +360,7 @@ const CardBody = ({ row, context }: { row: PanelRow; context: RowContext }): VNo
  * Open (one card at a time, all closed when the panel opens): the body under the line.
  */
 const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNode => {
-  const { config, isOpen, isTop, now, on } = context
+  const { config, stats, isOpen, isTop, now, on } = context
   const place = rowPlace(row, config.panel.groupBy)
   const summary = isOpen ? null : summaryOf(row)
   const late = isLate(row, config, now)
@@ -355,7 +370,7 @@ const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNod
   const jumpTip = isTop ? withKey(`Jump to ${row.title}`, context.keys?.next) : `Jump to ${row.title}`
   return html`<li key=${row.key} class=${classes}>
     <div
-      class="na-row"
+      class=${`na-row${stats ? ' has-stats' : ''}`}
       tabindex="0"
       data-nav="line"
       data-key=${row.key}
@@ -366,6 +381,7 @@ const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNod
     >
       <span class="na-dot" aria-hidden="true"></span>
       <span class="na-title" title=${row.title}>${providerMark(row.agent)}${row.pinned && html`<span class="na-pin" aria-hidden="true">★</span>`}${row.title}</span>
+      ${stats && StatsChip({ stats })}
       <span class="na-state">${row.state}</span>
       <span class=${`na-age${late ? ' is-late' : ''}`} title=${late ? `Waiting ${age}, past ${config.notify.afterMinutes} min` : `Waiting ${age}`}>${age}</span>
       <button class=${`na-jump${isTop ? ' na-jump--next' : ''}`} aria-label=${`Jump to ${row.title}`} title=${jumpTip} onClick=${only(() => on.act({ kind: 'jump-line', key: row.key }))}>Jump</button>
@@ -382,7 +398,7 @@ const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNod
       ${place && html`<span class="na-sub-place">${place}</span>`}
       ${summary && html`<span class="na-sub-call">${summary}</span>`}
     </div>`}
-    ${!isOpen && HoverCard({ row })}
+    ${!isOpen && HoverCard({ row, stats })}
     ${isOpen && CardBody({ row, context })}
   </li>`
 }
@@ -392,7 +408,7 @@ const GroupHead = ({ label, count }: { label: string; count: number }): VNode =>
   html`<h3 class="na-group" title=${`${label} (${count})`}><span class="na-group-label">${label}</span><span class="na-count">${count}</span></h3>`
 
 const Line = ({ state, on }: { state: PanelState; on: On }): VNode => {
-  const { line, config, feed, keys, now, full, drafts, flipUp } = state
+  const { line, config, feed, keys, now, full, drafts, flipUp, agentStats } = state
   const rows = line?.rows ?? []
   const items = new Map((config.feed.enabled ? (feed?.items ?? []) : []).map((item) => [item.key, item]))
   const open = openKey(state)
@@ -403,6 +419,7 @@ const Line = ({ state, on }: { state: PanelState; on: On }): VNode => {
       context: {
         config,
         item: items.get(row.key),
+        stats: statsView(agentStats.byKey[row.key], now),
         isOpen: row.key === open,
         isTop: row.key === top,
         full: full.includes(row.key),
@@ -453,21 +470,22 @@ const Fold = ({ id, label, count, open, flash, on, body }: FoldProps): VNode => 
   </section>
 `
 
-const PaneLine = ({ row, now, on }: { row: PaneRow; now: number; on: On }): VNode => {
+const PaneLine = ({ row, stats, now, on }: { row: PaneRow; stats: StatsView | null; now: number; on: On }): VNode => {
   const meta = [row.agent, row.workspace, row.host && `on ${row.host}`].filter(Boolean).join(' · ')
   return html`<li key=${row.key} class=${`na-item na-item--${row.state}`}>
-    <div class="na-row na-row--pane" tabindex="0" data-nav="pane" data-key=${row.key} aria-label=${`${row.title}, ${row.state}${meta ? `, ${meta}` : ''}`}>
+    <div class=${`na-row na-row--pane${stats ? ' has-stats' : ''}`} tabindex="0" data-nav="pane" data-key=${row.key} aria-label=${`${row.title}, ${row.state}${meta ? `, ${meta}` : ''}`}>
       <span class="na-dot" aria-hidden="true"></span>
       <span class="na-title" title=${row.title}>${providerMark(row.agent)}${row.title}</span>
       <span class="na-meta" title=${meta}>${meta}</span>
+      ${stats && StatsChip({ stats })}
       <span class="na-age">${row.since !== undefined ? ago(now - row.since) : ''}</span>
       <button class="na-jump" aria-label=${`Jump to ${row.title}`} title=${`Jump to ${row.title}`} onClick=${only(() => on.act({ kind: 'jump-pane', key: row.key }))}>Jump</button>
     </div>
   </li>`
 }
 
-const PaneList = ({ rows, now, on, empty }: { rows: readonly PaneRow[]; now: number; on: On; empty: string }): VNode =>
-  rows.length === 0 ? html`<p class="na-empty">${empty}</p>` : html`<ul class="na-list">${rows.map((row) => PaneLine({ row, now, on }))}</ul>`
+const PaneList = ({ rows, stats, now, on, empty }: { rows: readonly PaneRow[]; stats: Readonly<Record<string, RowStats>>; now: number; on: On; empty: string }): VNode =>
+  rows.length === 0 ? html`<p class="na-empty">${empty}</p>` : html`<ul class="na-list">${rows.map((row) => PaneLine({ row, stats: statsView(stats[row.key], now), now, on }))}</ul>`
 
 /** One small line per paired host; nothing without any. */
 const HostLines = ({ hosts, now }: { hosts: readonly HostRow[]; now: number }): VNode | null =>
@@ -682,6 +700,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
     </div></div>`
   }
   const isOpen = (section: Section): boolean => sections.includes(section)
+  const problem = statsProblem(state.agentStats, now)
   const snoozed = config.snooze.enabled ? (line?.snoozed ?? []) : []
   const resolved = resolvedEntries(config.feed.enabled ? (state.feed?.history ?? []) : [], line?.autoApproved ?? [])
   const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
@@ -699,12 +718,13 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
         : [
           Stalled({ lost: state.stalled, now, on }),
           Line({ state, on }),
-          fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, now, on, empty: 'Nobody working' })),
-          fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, now, on, empty: 'Nobody idle' })),
+          fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, stats: state.agentStats.byKey, now, on, empty: 'Nobody working' })),
+          fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, stats: state.agentStats.byKey, now, on, empty: 'Nobody idle' })),
           snoozed.length > 0 && fold('snoozed', 'Snoozed', snoozed.length, () => SnoozedList({ rows: snoozed, now, on })),
           resolved.length > 0 && fold('resolved', 'Resolved', resolved.length, () => ResolvedList({ entries: resolved, now })),
           fold('more', 'More', undefined, () => More({ state, on })),
-          HostLines({ hosts: state.hosts, now })
+          HostLines({ hosts: state.hosts, now }),
+          problem !== null && html`<p class="na-muted na-stats-problem" title=${problem}>${problem}</p>`
         ]}
   </div>`
 }

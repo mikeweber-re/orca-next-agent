@@ -1,4 +1,5 @@
 // The panel <-> worker contract, declared once: src/html/ (the panel) and src/worker.ts both read it.
+import type { AgentStatsPayload } from './agentstats'
 import type { Controls } from './categories'
 import type { Config, ConfigPatch } from './config'
 import type { EnterState } from './enter'
@@ -184,6 +185,8 @@ declare module 'orca' {
     }
     /** Working and idle panes (not in line), paired hosts included, for the HTML panel. */
     'panes.get': { output: PaneLists }
+    /** Context and cache figures by row key (src/agentstats.ts), as last read; empty with no `agentStats.command`. */
+    'agentStats.get': { output: AgentStatsPayload }
     /** The paired hosts and when each last answered; empty without any. */
     'hosts.get': { output: { hosts: HostRow[] } }
     /**
@@ -227,6 +230,8 @@ declare module 'orca' {
     'feed.changed': Feed
     /** Posted to every open panel when the working or idle panes change. */
     'panes.changed': PaneLists
+    /** Posted to every open panel after a read of the stats source that changed something. Its own event, so figures never repost the line. */
+    'agentStats.changed': AgentStatsPayload
     /** Posted to every open panel when a paired host comes, goes, answers or fails. */
     'hosts.changed': { hosts: HostRow[] }
     /** Posted to every open panel when the `shortcuts` setting or a key in Orca's keybindings changes. */

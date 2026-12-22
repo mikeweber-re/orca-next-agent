@@ -371,6 +371,9 @@ export const FILE_ONLY: readonly string[] = [
   'feed.denyAnswer.text',
   'feed.denyAnswer.enter',
   'autoForm.log.path',
+  'agentStats.command',
+  'agentStats.pollSeconds',
+  'agentStats.timeoutSeconds',
   'categoryDefaults'
 ]
 
