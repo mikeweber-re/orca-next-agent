@@ -119,6 +119,7 @@ const fakeHosts = (pollMs = 0) => {
   const state = {
     hosts: [HOST_A] as string[] | Error,
     saved: [] as string[] | Error,
+    names: {} as Record<string, string>,
     /** Hosts that never answer, as an unreachable one within its timeout. */
     silent: new Set<string>(),
     polls: [] as string[],
@@ -129,7 +130,7 @@ const fakeHosts = (pollMs = 0) => {
   }
   const remote: RemoteHosts = {
     listHosts: async () => orThrow(state.hosts),
-    listSavedHosts: async () => orThrow(state.saved),
+    listSavedHosts: async () => orThrow(state.saved).map((id) => ({ id, ...(state.names[id] ? { name: state.names[id] } : {}) })),
     listAgents: async (hostId) => {
       state.polls.push(hostId)
       if (state.silent.has(hostId)) return new Promise<never>(() => undefined)
@@ -279,8 +280,9 @@ const poll = async (fake: ReturnType<typeof fakeHosts>, worker: Awaited<ReturnTy
 const WORKING = row('t2:l2', 'working', 7, { title: 'Lighthouse story', worktreeId: 'repo::/srv/ops', workspace: 'master', repo: 'ops (Dev Server)' })
 const KEY = `${HOST_A}|t2:l2`
 
-test('saved environments give host ids and nothing else', () => {
-  assert.deepEqual(savedHosts([{ id: 'env-a', name: 'secret name', pairing: 'secret' }, { id: 7 }, null, { id: '' }, { id: 'env b/2' }, { id: 'env-a' }]), [HOST_A, HOST_B])
+test('saved environments give host ids and names, and nothing else', () => {
+  assert.deepEqual(savedHosts([{ id: 'env-a', name: ' Box ', pairing: 'secret' }, { id: 7 }, null, { id: '' }, { id: 'env b/2', name: 7 }]), [{ id: HOST_A, name: 'Box' }, { id: HOST_B }])
+  assert.equal(savedHosts([{ id: 'env-a' }, { id: 'env-a' }]).length, 1)
   assert.deepEqual(savedHosts({ environments: [] }), [])
 })
 
@@ -345,8 +347,8 @@ test('hosts.get says when each host last answered, or that it fails; none withou
   const worker = await mounted(fake)
   const { hosts } = await worker.request('hosts.get')
   assert.deepEqual(hosts, [
-    { id: HOST_A, answeredAt: 1_000_000, failing: false },
-    { id: HOST_B, answeredAt: null, failing: true }
+    { id: HOST_A, name: HOST_A, answeredAt: 1_000_000, failing: false },
+    { id: HOST_B, name: HOST_B, answeredAt: null, failing: true }
   ])
   await worker.deactivate()
 
@@ -355,6 +357,32 @@ test('hosts.get says when each host last answered, or that it fails; none withou
   const alone = await mounted(none)
   assert.deepEqual(await alone.request('hosts.get'), { hosts: [] })
   await alone.deactivate()
+})
+
+test('a saved host shows its name on rows, lists and host lines; a rename shows, a failed read keeps it', async () => {
+  const fake = fakeHosts()
+  fake.state.saved = [HOST_A]
+  fake.state.names = { [HOST_A]: 'DevServer' }
+  fake.state.agents.set(HOST_A, [WORKING, row('t1:l1', 'waiting', 5)])
+  const worker = await mounted(fake)
+  const shown = async () => [
+    (await worker.request('queue.get')).rows[0]?.host,
+    (await worker.request('panes.get')).working[0]?.host,
+    (await worker.request('hosts.get')).hosts[0]?.name
+  ]
+  assert.deepEqual(await shown(), ['DevServer', 'DevServer', 'DevServer'])
+  assert.equal((await worker.request('panes.get')).working[0]?.key, KEY)
+
+  fake.state.names = { [HOST_A]: 'Box 2' }
+  await poll(fake, worker, 30_001)
+  assert.deepEqual(await shown(), ['Box 2', 'Box 2', 'Box 2'])
+  const posted = worker.posts.filter((p) => p.event === 'panes.changed').at(-1)?.payload as { working: { host?: string }[] }
+  assert.equal(posted.working[0]?.host, 'Box 2')
+
+  fake.state.saved = new Error('store unreadable')
+  await poll(fake, worker, 30_001)
+  assert.deepEqual(await shown(), ['Box 2', 'Box 2', 'Box 2'])
+  await worker.deactivate()
 })
 
 test('panes.get lists paired panes with title, since, agent, workspace and host; one in line is not idle too', async () => {
@@ -389,7 +417,7 @@ test('a change on a paired host alone reaches open panels by the timer: a title,
   fake.state.agents.set(HOST_A, [{ ...WORKING, state: 'done', updatedAt: 120 }])
   await later()
   assert.deepEqual([lists().working.length, lists().idle.length, item('idle')], [0, 1, '1'])
-  assert.deepEqual(hostPosts(), { hosts: [{ id: HOST_A, answeredAt: fake.state.clock, failing: false }] })
+  assert.deepEqual(hostPosts(), { hosts: [{ id: HOST_A, name: HOST_A, answeredAt: fake.state.clock, failing: false }] })
   fake.state.hosts = []
   await later(30_001)
   assert.equal(lists().idle.length, 0)

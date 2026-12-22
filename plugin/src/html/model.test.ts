@@ -56,10 +56,10 @@ test('rowPlace: grouped by workspace the row leaves the place out; else the pair
 })
 
 test('hostStatus: when the host last answered, or that it is failing', () => {
-  assert.equal(hostStatus({ id: 'h', answeredAt: 1_000, failing: false }, 5_000), 'answered 4s ago')
-  assert.equal(hostStatus({ id: 'h', answeredAt: 0, failing: true }, 180_000), 'failing, last answered 3m ago')
-  assert.equal(hostStatus({ id: 'h', answeredAt: null, failing: true }, 0), 'failing, never answered')
-  assert.equal(hostStatus({ id: 'h', answeredAt: null, failing: false }, 0), 'not asked yet')
+  assert.equal(hostStatus({ id: 'h', name: 'box', answeredAt: 1_000, failing: false }, 5_000), 'answered 4s ago')
+  assert.equal(hostStatus({ id: 'h', name: 'box', answeredAt: 0, failing: true }, 180_000), 'failing, last answered 3m ago')
+  assert.equal(hostStatus({ id: 'h', name: 'box', answeredAt: null, failing: true }, 0), 'failing, never answered')
+  assert.equal(hostStatus({ id: 'h', name: 'box', answeredAt: null, failing: false }, 0), 'not asked yet')
 })
 
 test('isLate: past notify.afterMinutes with notifications on', () => {

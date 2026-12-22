@@ -64,7 +64,7 @@ list, top to bottom:
 - Folded sections, each with its count: Working, Idle (panes not in line, with Jump; paired hosts'
   panes too since 0.9.22, marked "on <host>"), Snoozed, Resolved, and More (today's wait-time stats,
   then Group by).
-- Since 0.9.22, one small line per paired host: its id and when it last answered, or that it is
+- Since 0.9.22, one small line per paired host: its saved name (else its id) and when it last answered, or that it is
   failing. Nothing without paired hosts.
 
 Every row is one line that never wraps, at the sidebar's usual ~300 px and narrower: state dot,
@@ -222,7 +222,7 @@ JSON, leaves the file alone and the panel says why. Names come from host `worksp
 `workspace.created`, `workspace.removed` and `workspace.changed`, and when a pane's workspace is
 not among them (at most every 10 s; once for a paired host's workspace, since 0.9.22). A paired-host
 pane whose workspace this Orca does not list goes under the workspace and repository names its host
-gives (since 0.9.22), else under its host id; under a workspace header its row still says the host. A pane with no known workspace goes under "Unknown workspace" (or
+gives (since 0.9.22), else under its host's name; under a workspace header its row still says the host. A pane with no known workspace goes under "Unknown workspace" (or
 "Unknown project"). `src/grouping.ts` holds the names and the grouping (pure, unit-tested).
 
 ### Readable previews (since 0.5.10)
@@ -890,7 +890,7 @@ first start; that old file, if present, is no longer read. The worker watches th
 When an agent has waited `notify.afterMinutes` (10 by default), Orca shows a desktop notification
 (host `notifications.show`, capability `notifications:show`). The title names the agent and its
 state ("PROJ-1 is blocked"); the body says how long and where ("Waiting for you for 10 min in
-na-t03", or "in paired host runtime:<id>"). It comes once per wait: a wait starts when a pane joins
+na-t03", or "in paired host DevServer"). It comes once per wait: a wait starts when a pane joins
 the line and ends when it leaves, so a pane that changes from waiting to blocked keeps its wait,
 and one that leaves and comes back starts a new one. With `notify.onFirst` on, the plugin also
 notifies when the line goes from empty to one agent ("Now waiting for you in ..."); this can fire

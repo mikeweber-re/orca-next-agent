@@ -20,7 +20,7 @@ export type PanelRow = {
   readonly state: 'blocked' | 'waiting' | 'done'
   /** When the agent entered this state (ms). */
   readonly since: number
-  /** The paired host's id, absent for this machine. */
+  /** The paired host's name, or its id when it has none; absent for this machine. */
   readonly host?: string
   /** The tool call the agent is waiting to run, e.g. "Bash `git push --force`" (see src/pending.ts). */
   readonly pending?: string
@@ -86,8 +86,10 @@ export type StalledRow = {
 
 /** One paired host, as the panel's host lines draw it. */
 export type HostRow = {
-  /** Orca's execution host id, as on the rows of its panes. */
+  /** Orca's execution host id. */
   readonly id: string
+  /** Its saved name, or its id when it has none, as on the rows of its panes. */
+  readonly name: string
   /** When it last answered a poll (ms); null before its first answer. */
   readonly answeredAt: number | null
   /** Its last poll failed; it is asked again with backoff. */

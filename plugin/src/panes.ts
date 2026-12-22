@@ -56,7 +56,7 @@ export type PaneRow = {
   readonly since?: number
   readonly agent?: string
   readonly workspace?: string
-  /** The paired host's id, absent for this machine. */
+  /** The paired host's name, or its id when it has none; absent for this machine. */
   readonly host?: string
 }
 
@@ -72,7 +72,8 @@ export const NO_PANES: PaneLists = { working: [], idle: [] }
 export const toPaneLists = (
   states: ReadonlyMap<string, PaneState | RemotePaneState>,
   inLine: ReadonlySet<string>,
-  workspaceName: (id: string) => string | undefined = () => undefined
+  workspaceName: (id: string) => string | undefined = () => undefined,
+  hostName: (id: string) => string = (id) => id
 ): PaneLists => {
   const rows = [...states]
     .filter(([key, s]) => s.state === 'working' || (s.state === 'done' && !inLine.has(key)))
@@ -86,7 +87,7 @@ export const toPaneLists = (
         ...(s.since !== undefined ? { since: s.since } : {}),
         ...(s.agent ? { agent: s.agent } : {}),
         ...(workspace ? { workspace } : {}),
-        ...(far ? { host: far.hostId } : {})
+        ...(far ? { host: hostName(far.hostId) } : {})
       }
     })
     .sort((a, b) => (a.since ?? 0) - (b.since ?? 0))

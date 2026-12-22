@@ -510,16 +510,16 @@ test('update button: hidden while current, Update when available, disabled while
 })
 
 test('a paired pane row says its host; one small line per paired host, none without any', () => {
-  const far = { working: [{ key: 'runtime:x|t:l', title: 'story', state: 'working' as const, since: 0, agent: 'claude', workspace: 'master', host: 'runtime:x' }], idle: [] }
+  const far = { working: [{ key: 'runtime:x|t:l', title: 'story', state: 'working' as const, since: 0, agent: 'claude', workspace: 'master', host: 'DevServer' }], idle: [] }
   const { tree, acts } = draw([
     { type: 'panes', panes: far },
     { type: 'toggle-section', section: 'working' },
-    { type: 'hosts', hosts: [{ id: 'runtime:x', answeredAt: 12 * MIN - 4_000, failing: false }, { id: 'runtime:y', answeredAt: null, failing: true }] }
+    { type: 'hosts', hosts: [{ id: 'runtime:x', name: 'DevServer', answeredAt: 12 * MIN - 4_000, failing: false }, { id: 'runtime:y', name: 'runtime:y', answeredAt: null, failing: true }] }
   ])
-  assert.ok(textOf(rowEl(tree, 'runtime:x|t:l')).includes('claude · master · on runtime:x'))
+  assert.ok(textOf(rowEl(tree, 'runtime:x|t:l')).includes('claude · master · on DevServer'))
   press(one(tree, byLabel('Jump to story')))
   assert.deepEqual(acts, [{ kind: 'jump-pane', key: 'runtime:x|t:l' }])
-  assert.deepEqual(findAll(tree, hasClass('na-host')).map(textOf), ['runtime:x answered 4s ago', 'runtime:y failing, never answered'])
+  assert.deepEqual(findAll(tree, hasClass('na-host')).map(textOf), ['DevServer answered 4s ago', 'runtime:y failing, never answered'])
   assert.equal(findAll(tree, hasClass('is-failing')).length, 1)
   assert.equal(findAll(draw([]).tree, hasClass('na-hosts')).length, 0)
 })

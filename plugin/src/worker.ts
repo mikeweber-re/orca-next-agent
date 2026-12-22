@@ -101,7 +101,7 @@ type HostPoll = { readonly failures: number; readonly nextAt: number; readonly a
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
 
-const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, names: Names, previews?: ReadonlyMap<string, Preview>) => {
+const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, names: Names, hostName: (id: string) => string, previews?: ReadonlyMap<string, Preview>) => {
   const key = entryKey(w)
   const call = w.terminalId && !w.remote ? pending.get(w.terminalId) : undefined
   const preview = previews?.get(key)
@@ -110,7 +110,7 @@ const toRow = (w: Waiting, pinned: ReadonlySet<string>, pending: PendingCalls, n
     title: w.title ?? w.paneKey,
     state: w.state,
     since: w.since,
-    ...(w.remote ? { host: w.remote.hostId } : {}),
+    ...(w.remote ? { host: hostName(w.remote.hostId) } : {}),
     ...(call ? { pending: call.summary } : {}),
     ...(call?.full ? { pendingFull: call.full } : {}),
     ...(pinned.has(key) ? { pinned: true as const } : {}),
@@ -133,10 +133,11 @@ export const toLine = (
   pending: PendingCalls = new Map(),
   previews?: ReadonlyMap<string, Preview>,
   names: Names = new Map(),
-  priority?: PriorityOf
+  priority?: PriorityOf,
+  hostName: (id: string) => string = (id) => id
 ): PanelLine => ({
-  rows: ordered(awake(queue, holds, now), holds.pinned, priority).map((w) => toRow(w, holds.pinned, pending, names, previews)),
-  snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending, names), until: w.until }))
+  rows: ordered(awake(queue, holds, now), holds.pinned, priority).map((w) => toRow(w, holds.pinned, pending, names, hostName, previews)),
+  snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending, names, hostName), until: w.until }))
 })
 
 export const toStalledRows = (stalled: StalledMap): StalledRow[] =>
@@ -284,6 +285,9 @@ export const makeWorker = (deps: Deps): Worker => {
     let hosts: ReadonlyMap<string, HostPoll> = new Map()
     let discoveredAt = Number.NEGATIVE_INFINITY
     let lastHostError: string | null = null
+    /** The names of the saved hosts, by host id, for what the person reads. */
+    let hostNames: ReadonlyMap<string, string> = new Map()
+    const hostName = (id: string): string => hostNames.get(id) ?? id
     /** The read of the paired host list in flight, and each host's poll in flight. */
     let discovering: Promise<void> | null = null
     let polling: ReadonlyMap<string, Promise<void>> = new Map()
@@ -445,7 +449,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** Where a pane is, for a notification: its workspace's name, or its paired host. */
     const placeOf = async (pane: Waiting): Promise<string> => {
-      if (pane.remote) return `paired host ${pane.remote.hostId}`
+      if (pane.remote) return `paired host ${hostName(pane.remote.hostId)}`
       const id = pane.workspaceListId ?? pane.workspaceId
       try {
         const { workspaces } = await orca.host.call('workspace.list', {})
@@ -564,7 +568,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const panelLine = (): PanelLine => {
       const now = deps.now()
       const recent = approved.filter((a) => now - a.at < AUTO_APPROVED_SHOW_MS)
-      const base = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf)
+      const base = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf, hostName)
       return recent.length > 0 ? { ...base, autoApproved: [...recent] } : base
     }
 
@@ -834,7 +838,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const paneLists = (): PaneLists =>
-      toPaneLists(new Map([...states, ...remotePanes()]), new Set(line().keys()), (id) => names.get(listIds.get(id) ?? id)?.name)
+      toPaneLists(new Map([...states, ...remotePanes()]), new Set(line().keys()), (id) => names.get(listIds.get(id) ?? id)?.name, hostName)
 
     /** Posts the working and idle panes to open panels when they changed (the HTML panel shows them). */
     const postPanes = (): void => {
@@ -846,7 +850,7 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.panels.post('panes.changed', lists)
     }
 
-    const hostRows = (): HostRow[] => [...hosts].map(([id, h]) => ({ id, answeredAt: h.answeredAt, failing: h.failures > 0 }))
+    const hostRows = (): HostRow[] => [...hosts].map(([id, h]) => ({ id, name: hostName(id), answeredAt: h.answeredAt, failing: h.failures > 0 }))
 
     /** Posts the paired hosts to open panels when one came, went, answered or failed. */
     const postHosts = (): void => {
@@ -958,7 +962,12 @@ export const makeWorker = (deps: Deps): Worker => {
      */
     const discoverHosts = async (now: number): Promise<void> => {
       discoveredAt = now
-      const sources = await Promise.allSettled([deps.remote.listHosts(), deps.remote.listSavedHosts()])
+      const saved = deps.remote.listSavedHosts()
+      const sources = await Promise.allSettled([deps.remote.listHosts(), saved.then((all) => all.map((h) => h.id))])
+      const namesBefore = hostNames
+      // A failed read keeps the names known before.
+      hostNames = await saved.then((all) => new Map(all.flatMap((h): [string, string][] => (h.name ? [[h.id, h.name]] : []))), () => namesBefore)
+      const renamed = [...new Set([...namesBefore.keys(), ...hostNames.keys()])].some((id) => namesBefore.get(id) !== hostNames.get(id))
       const before = hosts
       const listed = new Set(mergeHosts(before.keys(), sources))
       const problem = sources
@@ -973,7 +982,7 @@ export const makeWorker = (deps: Deps): Worker => {
       remoteStates = new Map([...remoteStates].filter(([id]) => listed.has(id)))
       setQueue(keepHosts(queue, listed))
       postHosts()
-      if (lost) await refreshStatusBar()
+      if (lost || renamed) await refreshStatusBar()
     }
 
     /**

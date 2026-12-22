@@ -470,8 +470,8 @@ const HostLines = ({ hosts, now }: { hosts: readonly HostRow[]; now: number }): 
     : html`<ul class="na-hosts" aria-label="Paired hosts">
         ${hosts.map((host) => {
           const status = hostStatus(host, now)
-          return html`<li key=${host.id} class=${`na-host${host.failing ? ' is-failing' : ''}`} title=${`${host.id}: ${status}`}>
-            <span class="na-host-name">${host.id}</span>
+          return html`<li key=${host.id} class=${`na-host${host.failing ? ' is-failing' : ''}`} title=${`${host.name} (${host.id}): ${status}`}>
+            <span class="na-host-name">${host.name}</span>
             <span class="na-host-status">${status}</span>
           </li>`
         })}

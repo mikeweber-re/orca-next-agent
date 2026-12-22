@@ -28,11 +28,14 @@ import type { RemotePane, RuntimeAgent } from './queue'
 export type RevealResult = { ok: true } | { ok: false; reason: string }
 export type RevealTab = (terminalId: string) => Promise<RevealResult>
 
+/** A saved pairing: its execution host id, and the name the person gave it. */
+export type SavedHost = { readonly id: string; readonly name?: string }
+
 export type RemoteHosts = {
   /** Paired hosts this Orca knows about, as execution host ids (`runtime:...`). */
   listHosts: () => Promise<readonly string[]>
-  /** The hosts saved in Orca's environment store, as execution host ids. Their records hold pairing secrets: only the id leaves this call. */
-  listSavedHosts: () => Promise<readonly string[]>
+  /** The hosts saved in Orca's environment store. Their records hold pairing secrets: only the id and the name leave this call. */
+  listSavedHosts: () => Promise<readonly SavedHost[]>
   listAgents: (hostId: string) => Promise<readonly RuntimeAgent[]>
   reveal: (pane: RemotePane) => Promise<RevealResult>
   /** The newest lines of a paired pane's terminal, at most `maxLines`; null when that host lists no terminal for the pane. */
@@ -72,16 +75,17 @@ export const environmentOf = (hostId: string): string | null =>
 export const pairedHosts = (omittedHostIds: readonly string[]): readonly string[] =>
   [...new Set(omittedHostIds.filter((id) => environmentOf(id) !== null))]
 
-/** The host ids of saved environment records. Reads `id` alone, so nothing else in a record is kept. */
-export const savedHosts = (records: unknown): readonly string[] =>
-  Array.isArray(records)
-    ? pairedHosts(
-        records.flatMap((record: unknown) => {
-          const id = typeof record === 'object' && record !== null ? (record as { id?: unknown }).id : undefined
-          return typeof id === 'string' ? [toRuntimeHostId(id)] : []
-        })
-      )
-    : []
+/** The hosts of saved environment records, once each. Reads `id` and `name` alone, so nothing else in a record is kept. */
+export const savedHosts = (records: unknown): readonly SavedHost[] => {
+  if (!Array.isArray(records)) return []
+  const hosts = records.flatMap((record: unknown): SavedHost[] => {
+    if (typeof record !== 'object' || record === null) return []
+    const { id, name } = record as { id?: unknown; name?: unknown }
+    if (typeof id !== 'string' || id === '') return []
+    return [{ id: toRuntimeHostId(id), ...(typeof name === 'string' && name.trim() ? { name: name.trim() } : {}) }]
+  })
+  return [...new Map(hosts.map((h) => [h.id, h])).values()]
+}
 
 /** Every host a source names, once each. A source that failed says nothing about its hosts, so the ones known before stay. */
 export const mergeHosts = (known: Iterable<string>, sources: readonly PromiseSettledResult<readonly string[]>[]): readonly string[] => [
@@ -194,7 +198,7 @@ const within = <T>(work: Promise<T>, ms: number): Promise<T> => {
   return Promise.race([work, late]).finally(() => clearTimeout(timer))
 }
 
-const readSavedHosts = async (): Promise<readonly string[]> => {
+const readSavedHosts = async (): Promise<readonly SavedHost[]> => {
   const load = createRequire(ORCA_CLIENT)
   runStoreInline(load)
   const { getDefaultUserDataPath } = load(PROFILE) as { getDefaultUserDataPath: () => string }
