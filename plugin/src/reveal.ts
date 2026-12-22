@@ -11,8 +11,8 @@
 //
 // The host API also only sees this machine's runtime: agents on a paired Orca server send no
 // `agent.status.changed` events and are missing from `agents.list`. The local runtime's `agent.list`
-// names the hosts it leaves out (`hostScope.omittedHostIds`), so the worker reads paired hosts from
-// there and asks each one for its agents with a RuntimeClient bound to that environment, as
+// names the hosts it leaves out (`hostScope.omittedHostIds`), and Orca's environment store holds every
+// saved pairing, so the worker reads paired hosts from both and asks each one for its agents with a RuntimeClient bound to that environment, as
 // `orca agent list --environment <env>` does. A pane on a paired host is revealed by the local
 // desktop with `executionHostId: "runtime:<envId>"`, as Orca's CLI does in
 // `cli/terminals/paired-terminal-desktop-reveal.js`.
@@ -31,6 +31,8 @@ export type RevealTab = (terminalId: string) => Promise<RevealResult>
 export type RemoteHosts = {
   /** Paired hosts this Orca knows about, as execution host ids (`runtime:...`). */
   listHosts: () => Promise<readonly string[]>
+  /** The hosts saved in Orca's environment store, as execution host ids. Their records hold pairing secrets: only the id leaves this call. */
+  listSavedHosts: () => Promise<readonly string[]>
   listAgents: (hostId: string) => Promise<readonly RuntimeAgent[]>
   reveal: (pane: RemotePane) => Promise<RevealResult>
   /** The newest lines of a paired pane's terminal, at most `maxLines`; null when that host lists no terminal for the pane. */
@@ -40,7 +42,11 @@ export type RemoteHosts = {
 const OUT = '/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out'
 const ORCA_CLIENT = `${OUT}/cli/runtime/client.js`
 const STORE_EXECUTION = `${OUT}/shared/remote-runtime/host-store/runtime-environment-store-execution.js`
+const STORE = `${OUT}/shared/remote-runtime/host-store/runtime-environment-store.js`
+const PROFILE = `${OUT}/cli/runtime/profile/metadata.js`
 const RUNTIME_PREFIX = 'runtime:'
+/** Longest wait for the environment store, a local file read. */
+const STORE_WAIT_MS = 3_000
 
 type RuntimeCall = (method: string, params: Record<string, unknown>) => Promise<{ result: unknown }>
 /**
@@ -66,6 +72,25 @@ export const environmentOf = (hostId: string): string | null =>
 export const pairedHosts = (omittedHostIds: readonly string[]): readonly string[] =>
   [...new Set(omittedHostIds.filter((id) => environmentOf(id) !== null))]
 
+/** The host ids of saved environment records. Reads `id` alone, so nothing else in a record is kept. */
+export const savedHosts = (records: unknown): readonly string[] =>
+  Array.isArray(records)
+    ? pairedHosts(
+        records.flatMap((record: unknown) => {
+          const id = typeof record === 'object' && record !== null ? (record as { id?: unknown }).id : undefined
+          return typeof id === 'string' ? [toRuntimeHostId(id)] : []
+        })
+      )
+    : []
+
+/** Every host a source names, once each. A source that failed says nothing about its hosts, so the ones known before stay. */
+export const mergeHosts = (known: Iterable<string>, sources: readonly PromiseSettledResult<readonly string[]>[]): readonly string[] => [
+  ...new Set([
+    ...sources.flatMap((s) => (s.status === 'fulfilled' ? s.value : [])),
+    ...(sources.some((s) => s.status === 'rejected') ? known : [])
+  ])
+]
+
 /** The `terminal.reveal` params that show a paired host's pane on this desktop. */
 export const remoteRevealParams = (pane: RemotePane): Record<string, unknown> => ({
   worktreeId: pane.worktreeId,
@@ -83,21 +108,25 @@ const clients = new Map<string | null, Promise<RuntimeCall>>()
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 300)
 
+/**
+ * The CLI runs Orca's environment store in-process (`useInlineEnvironmentStoreForCli` at its start);
+ * without it the store spawns a worker file that only exists in the app bundle. It throws once the
+ * placement is sealed, which means an earlier call already chose.
+ */
+const runStoreInline = (load: (id: string) => unknown): void => {
+  try {
+    ;(load(STORE_EXECUTION) as { useInlineEnvironmentStoreForCli: () => void }).useInlineEnvironmentStoreForCli()
+  } catch {
+    // already set
+  }
+}
+
 const loadClient = (environment: string | null = null): Promise<RuntimeCall> => {
   const cached = clients.get(environment)
   if (cached) return cached
   const loading = Promise.resolve().then((): RuntimeCall => {
     const load = createRequire(ORCA_CLIENT)
-    if (environment !== null) {
-      // The CLI runs Orca's environment store in-process (`useInlineEnvironmentStoreForCli` at its
-      // start); without it the store spawns a worker file that only exists in the app bundle. It
-      // throws once the placement is sealed, which means an earlier call already chose.
-      try {
-        ;(load(STORE_EXECUTION) as { useInlineEnvironmentStoreForCli: () => void }).useInlineEnvironmentStoreForCli()
-      } catch {
-        // already set
-      }
-    }
+    if (environment !== null) runStoreInline(load)
     const { RuntimeClient } = load(ORCA_CLIENT) as {
       RuntimeClient: new (userDataPath: undefined, timeoutMs: number, pairing: null, environment: string | null) => { call: RuntimeCall }
     }
@@ -156,11 +185,33 @@ export const revealTab: RevealTab = async (terminalId) => {
   }
 }
 
+/** Rejects when `work` takes longer than `ms`. */
+const within = <T>(work: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timed out')), ms)
+  })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+
+const readSavedHosts = async (): Promise<readonly string[]> => {
+  const load = createRequire(ORCA_CLIENT)
+  runStoreInline(load)
+  const { getDefaultUserDataPath } = load(PROFILE) as { getDefaultUserDataPath: () => string }
+  const { listEnvironments } = load(STORE) as { listEnvironments: (userDataPath: string) => Promise<unknown> }
+  return savedHosts(await listEnvironments(getDefaultUserDataPath()))
+}
+
 export const remoteHosts: RemoteHosts = {
   listHosts: async () => {
     const reply = (await (await loadClient())('agent.list', {})).result as AgentListReply
     return pairedHosts(reply.hostScope?.omittedHostIds ?? [])
   },
+  // The store's own error text may quote a record, so it is not passed on.
+  listSavedHosts: () =>
+    within(readSavedHosts(), STORE_WAIT_MS).catch(() => {
+      throw new Error("Orca's environment store could not be read")
+    }),
   listAgents: async (hostId) => {
     const environment = environmentOf(hostId)
     if (environment === null) throw new Error(`${hostId} is not a paired runtime host`)

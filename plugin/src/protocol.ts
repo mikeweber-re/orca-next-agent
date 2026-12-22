@@ -84,6 +84,16 @@ export type StalledRow = {
   readonly resumable: boolean
 }
 
+/** One paired host, as the panel's host lines draw it. */
+export type HostRow = {
+  /** Orca's execution host id, as on the rows of its panes. */
+  readonly id: string
+  /** When it last answered a poll (ms); null before its first answer. */
+  readonly answeredAt: number | null
+  /** Its last poll failed; it is asked again with backoff. */
+  readonly failing: boolean
+}
+
 /** A section a status bar click asks the panels to open: the line (needs), working or idle panes. */
 export type PanelSection = 'needs' | 'working' | 'idle'
 
@@ -168,8 +178,10 @@ declare module 'orca' {
       input: { categories: unknown[]; categoryDefaults: Controls }
       output: { panes: TypePreviewRow[] }
     }
-    /** This machine's working and idle panes (not in line), for the HTML panel. */
+    /** Working and idle panes (not in line), paired hosts included, for the HTML panel. */
     'panes.get': { output: PaneLists }
+    /** The paired hosts and when each last answered; empty without any. */
+    'hosts.get': { output: { hosts: HostRow[] } }
     /**
      * Opens config.json, the jump log or the auto-form log in Orca's editor (focused workspace).
      * `ok` false: Orca refused (no workspace, or a path outside it); `path` is for the panel to show.
@@ -209,6 +221,8 @@ declare module 'orca' {
     'feed.changed': Feed
     /** Posted to every open panel when the working or idle panes change. */
     'panes.changed': PaneLists
+    /** Posted to every open panel when a paired host comes, goes, answers or fails. */
+    'hosts.changed': { hosts: HostRow[] }
     /** Posted to every open panel when the `shortcuts` setting or a key in Orca's keybindings changes. */
     'keys.changed': KeyHintsPayload
     /** Posted to every open panel when the Enter button's target, or whether it can take Enter, changes. */

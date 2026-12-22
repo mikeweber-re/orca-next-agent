@@ -20,10 +20,11 @@ import {
   type AgentState,
   type PriorityOf,
   type Queue,
+  type RemoteLabels,
   type Waiting
 } from './queue'
-import { preloadReveal, remoteHosts, revealTab, sameTitleTerminal, type RemoteHosts, type RevealTab } from './reveal'
-import type { AutoApprovedRow, HoldAction, PanelLine, PanelSection, StalledRow } from './protocol'
+import { mergeHosts, preloadReveal, remoteHosts, revealTab, sameTitleTerminal, type RemoteHosts, type RevealTab } from './reveal'
+import type { AutoApprovedRow, HoldAction, HostRow, PanelLine, PanelSection, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
 import { arm, decideFire, decideIdlePickup, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, timingOf, type Armed } from './auto'
@@ -31,7 +32,7 @@ import { classify, effectiveCategories, landings, type KnownPane, type PaneFacts
 import { hoursText, inHours, msUntilEnd } from './hours'
 import { permissionsView } from './settings-schema'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText, patchConfigText, unsetConfigText, type Config } from './config'
-import { hasMiss, namesFor, needsProjectList, toNames, workspaceIdOf, type Names } from './grouping'
+import { hasMiss, namesFor, needsProjectList, remotePlace, toNames, workspaceIdOf, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
 import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
@@ -45,7 +46,7 @@ import { countRest, formItem, statusItems } from './statusbar'
 import { panelShown, reportVisible, type Seen } from './sidebar'
 import { keyHints, keyPlatform, orcaPlatform, parseKeyOverrides, type KeyHints } from './keys'
 import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from './keybindings-file'
-import { mergePaneState, toPaneLists, type PaneLists, type PaneState } from './panes'
+import { mergePaneState, remotePaneStates, toPaneLists, type PaneLists, type PaneState, type RemotePaneState } from './panes'
 import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
 
 import { appendAudit, denyText, formHash, NO_RATE, outOfScope, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
@@ -94,7 +95,8 @@ const NAME_MISS_EVERY_MS = 10_000
 export const backoffMs = (pollMs: number, failures: number): number =>
   failures === 0 ? pollMs : Math.min(pollMs * 2 ** failures, MAX_BACKOFF_MS)
 
-type HostPoll = { readonly failures: number; readonly nextAt: number }
+/** `answeredAt`: when the host last answered (ms), null before its first answer. */
+type HostPoll = { readonly failures: number; readonly nextAt: number; readonly answeredAt: number | null }
 
 /** Which panes are in line and in what state: the status bar only needs a refresh when this changes. */
 const lineup = (queue: Queue): string => ordered(queue).map((w) => `${entryKey(w)}=${w.state}`).join(',')
@@ -282,7 +284,11 @@ export const makeWorker = (deps: Deps): Worker => {
     let hosts: ReadonlyMap<string, HostPoll> = new Map()
     let discoveredAt = Number.NEGATIVE_INFINITY
     let lastHostError: string | null = null
-    let polling: Promise<void> | null = null
+    /** The read of the paired host list in flight, and each host's poll in flight. */
+    let discovering: Promise<void> | null = null
+    let polling: ReadonlyMap<string, Promise<void>> = new Map()
+    /** The paired hosts as last posted to the panels. */
+    let postedHosts = '[]'
     /** Auto jump: the pane the plugin last put in front of you, its pending timer, and when the last jump was. */
     let armed: Armed | null = null
     let cancelTimer: (() => void) | null = null
@@ -312,7 +318,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Panels that said the person can see them (see src/sidebar.ts). */
     let seenPanels: Seen = new Map()
     /** Each paired host's panes and states from its last poll. */
-    let remoteStates: ReadonlyMap<string, readonly (readonly [string, PaneState])[]> = new Map()
+    let remoteStates: ReadonlyMap<string, ReadonlyMap<string, RemotePaneState>> = new Map()
     /**
      * The provider (claude, codex, ...) of each local terminal, for the Working hover. Status events
      * do not say; it comes from `agents.list` (seed, and once per new terminal) and the tool hooks.
@@ -366,8 +372,23 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const typeFor = (facts: PaneFacts): Resolved => classify(facts, config.categories, config.categoryDefaults)
 
+    /** A paired pane's facts, the same whether it is in line, working or idle. */
+    const remoteFacts = (hostId: string, worktreeId: string | null, p: Pick<PaneState, 'title' | 'agent'> & { readonly labels?: RemoteLabels }): PaneFacts => ({
+      title: p.title ?? null,
+      ...remotePlace(worktreeId, p.labels ?? {}, names),
+      workspaceIds: worktreeId ? [worktreeId] : [],
+      agent: p.agent ?? null,
+      hostId,
+      dispatched: false
+    })
+    const remoteStateFacts = (s: RemotePaneState): PaneFacts => remoteFacts(s.hostId, s.workspaceId, s)
+
+    /** Every paired pane from the last polls, by queue key. */
+    const remotePanes = (): ReadonlyMap<string, RemotePaneState> => new Map([...remoteStates.values()].flatMap((panes) => [...panes]))
+
     /** A waiting pane's facts for its session type. */
     const factsOf = (w: Waiting): PaneFacts => {
+      if (w.remote) return remoteFacts(w.remote.hostId, w.remote.worktreeId, w)
       const id = workspaceIdOf(w)
       const named = id === null ? undefined : names.get(id)
       return {
@@ -377,7 +398,7 @@ export const makeWorker = (deps: Deps): Worker => {
         path: named?.path ?? null,
         project: named?.project ?? null,
         agent: w.agent ?? (w.terminalId ? kinds.get(w.terminalId) : undefined) ?? null,
-        hostId: w.remote?.hostId ?? null,
+        hostId: null,
         dispatched: w.terminalId !== undefined && dispatched.has(w.terminalId)
       }
     }
@@ -503,11 +524,14 @@ export const makeWorker = (deps: Deps): Worker => {
     let names: Names = new Map()
     let namesLoading: Promise<void> | null = null
     let lastMissAt = Number.NEGATIVE_INFINITY
+    /** Paired worktree ids in line that the last `workspace.list` did not name, so they do not ask for it again. */
+    let unlisted: ReadonlySet<string> = new Set()
 
     /** Reads `workspace.list` (and `project.list` when a row lacks its project name), then reposts the rows. */
     const refreshNames = (): Promise<void> =>
       (namesLoading ??= (async () => {
         if (!config.panel.enabled && !autoFormOn && config.categories.length === 0) return
+        const remoteIds = [...queue.values()].flatMap((w) => (w.remote ? [w.remote.worktreeId] : []))
         try {
           const { workspaces } = await orca.host.call('workspace.list', {})
           const projects = needsProjectList(workspaces)
@@ -517,6 +541,7 @@ export const makeWorker = (deps: Deps): Worker => {
               )
             : []
           names = toNames(workspaces, projects)
+          unlisted = new Set(remoteIds.filter((id) => !names.has(id)))
           postRows()
         } catch (error) {
           orca.log(`names: workspace.list failed (${errorText(error)}); keeping ${names.size} known`)
@@ -527,7 +552,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** A pane in a workspace the cache does not know: read the names again (not more than every 10 s). */
     const refreshOnMiss = (): void => {
-      if ((!config.panel.enabled && config.categories.length === 0) || !hasMiss(queue.values(), names) || deps.now() - lastMissAt < NAME_MISS_EVERY_MS) return
+      if ((!config.panel.enabled && config.categories.length === 0) || !hasMiss(queue.values(), names, unlisted) || deps.now() - lastMissAt < NAME_MISS_EVERY_MS) return
       lastMissAt = deps.now()
       void refreshNames()
     }
@@ -750,10 +775,8 @@ export const makeWorker = (deps: Deps): Worker => {
       const inLine = line()
       const waiting: Queue = new Map([...inLine].filter(([, w]) => typeOf(w).controls.count))
       const { count } = summary(waiting)
-      const remoteType = (key: string, s: { title: string; agent: string | null }): Resolved =>
-        typeFor({ title: s.title, workspace: null, workspaceIds: [], path: null, project: null, agent: s.agent, hostId: key.split('|')[0] ?? null, dispatched: false })
       const local = [...states].map(([key, s]) => [key, { state: s.state, title: s.title ?? key, agent: s.agent ?? kinds.get(key) ?? null }, typeFor(stateFacts(key, s))] as const)
-      const remote = [...remoteStates.values()].flat().map(([key, s]) => [key, s, remoteType(key, s)] as const)
+      const remote = [...remotePanes()].map(([key, s]) => [key, { state: s.state, title: s.title ?? s.paneKey, agent: s.agent ?? null }, typeFor(remoteStateFacts(s))] as const)
       const all = [...local, ...remote]
       const rest = countRest(
         all.filter(([, , t]) => t.controls.count).map(([key, s]) => [key, s] as const),
@@ -811,7 +834,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const paneLists = (): PaneLists =>
-      toPaneLists(states, new Set(line().keys()), (id) => names.get(listIds.get(id) ?? id)?.name)
+      toPaneLists(new Map([...states, ...remotePanes()]), new Set(line().keys()), (id) => names.get(listIds.get(id) ?? id)?.name)
 
     /** Posts the working and idle panes to open panels when they changed (the HTML panel shows them). */
     const postPanes = (): void => {
@@ -821,6 +844,18 @@ export const makeWorker = (deps: Deps): Worker => {
       if (sent === postedPanes) return
       postedPanes = sent
       orca.panels.post('panes.changed', lists)
+    }
+
+    const hostRows = (): HostRow[] => [...hosts].map(([id, h]) => ({ id, answeredAt: h.answeredAt, failing: h.failures > 0 }))
+
+    /** Posts the paired hosts to open panels when one came, went, answered or failed. */
+    const postHosts = (): void => {
+      if (!config.panel.enabled) return
+      const rows = hostRows()
+      const sent = JSON.stringify(rows)
+      if (sent === postedHosts) return
+      postedHosts = sent
+      orca.panels.post('hosts.changed', { hosts: rows })
     }
 
     /** Drops local panes whose terminal Orca no longer lists in `workspaceId`. */
@@ -917,71 +952,111 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     }
 
-    /** Reads the paired hosts again; their panes leave the line when Orca stops listing them. */
+    /**
+     * Reads the paired hosts again, from the local runtime and from Orca's saved environments; their
+     * panes leave the line when neither names them. While one source fails, hosts known before stay.
+     */
     const discoverHosts = async (now: number): Promise<void> => {
       discoveredAt = now
-      try {
-        const listed = new Set(await deps.remote.listHosts())
-        const before = hosts
-        hosts = new Map([...listed].map((id) => [id, before.get(id) ?? { failures: 0, nextAt: 0 }]))
-        remoteStates = new Map([...remoteStates].filter(([id]) => listed.has(id)))
-        setQueue(keepHosts(queue, listed))
-        const changed = before.size !== hosts.size || [...listed].some((id) => !before.has(id))
-        if (changed || lastHostError !== null) orca.log(`paired hosts: ${[...listed].join(', ') || 'none'}`)
-        lastHostError = null
-      } catch (error) {
-        const text = errorText(error)
-        if (text !== lastHostError) orca.log(`paired hosts: list failed (${text}); keeping ${hosts.size} known host(s)`)
-        lastHostError = text
-      }
+      const sources = await Promise.allSettled([deps.remote.listHosts(), deps.remote.listSavedHosts()])
+      const before = hosts
+      const listed = new Set(mergeHosts(before.keys(), sources))
+      const problem = sources
+        .flatMap((s, i) => (s.status === 'rejected' ? [`${i === 0 ? 'list' : 'saved list'} failed (${errorText(s.reason)})`] : []))
+        .join('; ')
+      hosts = new Map([...listed].map((id) => [id, before.get(id) ?? { failures: 0, nextAt: 0, answeredAt: null }]))
+      const changed = before.size !== hosts.size || [...listed].some((id) => !before.has(id))
+      if (problem && problem !== lastHostError) orca.log(`paired hosts: ${problem}; keeping ${before.size} known host(s)`)
+      if (changed || (lastHostError !== null && !problem)) orca.log(`paired hosts: ${[...listed].join(', ') || 'none'}`)
+      lastHostError = problem || null
+      const lost = [...remoteStates.keys()].some((id) => !listed.has(id))
+      remoteStates = new Map([...remoteStates].filter(([id]) => listed.has(id)))
+      setQueue(keepHosts(queue, listed))
+      postHosts()
+      if (lost) await refreshStatusBar()
     }
 
-    const pollHost = async (hostId: string, includeDone: boolean, now: number): Promise<void> => {
-      const failures = hosts.get(hostId)?.failures ?? 0
-      const next = (poll: HostPoll): void => {
-        if (hosts.has(hostId)) hosts = new Map([...hosts, [hostId, poll]])
+    /**
+     * Reads one host's agents. Answers the keys of panes that newly started asking. A host's first
+     * answer, or its first after it was dropped, only sets the baseline: panes already waiting then are
+     * not new, as for the panes `seedFromHost` finds at start.
+     */
+    const pollHost = async (hostId: string, includeDone: boolean, now: number): Promise<readonly string[]> => {
+      const next = (poll: Omit<HostPoll, 'answeredAt'>, answeredAt: number | null = hosts.get(hostId)?.answeredAt ?? null): void => {
+        if (hosts.has(hostId)) hosts = new Map([...hosts, [hostId, { ...poll, answeredAt }]])
       }
       try {
         const agents = await deps.remote.listAgents(hostId)
-        if (!hosts.has(hostId)) return
+        if (!hosts.has(hostId)) return []
+        const failures = hosts.get(hostId)?.failures ?? 0
+        const before = remoteStates.get(hostId)
+        const lineBefore = new Set(line().keys())
         setQueue(replaceHost(queue, hostId, agents, includeDone))
-        remoteStates = new Map([...remoteStates, [hostId, agents.map((a) => [remoteKey(hostId, a.paneKey), { state: a.state, title: a.title ?? a.paneKey, agent: a.agent ?? null }] as const)]])
+        remoteStates = new Map([...remoteStates, [hostId, remotePaneStates(hostId, agents, before)]])
+        const isNew = (key: string, w: Waiting): boolean =>
+          w.remote?.hostId === hostId && isAsking(w.state) && !lineBefore.has(key) && !isAsking(before?.get(key)?.state ?? 'working')
+        const joined = before ? [...line()].filter(([key, w]) => isNew(key, w)).map(([key]) => key) : []
         if (armed?.hostId === hostId) {
           const pane = agents.find((a) => a.paneKey === armed?.paneKey)
           if (pane) onArmedState(pane.state)
           else disarm('its paired host no longer lists it')
         }
         if (failures > 0) orca.log(`host ${hostId} answers again after ${failures} failed poll(s)`)
-        next({ failures: 0, nextAt: now + deps.pollMs })
+        next({ failures: 0, nextAt: now + deps.pollMs }, deps.now())
+        return joined
       } catch (error) {
-        const failed = failures + 1
+        const failed = (hosts.get(hostId)?.failures ?? 0) + 1
         if (failed === 1) orca.log(`host ${hostId} poll failed (${errorText(error)}); backing off`)
         if (failed >= DROP_AFTER_FAILURES) {
           setQueue(replaceHost(queue, hostId, [], includeDone))
           remoteStates = new Map([...remoteStates].filter(([id]) => id !== hostId))
         }
         next({ failures: failed, nextAt: now + backoffMs(deps.pollMs, failed) })
+        return []
       }
+    }
+
+    /** What a poll of this host can change on screen: the line, and its panes. */
+    const hostPicture = (hostId: string): string => JSON.stringify([lineup(queue), [...(remoteStates.get(hostId) ?? [])]])
+
+    /** Polls one host and shows what changed; one poll per host at a time, a second caller shares it. Never rejects. */
+    const refreshHost = (hostId: string, now: number): Promise<void> => {
+      const running = polling.get(hostId)
+      if (running) return running
+      const poll = (async () => {
+        const includeDone = await readIncludeDone(orca)
+        const before = hostPicture(hostId)
+        const joined = await pollHost(hostId, includeDone, now)
+        postHosts()
+        for (const key of joined) await watchIdle(key)
+        if (hostPicture(hostId) !== before) await refreshStatusBar()
+      })()
+        .catch((error: unknown) => orca.log(`host ${hostId} refresh failed (${errorText(error)})`))
+        .finally(() => {
+          polling = new Map([...polling].filter(([id]) => id !== hostId))
+        })
+      polling = new Map([...polling, [hostId, poll]])
+      return poll
     }
 
     /**
      * Polls the paired hosts that are due: answered more than `pollMs` ago, or failing and past their
      * backoff. A paired host takes about half a second to answer, so a press does not poll a host the
-     * timer just read; the line it picks from is at most `pollMs` old. One refresh runs at a time; a
-     * second caller waits for it.
+     * timer just read; the line it picks from is at most `pollMs` old. `answering` waits only for hosts
+     * whose panes are known, so a press never waits for one that is unreachable; it is still polled.
      */
-    const refreshRemote = (): Promise<void> =>
-      (polling ??= (async () => {
-        const now = deps.now()
-        if (now - discoveredAt >= DISCOVER_EVERY_MS) await discoverHosts(now)
-        const includeDone = await readIncludeDone(orca)
-        const before = lineup(queue)
-        const due = [...hosts].filter(([, h]) => h.nextAt <= now)
-        await Promise.all(due.map(([id]) => pollHost(id, includeDone, now)))
-        if (lineup(queue) !== before) await refreshStatusBar()
-      })().finally(() => {
-        polling = null
-      }))
+    const refreshRemote = async (waitFor: 'all' | 'answering' = 'all'): Promise<void> => {
+      const now = deps.now()
+      if (now - discoveredAt >= DISCOVER_EVERY_MS)
+        discovering ??= discoverHosts(now).finally(() => {
+          discovering = null
+        })
+      if (discovering) await discovering
+      const polls = [...hosts]
+        .filter(([id, h]) => h.nextAt <= now || polling.has(id))
+        .map(([id]) => ({ wait: waitFor === 'all' || remoteStates.has(id), done: refreshHost(id, now) }))
+      await Promise.all(polls.filter((p) => p.wait).map((p) => p.done))
+    }
 
     /** Host `terminal.focus`: focuses the pane inside its tab, but does not bring its workspace or tab forward. */
     const focusPane = async (terminalId: string): Promise<boolean> => {
@@ -1101,7 +1176,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const prepareQueue = async (): Promise<void> => {
       setQueue(keepCounted(queue, await readIncludeDone(orca)))
       await pruneClosed()
-      await Promise.race([refreshRemote(), new Promise((resolve) => setTimeout(resolve, PRESS_WAIT_MS))])
+      await Promise.race([refreshRemote('answering'), new Promise((resolve) => setTimeout(resolve, PRESS_WAIT_MS))])
       await refreshStatusBar()
     }
 
@@ -1195,11 +1270,18 @@ export const makeWorker = (deps: Deps): Worker => {
       idleChecks = new Map()
     }
 
-    /** The states of the panes in the workspace the main window shows; none when it shows none. */
+    /**
+     * The states of the panes in the workspace the main window shows; none when it shows none. For a
+     * paired host's workspace Orca's focus report should carry that host's worktree id (read in Orca
+     * 1.4.317, not seen live); if it carries another id, its panes just do not count here.
+     */
     const focusedStates = (): AgentState[] =>
       focusedWorkspace === null
         ? []
-        : [...states.values()].filter((s) => s.workspaceId !== null && (listIds.get(s.workspaceId) ?? s.workspaceId) === focusedWorkspace).map((s) => s.state)
+        : [
+            ...[...states.values()].filter((s) => s.workspaceId !== null && (listIds.get(s.workspaceId) ?? s.workspaceId) === focusedWorkspace),
+            ...[...remotePanes().values()].filter((s) => s.workspaceId === focusedWorkspace)
+          ].map((s) => s.state)
 
     /** A pane just joined the line asking: check again in 2 s whether you look idle, and jump to it if so. */
     const watchIdle = async (key: string): Promise<void> => {
@@ -1576,25 +1658,51 @@ export const makeWorker = (deps: Deps): Worker => {
       return { ok: true as const }
     })
     orca.panels.handle('panes.get', () => paneLists())
+    orca.panels.handle('hosts.get', () => ({ hosts: hostRows() }))
     orca.panels.handle('categories.preview', ({ categories, categoryDefaults }) => {
       // Checked as config.json would be, so the list shows what a Save would really do.
       const draft = parseConfig({ categories, categoryDefaults }).config
       const inLine = [...queue].map(([key, w]): KnownPane => ({ key, title: w.title ?? key, facts: factsOf(w) }))
       const seen = new Set(queue.keys())
       const local = [...states].filter(([key]) => !seen.has(key)).map(([key, s]): KnownPane => ({ key, title: s.title ?? key, facts: stateFacts(key, s) }))
-      const remote = [...remoteStates.values()]
-        .flat()
-        .filter(([key]) => !seen.has(key))
-        .map(([key, s]): KnownPane => ({
-          key,
-          title: s.title,
-          facts: { title: s.title, workspace: null, workspaceIds: [], path: null, project: null, agent: s.agent, hostId: key.split('|')[0] ?? null, dispatched: false }
-        }))
+      const remote = [...remotePanes()].filter(([key]) => !seen.has(key)).map(([key, s]): KnownPane => ({ key, title: s.title ?? s.paneKey, facts: remoteStateFacts(s) }))
       const panes = landings([...inLine, ...local, ...remote], { rows: draft.categories, defaults: draft.categoryDefaults }, { rows: config.categories, defaults: config.categoryDefaults })
       return { panes }
     })
+    const gone = { message: 'That agent is no longer working or idle' }
+
+    /**
+     * A working or idle pane on a paired host: asks that host again, then reveals the pane if it is
+     * still listed. Host calls see this machine only, so a failure is said and nothing else is tried.
+     */
+    const jumpRemotePane = async (key: string, listed: RemotePaneState): Promise<{ message: string }> => {
+      // Counted at the press: of two presses, the later one wins even when its host answers first.
+      const seq = ++jumpSeq
+      await refreshHost(listed.hostId, deps.now())
+      const label = listed.title ?? listed.paneKey
+      if (seq !== jumpSeq) return { message: `A newer jump came before ${label}` }
+      const poll = hosts.get(listed.hostId)
+      if (!poll) return gone
+      if (poll.failures > 0) return { message: `Could not check ${label}: its paired host did not answer` }
+      const pane = remotePanes().get(key)
+      if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return gone
+      const title = pane.title ?? pane.paneKey
+      if (!pane.remote) return { message: `${title} is on a paired host that named no workspace for it` }
+      orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
+      addEvent(fromPaneJump(deps.now(), title, key))
+      lastTarget = { terminalId: null, title, remote: true }
+      postEnter()
+      const revealed = await deps.remote.reveal(pane.remote)
+      orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
+      afterJump()
+      if (!revealed.ok) return { message: `${title} is on a paired host and Orca did not move to it (${revealed.reason})` }
+      orca.log(`Jumped to ${title} via panel-pane`)
+      return { message: `Jumped to ${title}` }
+    }
+
     orca.panels.handle('panes.jump', async ({ key }) => {
-      const gone = { message: 'That agent is no longer working or idle' }
+      const far = remotePanes().get(key)
+      if (far) return jumpRemotePane(key, far)
       const listed = states.get(key)
       if (!listed || (listed.state !== 'working' && listed.state !== 'done')) return gone
       // As queue.jump does: drop closed terminals first (this pane's workspace even when the states

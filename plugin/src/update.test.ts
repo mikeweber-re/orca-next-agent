@@ -5,6 +5,7 @@ import { approvalChanges, compareVersions, judge, nodeUpdater, parseBuild, UPDAT
 
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
+  listSavedHosts: async () => [],
   listAgents: async () => [],
   reveal: async () => ({ ok: false, reason: 'no paired hosts' }),
   readTail: async () => null

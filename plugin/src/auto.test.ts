@@ -92,6 +92,7 @@ const settle = () => new Promise((r) => setTimeout(r, 30))
 
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
+  listSavedHosts: async () => [],
   listAgents: async () => [],
   reveal: async () => ({ ok: false, reason: 'no paired hosts' }),
   readTail: async () => null
@@ -465,6 +466,7 @@ test('a paired-host pane arms like a local one: its poll showing working jumps t
     preloadReveal: async () => null,
     remote: {
       listHosts: async () => [HOST],
+      listSavedHosts: async () => [],
       listAgents: async () => agents.rows,
       reveal: async (pane) => (remoteReveals.push(`${pane.tabId}:${pane.leafId}`), { ok: true }),
       readTail: async () => null
@@ -684,4 +686,98 @@ test('kill switch: auto jump already off at start turns nothing else off', async
   const settings = worker.host.data().settings
   assert.deepEqual([settings.autoJumpWhenIdle, settings.autoForm], [true, true])
   await worker.deactivate()
+})
+
+const FAR = 'runtime:far'
+const farRow = (paneKey: string, state: RuntimeAgent['state'], updatedAt: number): RuntimeAgent => ({ paneKey, worktreeId: `wt-${paneKey}`, title: paneKey, state, updatedAt })
+
+/** Idle pickup on, quiet for 30 s, one paired host polled every 5 ms with rows the test sets; `focus` is the workspace in front. */
+const farIdle = async (first: readonly RuntimeAgent[], focus = 'home') => {
+  const clock = { now: 1_000_000 }
+  const timers = manualTimers()
+  const host = { rows: first as readonly RuntimeAgent[] | Error }
+  const reveals: string[] = []
+  const worker = makeWorker({
+    revealTab: async () => ({ ok: true }),
+    preloadReveal: async () => null,
+    remote: {
+      listHosts: async () => [FAR],
+      listSavedHosts: async () => [],
+      listAgents: async () => {
+        if (host.rows instanceof Error) throw host.rows
+        return host.rows
+      },
+      reveal: async (pane) => (reveals.push(pane.tabId), { ok: true }),
+      readTail: async () => null
+    },
+    pollMs: 5,
+    now: () => clock.now,
+    schedule: timers.schedule
+  })
+  const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, {
+    host: mockHost({
+      settings: { autoNext: true, autoJumpWhenIdle: true },
+      results: { 'workspace.list': { workspaces: [], truncated: false }, 'terminal.list': { terminals: [], truncated: false } }
+    })
+  })
+  await mounted.emit('workspace.changed', { context: { workspaceId: focus, branch: 'b', displayName: 'f', terminals: [] } })
+  await settle()
+  clock.now += 30_000
+  await settle()
+  /** The host answers `rows` from now on; the clock moves past any backoff of the polls between. */
+  const answer = async (rows: readonly RuntimeAgent[] | Error, ms = 20): Promise<void> => {
+    host.rows = rows
+    clock.now += ms
+    await settle()
+  }
+  const checks = () => timers.live().filter((t) => t.ms === IDLE_DEBOUNCE_MS).length
+  const fire = async (): Promise<void> => {
+    clock.now += 2_000
+    await timers.fire()
+  }
+  return { mounted, answer, checks, fire, reveals }
+}
+
+test('idle pickup: a paired pane that starts asking is picked up, once per wait', async () => {
+  const far = await farIdle([farRow('p', 'working', 1)])
+  assert.equal(far.checks(), 0)
+  await far.answer([farRow('p', 'waiting', 2)])
+  assert.equal(far.checks(), 1)
+  await far.answer([farRow('p', 'waiting', 3)])
+  assert.equal(far.checks(), 1)
+  await far.fire()
+  assert.deepEqual(far.reveals, ['p'])
+  await far.answer([farRow('p', 'waiting', 4)])
+  assert.equal(far.checks(), 0)
+  await far.mounted.deactivate()
+})
+
+test('idle pickup: paired panes already asking at start, or when a dropped host answers again, are not new', async () => {
+  const far = await farIdle([farRow('p', 'waiting', 1)])
+  assert.equal(far.checks(), 0)
+  await far.answer(new Error('asleep'))
+  await far.answer(new Error('asleep'), 200_000)
+  assert.deepEqual((await far.mounted.request('queue.get')).rows, [])
+  await far.answer([farRow('p', 'waiting', 1)], 200_000)
+  assert.equal((await far.mounted.request('queue.get')).rows.length, 1)
+  assert.equal(far.checks(), 0)
+  // One that joins after that is.
+  await far.answer([farRow('p', 'waiting', 1), farRow('q', 'blocked', 9)])
+  assert.equal(far.checks(), 1)
+  await far.mounted.deactivate()
+})
+
+test('idle pickup: skips while the paired pane in front of you works; another focused id does not block it', async () => {
+  const busy = await farIdle([farRow('front', 'working', 1)], 'wt-front')
+  await busy.answer([farRow('front', 'working', 1), farRow('p', 'waiting', 2)])
+  await busy.fire()
+  assert.deepEqual(busy.reveals, [])
+  assert.ok(busy.mounted.logs.includes(`auto: no idle pickup for ${FAR}|p (a pane in front of you is working)`), busy.mounted.logs.join('\n'))
+  await busy.mounted.deactivate()
+
+  const unmatched = await farIdle([farRow('front', 'working', 1)], 'some-other-id')
+  await unmatched.answer([farRow('front', 'working', 1), farRow('p', 'waiting', 2)])
+  await unmatched.fire()
+  assert.deepEqual(unmatched.reveals, ['p'])
+  await unmatched.mounted.deactivate()
 })

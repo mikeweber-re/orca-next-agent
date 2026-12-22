@@ -93,6 +93,7 @@ test('seeded agents join the line; a later event for the same terminal replaces 
 /** No paired hosts: this machine only. */
 const noPairedHosts: RemoteHosts = {
   listHosts: async () => [],
+  listSavedHosts: async () => [],
   listAgents: async () => [],
   reveal: async () => ({ ok: false, reason: 'no paired hosts' }),
   readTail: async () => null
@@ -629,6 +630,7 @@ test('previews: read once per state, again on refresh or a new line count, never
   const remote: RemoteHosts = {
     ...noPairedHosts,
     listHosts: async () => ['runtime:env'],
+    listSavedHosts: async () => [],
     listAgents: async () => [{ paneKey: 't9:l9', worktreeId: 'wt9', title: 'far', state: 'waiting', updatedAt: 3 }],
     readTail: async (pane, maxLines) => (tails.push(`${pane.tabId}:${pane.leafId}:${maxLines}`), ['far asks', ''])
   }
@@ -898,6 +900,7 @@ test('queue.answer types into a local pane, refuses unknown keys and paired pane
   const remote: RemoteHosts = {
     ...noPairedHosts,
     listHosts: async () => ['runtime:env'],
+    listSavedHosts: async () => [],
     listAgents: async () => [{ paneKey: 't9:l9', worktreeId: 'wt9', title: 'far', state: 'waiting', updatedAt: 3 }]
   }
   const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote, pollMs: 0, now: Date.now, configFiles: file.files })

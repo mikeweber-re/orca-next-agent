@@ -1,7 +1,8 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
 import { backoffMs, makeWorker } from './worker'
-import { environmentOf, findPaneTerminal, pairedHosts, remoteRevealParams, toRuntimeHostId, type RemoteHosts, type RevealResult } from './reveal'
+import { environmentOf, findPaneTerminal, mergeHosts, pairedHosts, remoteRevealParams, savedHosts, toRuntimeHostId, type RemoteHosts, type RevealResult } from './reveal'
+import type { PaneLists } from './panes'
 import {
   applyEvent,
   keepHosts,
@@ -108,18 +109,30 @@ test('backoff doubles per failed poll up to two minutes', () => {
   assert.deepEqual([0, 1, 2, 3, 10].map((f) => backoffMs(5000, f)), [5000, 10000, 20000, 40000, 120000])
 })
 
+const orThrow = <T>(value: T | Error): T => {
+  if (value instanceof Error) throw value
+  return value
+}
+
 /** Paired hosts whose answers the test changes as it goes. */
-const fakeHosts = () => {
+const fakeHosts = (pollMs = 0) => {
   const state = {
-    hosts: [HOST_A] as string[],
+    hosts: [HOST_A] as string[] | Error,
+    saved: [] as string[] | Error,
+    /** Hosts that never answer, as an unreachable one within its timeout. */
+    silent: new Set<string>(),
+    polls: [] as string[],
     agents: new Map<string, readonly RuntimeAgent[] | Error>([[HOST_A, [row('t1:l1', 'waiting', 5, { title: 'remote one' })]]]),
     reveals: [] as RemotePane[],
     revealAnswer: { ok: true } as RevealResult,
     clock: 1_000_000
   }
   const remote: RemoteHosts = {
-    listHosts: async () => state.hosts,
+    listHosts: async () => orThrow(state.hosts),
+    listSavedHosts: async () => orThrow(state.saved),
     listAgents: async (hostId) => {
+      state.polls.push(hostId)
+      if (state.silent.has(hostId)) return new Promise<never>(() => undefined)
       const answer = state.agents.get(hostId) ?? []
       if (answer instanceof Error) throw answer
       return answer
@@ -132,7 +145,7 @@ const fakeHosts = () => {
     revealTab: async (terminalId) => (localReveals.push(terminalId), { ok: true }),
     preloadReveal: async () => null,
     remote,
-    pollMs: 0,
+    pollMs,
     now: () => state.clock,
     duplicatePressMs: 0
   })
@@ -245,4 +258,196 @@ test('a paired pane finds its terminal by tab and leaf in that host terminal lis
   assert.equal(findPaneTerminal(terminals, { hostId: 'runtime:x', worktreeId: 'w', tabId: 't', leafId: 'l' })?.handle, 'term_2')
   assert.equal(findPaneTerminal(terminals, { hostId: 'runtime:x', worktreeId: 'w', tabId: 't', leafId: null })?.handle, 'term_1')
   assert.equal(findPaneTerminal(terminals, { hostId: 'runtime:x', worktreeId: 'w', tabId: 'gone', leafId: 'l' }), undefined)
+})
+
+const settle = () => new Promise((r) => setTimeout(r, 20))
+
+/** Mounted once every host was polled; `files` is config.json. */
+const mounted = async (fake: ReturnType<typeof fakeHosts>, host = quietHost()) => {
+  const worker = await mountWorker(fake.main, { host })
+  await settle()
+  return worker
+}
+
+/** Time passes and a press polls every host. */
+const poll = async (fake: ReturnType<typeof fakeHosts>, worker: Awaited<ReturnType<typeof mounted>>, ms = 1) => {
+  fake.state.clock += ms
+  await worker.command('next')
+  await settle()
+}
+
+const WORKING = row('t2:l2', 'working', 7, { title: 'Lighthouse story', worktreeId: 'repo::/srv/ops', workspace: 'master', repo: 'ops (Dev Server)' })
+const KEY = `${HOST_A}|t2:l2`
+
+test('saved environments give host ids and nothing else', () => {
+  assert.deepEqual(savedHosts([{ id: 'env-a', name: 'secret name', pairing: 'secret' }, { id: 7 }, null, { id: '' }, { id: 'env b/2' }, { id: 'env-a' }]), [HOST_A, HOST_B])
+  assert.deepEqual(savedHosts({ environments: [] }), [])
+})
+
+test('discovery is the union of both sources; a failed one keeps the hosts known before', () => {
+  const ok = (value: readonly string[]) => ({ status: 'fulfilled' as const, value })
+  const bad = { status: 'rejected' as const, reason: new Error('no') }
+  assert.deepEqual(mergeHosts([], [ok([HOST_A]), ok([HOST_A, HOST_B])]), [HOST_A, HOST_B])
+  assert.deepEqual(mergeHosts(['gone'], [ok([HOST_A]), ok([])]), [HOST_A])
+  assert.deepEqual(mergeHosts([HOST_B], [ok([HOST_A]), bad]), [HOST_A, HOST_B])
+  assert.deepEqual(mergeHosts([], [bad, ok([HOST_A])]), [HOST_A])
+  assert.deepEqual(mergeHosts([HOST_B], [bad, bad]), [HOST_B])
+})
+
+test('worker discovery: a host only the saved list names is polled; either source failing loses no host', async () => {
+  const fake = fakeHosts()
+  fake.state.saved = [HOST_B]
+  fake.state.agents.set(HOST_B, [row('t3:l3', 'working', 3, { title: 'on b' })])
+  const worker = await mounted(fake)
+  assert.ok(worker.logs.includes(`paired hosts: ${HOST_A}, ${HOST_B}`))
+  const working = async () => (await worker.request('panes.get')).working.map((r) => r.title)
+  assert.deepEqual(await working(), ['on b'])
+
+  fake.state.saved = new Error('store unreadable')
+  await poll(fake, worker, 30_001)
+  assert.deepEqual(await working(), ['on b'])
+  assert.equal(lastBadge(worker), '1')
+  assert.ok(worker.logs.includes('paired hosts: saved list failed (error: store unreadable); keeping 2 known host(s)'), worker.logs.join('\n'))
+
+  fake.state.saved = [HOST_B]
+  fake.state.hosts = new Error('runtime gone')
+  await poll(fake, worker, 30_001)
+  assert.deepEqual(await working(), ['on b'])
+  assert.equal(lastBadge(worker), '1')
+
+  // Both answer and neither names B: it goes.
+  fake.state.hosts = [HOST_A]
+  fake.state.saved = []
+  await poll(fake, worker, 30_001)
+  assert.deepEqual(await working(), [])
+  await worker.deactivate()
+})
+
+test('an unreachable saved host does not hold up a press or the other hosts', async () => {
+  const fake = fakeHosts()
+  fake.state.saved = [HOST_B]
+  fake.state.silent.add(HOST_B)
+  const worker = await mounted(fake)
+  assert.equal(lastBadge(worker), '1')
+  const at = Date.now()
+  assert.equal(await worker.command('next'), 'Jumped to remote one (waiting)')
+  assert.ok(Date.now() - at < 240, 'the press waited for the silent host')
+  // One poll of it stays in flight; the healthy host is polled again meanwhile.
+  assert.equal(fake.state.polls.filter((id) => id === HOST_B).length, 1)
+  assert.ok(fake.state.polls.filter((id) => id === HOST_A).length > 1)
+  await worker.deactivate()
+})
+
+test('hosts.get says when each host last answered, or that it fails; none without paired hosts', async () => {
+  const fake = fakeHosts()
+  fake.state.saved = [HOST_B]
+  fake.state.agents.set(HOST_B, new Error('asleep'))
+  const worker = await mounted(fake)
+  const { hosts } = await worker.request('hosts.get')
+  assert.deepEqual(hosts, [
+    { id: HOST_A, answeredAt: 1_000_000, failing: false },
+    { id: HOST_B, answeredAt: null, failing: true }
+  ])
+  await worker.deactivate()
+
+  const none = fakeHosts()
+  none.state.hosts = []
+  const alone = await mounted(none)
+  assert.deepEqual(await alone.request('hosts.get'), { hosts: [] })
+  await alone.deactivate()
+})
+
+test('panes.get lists paired panes with title, since, agent, workspace and host; one in line is not idle too', async () => {
+  const fake = fakeHosts()
+  const done = row('t4:l4', 'done', 4, { title: 'finished' })
+  fake.state.agents.set(HOST_A, [WORKING, done, row('t1:l1', 'waiting', 5)])
+  const worker = await mounted(fake)
+  const lists = await worker.request('panes.get')
+  assert.deepEqual(lists.working, [{ key: KEY, title: 'Lighthouse story', state: 'working', since: 7, agent: 'claude', workspace: 'master', host: HOST_A }])
+  assert.deepEqual(lists.idle.map((r) => r.title), ['finished'])
+  await worker.deactivate()
+
+  const counting = await mounted(fake, mockHost({ settings: { includeDone: true }, results: { 'workspace.list': { workspaces: [], truncated: false }, 'terminal.list': { terminals: [], truncated: false } } }))
+  assert.deepEqual((await counting.request('panes.get')).idle, [])
+  assert.equal((await counting.request('queue.get')).rows.length, 2)
+  await counting.deactivate()
+})
+
+test('a change on a paired host alone reaches open panels by the timer: a title, a finish, the host going', async () => {
+  const fake = fakeHosts(5)
+  fake.state.agents.set(HOST_A, [{ ...WORKING, title: null }])
+  const worker = await mounted(fake)
+  const lists = () => worker.posts.filter((p) => p.event === 'panes.changed').at(-1)?.payload as PaneLists
+  const hostPosts = () => worker.posts.filter((p) => p.event === 'hosts.changed').at(-1)?.payload
+  const item = (id: string) => (worker.host.callsOf('statusBar.update').filter((c) => (c as { id: string }).id === id).at(-1) as { text?: string } | undefined)?.text
+  const later = async (ms = 20) => ((fake.state.clock += ms), await settle())
+  assert.equal(lists().working[0]?.title, 't2:l2')
+  fake.state.agents.set(HOST_A, [{ ...WORKING, updatedAt: 99 }])
+  await later()
+  assert.deepEqual(lists().working.map((r) => [r.title, r.since]), [['Lighthouse story', 7]])
+  assert.equal(item('working'), '1')
+  fake.state.agents.set(HOST_A, [{ ...WORKING, state: 'done', updatedAt: 120 }])
+  await later()
+  assert.deepEqual([lists().working.length, lists().idle.length, item('idle')], [0, 1, '1'])
+  assert.deepEqual(hostPosts(), { hosts: [{ id: HOST_A, answeredAt: fake.state.clock, failing: false }] })
+  fake.state.hosts = []
+  await later(30_001)
+  assert.equal(lists().idle.length, 0)
+  assert.deepEqual(hostPosts(), { hosts: [] })
+  await worker.deactivate()
+})
+
+test('panes.jump on a paired pane asks its host again, reveals it there and never here', async () => {
+  const fake = fakeHosts()
+  fake.state.agents.set(HOST_A, [WORKING])
+  const worker = await mounted(fake)
+  const before = fake.state.polls.length
+  assert.deepEqual(await worker.request('panes.jump', { key: KEY }), { message: 'Jumped to Lighthouse story' })
+  assert.equal(fake.state.polls.length, before + 1)
+  assert.deepEqual(fake.state.reveals, [{ hostId: HOST_A, worktreeId: 'repo::/srv/ops', tabId: 't2', leafId: 'l2' }])
+  assert.deepEqual(await worker.request('enter.get'), { ok: false, why: 'Lighthouse story is on a paired host; Enter reaches this machine only' })
+
+  fake.state.revealAnswer = { ok: false, reason: 'no such tab' }
+  assert.deepEqual(await worker.request('panes.jump', { key: KEY }), { message: 'Lighthouse story is on a paired host and Orca did not move to it (no such tab)' })
+
+  // Gone since the last poll, or its host stopped answering: nothing is revealed.
+  const reveals = fake.state.reveals.length
+  fake.state.agents.set(HOST_A, new Error('asleep'))
+  assert.deepEqual(await worker.request('panes.jump', { key: KEY }), { message: 'Could not check Lighthouse story: its paired host did not answer' })
+  fake.state.agents.set(HOST_A, [])
+  assert.deepEqual(await worker.request('panes.jump', { key: KEY }), { message: 'That agent is no longer working or idle' })
+  assert.equal(fake.state.reveals.length, reveals)
+
+  assert.deepEqual(fake.localReveals, [])
+  for (const call of ['terminal.focus', 'workspace.open'] as const) assert.deepEqual(worker.host.callsOf(call), [])
+  await worker.deactivate()
+})
+
+test('session types see a paired pane by its workspace, repo and path, in line and working alike', async () => {
+  const fake = fakeHosts()
+  fake.state.agents.set(HOST_A, [WORKING, { ...WORKING, paneKey: 't5:l5', state: 'waiting', title: 'asks' }])
+  const worker = await mounted(fake)
+  const { categoryDefaults } = await worker.request('config.get')
+  const landed = async (match: Record<string, string[]>) =>
+    (await worker.request('categories.preview', { categories: [{ id: 'mine', match }], categoryDefaults })).panes.map((p) => p.id)
+  assert.deepEqual(await landed({ workspaces: ['mast*'] }), ['mine', 'mine'])
+  assert.deepEqual(await landed({ projects: ['ops *'] }), ['mine', 'mine'])
+  assert.deepEqual(await landed({ paths: ['/srv/*'] }), ['mine', 'mine'])
+  assert.deepEqual(await landed({ workspaces: ['REN-*'] }), ['other', 'other'])
+  const [inLine] = (await worker.request('queue.get')).rows
+  assert.deepEqual([inLine?.workspace, inLine?.project, inLine?.host], ['master', 'ops (Dev Server)', HOST_A])
+  await worker.deactivate()
+})
+
+test('a paired workspace Orca does not list costs one more workspace.list, not one every 10 s', async () => {
+  const fake = fakeHosts()
+  const worker = await mounted(fake)
+  const reads = () => worker.host.callsOf('workspace.list').length
+  const after = reads()
+  for (const _ of [1, 2, 3]) {
+    fake.state.agents.set(HOST_A, [row('t1:l1', 'waiting', 5, { title: `renamed ${_}` })])
+    await poll(fake, worker, 10_001)
+  }
+  assert.equal(reads(), after)
+  await worker.deactivate()
 })
