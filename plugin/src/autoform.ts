@@ -35,7 +35,7 @@ export type AutoFormConfig = {
   readonly perHour: number
   /** At most this many answers per hour in one workspace; null: same as `perHour`. */
   readonly perWorkspaceHour: number | null
-  /** Check forms and log the picks (`dryRun: true`), but answer nothing and type nothing. */
+  /** Check forms and log the picks (`dryRun: true`), with the Auto-form switch on or off, but answer nothing and type nothing. */
   readonly dryRun: boolean
   /** Answer only inside this local window ("09:00" to "18:00"); null: any time. Outside, forms are left (and logged). */
   readonly activeHours: Hours | null

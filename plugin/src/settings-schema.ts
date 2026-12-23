@@ -107,7 +107,7 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
     fields: [
       { id: 'pauseAll', source: orca('pauseAll'), kind: 'bool', default: false, banner: true, label: 'Pause all', help: 'Stops auto jump, idle pickup, auto-form and approve rules. Manual jumps still work.' },
       { id: 'allowTerminalSend', source: cfg('allowTerminalSend'), kind: 'bool', default: true, label: 'Type into terminals', help: 'Off: answers, feed buttons, approve rules and auto-form never type into a terminal.' },
-      { id: 'autoForm.dryRun', source: cfg('autoForm', 'dryRun'), kind: 'bool', default: false, label: 'Auto-form dry run', help: 'Check forms and log the picks with dryRun: true; answer nothing.' },
+      { id: 'autoForm.dryRun', source: cfg('autoForm', 'dryRun'), kind: 'bool', default: false, label: 'Auto-form dry run', help: 'Check and log every form, even with Auto-form off; answer nothing.' },
       { id: 'rules.enabled', source: cfg('rules', 'enabled'), kind: 'bool', default: false, label: 'Approve and deny rules', help: 'Apply the rule list in config.json. Off: no call is approved or refused by a rule.', open: { file: 'config', label: 'Edit rules' } }
     ]
   },
@@ -432,7 +432,7 @@ export const CAPABILITY_GATES: readonly { readonly capability: string; readonly 
     what: 'Type answers, approvals, auto-form messages, Enter and the button grid',
     gates: ['config:allowTerminalSend', 'config:answers.enabled', 'config:feed.enabled', 'config:rules.enabled', 'orca:autoForm', '!orca:pauseAll']
   },
-  { capability: 'hooks', what: 'See tool calls (agent.tool.before/after)', gates: ['config:pendingTool.enabled', 'config:rules.enabled', 'orca:autoForm'] }
+  { capability: 'hooks', what: 'See tool calls (agent.tool.before/after)', gates: ['config:pendingTool.enabled', 'config:rules.enabled', 'orca:autoForm', 'config:autoForm.dryRun'] }
 ]
 
 /** A gate's state now: `config:a.b` reads config.json, `orca:key` an Orca setting; `!` means the switch blocks when on. */

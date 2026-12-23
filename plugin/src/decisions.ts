@@ -47,7 +47,11 @@ export const isFormLogRecord = (value: unknown): value is FormLogRecord =>
   typeof value.why === 'string' &&
   typeof value.waitedMs === 'number' &&
   (PATHS as readonly unknown[]).includes(value.path) &&
-  (value.dryRun === undefined || value.dryRun === true)
+  (value.dryRun === undefined || value.dryRun === true) &&
+  (value.switchOn === undefined || value.switchOn === false)
+
+/** Whether the line could not have led to an answer: a dry run's picks, or any line written with the switch off. */
+export const isDryLine = (record: Pick<FormLogRecord, 'dryRun' | 'switchOn'>): boolean => record.dryRun === true || record.switchOn === false
 
 /** The records in a run of JSON lines, oldest first; blank, broken or foreign lines are skipped. */
 export const parseDecisionLines = (text: string): FormLogRecord[] =>

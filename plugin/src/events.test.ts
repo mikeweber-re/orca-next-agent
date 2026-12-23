@@ -46,6 +46,7 @@ test('decision log lines: answered with the picks, left with why, cancelled; dry
   assert.equal(fromFormLog(form('cancelled-pending', { why: 'the pane went working', terminal: null })).text, 'Auto-form stopped waiting on PROJ-1: the pane went working')
   assert.equal(fromFormLog(form('cancelled-pending', { terminal: null })).key, undefined)
   assert.equal(fromFormLog(form('left-for-mike', { dryRun: true, workspace: null })).text, 'Dry run: Auto-form left claude for you: deny word: push')
+  assert.equal(fromFormLog(form('left-for-mike', { switchOn: false })).text, 'Dry run: Auto-form left PROJ-1 for you: deny word: push')
 })
 
 test('rules and resolved requests: approve presses and deny refusals are rule events; auto-form and rule presses give no resolved event', () => {

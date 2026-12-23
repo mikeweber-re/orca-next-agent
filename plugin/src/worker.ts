@@ -377,6 +377,8 @@ export const makeWorker = (deps: Deps): Worker => {
     let saving: Promise<void> = Promise.resolve()
     /** Auto-form (src/autoform.ts): the setting as last read (the hook must not wait on a host call), its rate limit, audit writes in order. */
     let autoFormOn = false
+    /** Whether forms are checked and logged: the switch is on, or a dry run, which logs with the switch off too and never answers. */
+    const judgingForms = (): boolean => autoFormOn || config.autoForm.dryRun
     let formRate: RateState = NO_RATE
     let hourlyNoticeAt = Number.NEGATIVE_INFINITY
     let auditing: Promise<void> = Promise.resolve()
@@ -562,7 +564,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Reads `workspace.list` (and `project.list` when a row lacks its project name), then reposts the rows. */
     const refreshNames = (): Promise<void> =>
       (namesLoading ??= (async () => {
-        if (!config.panel.enabled && !autoFormOn && config.categories.length === 0) return
+        if (!config.panel.enabled && !judgingForms() && config.categories.length === 0) return
         const remoteIds = [...queue.values()].flatMap((w) => (w.remote ? [w.remote.worktreeId] : []))
         try {
           const { workspaces } = await orca.host.call('workspace.list', {})
@@ -1045,7 +1047,7 @@ export const makeWorker = (deps: Deps): Worker => {
         sessionNames = new Map()
       }
       const now = deps.now()
-      const wanted = (config.panel.enabled && panelShown(seenPanels, now)) || coldAlertOn() || (autoFormOn && config.autoForm.denySessions.length > 0)
+      const wanted = (config.panel.enabled && panelShown(seenPanels, now)) || coldAlertOn() || (judgingForms() && config.autoForm.denySessions.length > 0)
       if (command.length === 0 || readingStats || !wanted || now - statsReadAt < pollSeconds * 1000) return
       statsReadAt = now
       readingStats = readStats(command, sent)
@@ -1859,6 +1861,8 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.panels.post('config.changed', config)
       // The log may have moved or turned off.
       postDecisions()
+      // A dry run just turned on judges the next form by its workspace's name.
+      if (config.autoForm.dryRun && names.size === 0) void refreshNames()
       // Buttons added (or changed): the panels need the grid's state too.
       postedButtons = ''
       if (needsFocus()) void readFocus()
@@ -2165,7 +2169,8 @@ export const makeWorker = (deps: Deps): Worker => {
           decision: 'left-for-mike',
           why,
           waitedMs: 0,
-          path: null
+          path: null,
+          ...(autoFormOn ? {} : { switchOn: false as const })
         })
         return null
       }
@@ -2280,10 +2285,11 @@ export const makeWorker = (deps: Deps): Worker => {
     /**
      * Auto-form at the hook. delayMinutes 0: the deny reason that answers the form at once (or null to
      * leave it for Mike). Above 0: a form that qualifies is remembered and its timer started, and the
-     * call goes on (null), so the form shows.
+     * call goes on (null), so the form shows. A dry run checks and logs even with the switch off, and
+     * always answers null.
      */
     const autoForm = (event: ToolCall): string | null => {
-      if (!autoFormOn || event.tool !== 'AskUserQuestion') return null
+      if (!judgingForms() || event.tool !== 'AskUserQuestion') return null
       const delayMs = Math.round(config.autoForm.delayMinutes * 60_000)
       const path: FormPath = delayMs > 0 ? 'cancel-message' : 'instant-deny'
       const dryRun = config.autoForm.dryRun
@@ -2303,10 +2309,13 @@ export const makeWorker = (deps: Deps): Worker => {
           why: 'dry run: would answer',
           waitedMs: 0,
           path,
-          dryRun: true
+          dryRun: true,
+          ...(autoFormOn ? {} : { switchOn: false as const })
         })
         return null
       }
+      // Past here a form gets answered: never with the switch off.
+      if (!autoFormOn) return null
       if (path === 'instant-deny') {
         recordAnswered({ agent: event.agent, terminalId: event.terminalId ?? null, callId: event.callId ?? null }, judged, path, 'one recommended option per question')
         return denyText(judged.answers)
@@ -2705,8 +2714,8 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const setAutoForm = async (on: boolean, viaCommand = false): Promise<string | null> => {
       autoFormOn = on
-      if (on) void refreshNames()
-      else dropAllForms('auto-form turned off')
+      if (judgingForms()) void refreshNames()
+      if (!on) dropAllForms('auto-form turned off')
       await refreshAutoFormItem()
       return on ? noteFirstEnable(viaCommand).catch((error: unknown) => (orca.log(`auto-form: first-enable check failed (${errorText(error)})`), null)) : null
     }

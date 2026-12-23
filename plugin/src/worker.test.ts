@@ -1412,15 +1412,15 @@ const FORM_SCREEN = ['☐ Model', 'Which model?', '❯ 1. Opus (Recommended)', '
 const EMPTY_BOX = ['⏺ Interrupted', RULE_LINE, '❯ ', RULE_LINE]
 const TYPED_BOX = [RULE_LINE, '❯ something Mike typed', RULE_LINE]
 
-type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; top?: Record<string, unknown>; sendThrows?: boolean; runStats?: () => Promise<RunResult> }
+type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; top?: Record<string, unknown>; sendThrows?: boolean; runStats?: () => Promise<RunResult>; statsTickMs?: number; settings?: Record<string, boolean>; categories?: JsonValue[] }
 
-const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, top = {}, sendThrows = false, runStats }: DelayOptions = {}) => {
+const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, top = {}, sendThrows = false, runStats, statsTickMs, settings = { autoForm: true }, categories = [TICKETS] }: DelayOptions = {}) => {
   let now = 1_000_000
   const timers: { fn: () => void; at: number }[] = []
   const screen = { lines: FORM_SCREEN }
   const live = { terminals: [{ id: 'term_ticket' }] }
   const file = memoryConfigFiles()
-  file.change(JSON.stringify({ ...top, categories: [TICKETS], autoForm: { delayMinutes: 5, ...config } }))
+  file.change(JSON.stringify({ ...top, categories, autoForm: { delayMinutes: 5, ...config } }))
   const formLog = memoryFormLog()
   const orcaCli = memoryOrcaCli(cli)
   const main = makeWorker({
@@ -1437,10 +1437,11 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
     configFiles: file.files,
     formLog: formLog.log,
     orcaCli: orcaCli.cli,
-    ...(runStats ? { runStats } : {})
+    ...(runStats ? { runStats } : {}),
+    ...(statsTickMs === undefined ? {} : { statsTickMs })
   })
   const host = mockHost({
-    settings: { autoForm: true },
+    settings,
     storage: { [FIRST_ENABLE_KEY]: true, ...storage },
     results: {
       'workspace.list': { workspaces: [{ id: 'w-ticket', kind: 'worktree', name: 'PROJ-1234', path: '/t', branch: 'b', hostId: 'local' }], truncated: false },
@@ -1478,7 +1479,7 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
     return call
   }
   const sent = () => worker.host.callsOf('terminal.sendText') as { terminalId: string; text: string; enter: boolean }[]
-  return { worker, screen, live, advance, askForm, status, sent, records: formLog.records, lines: formLog.lines, cli: orcaCli.sends, timers }
+  return { worker, file, screen, live, advance, askForm, status, sent, records: formLog.records, lines: formLog.lines, cli: orcaCli.sends, timers }
 }
 
 test('delayed auto-form: the form shows; after the delay Esc, then once it closed one [auto-form] message with Enter, logged as answered', async () => {
@@ -1844,6 +1845,111 @@ test('autoForm.dryRun: logs what it would answer with dryRun true, answers nothi
   assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form off')
   assert.equal(await d.worker.command('toggle-auto-form'), 'Auto-form on for tickets (dry run: it answers nothing)')
   await d.worker.deactivate()
+})
+
+// A dry run with the Auto-form switch off: every form is checked and logged, and nothing else happens.
+
+/** Everything auto-form could do besides logging, as a worker's host saw it. */
+const formEffects = (d: Awaited<ReturnType<typeof delayWorker>>) => ({
+  sent: d.sent(),
+  cli: d.cli,
+  notices: (d.worker.host.callsOf('notifications.show') as { title: string }[]).filter((n) => n.title.startsWith('Auto-form')),
+  audit: d.worker.host.data().storage[AUTO_FORM_LOG_KEY]
+})
+const NO_EFFECTS = { sent: [], cli: [], notices: [], audit: undefined }
+
+test('switch off: no form is answered, cancelled, typed, timed or notified, at any delay, dry run or not', async () => {
+  for (const dryRun of [false, true]) {
+    for (const delayMinutes of [0, 5]) {
+      // perHour 0 is the path that notifies when the switch is on.
+      for (const perHour of [10, 0]) {
+        const d = await delayWorker({ settings: { autoForm: false }, config: { delayMinutes, dryRun, perHour } })
+        const before = d.timers.length
+        const call = ask('term_ticket', [modelQ])
+        assert.deepEqual(await d.worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
+        assert.equal(d.timers.length, before)
+        await d.status('waiting')
+        await d.advance(60 * 60_000)
+        const name = `dryRun ${dryRun}, delay ${delayMinutes}, perHour ${perHour}`
+        assert.deepEqual(formEffects(d), NO_EFFECTS, name)
+        assert.ok(d.records().every((r) => r.decision === 'left-for-mike'), name)
+        assert.equal(d.records().length, dryRun ? 1 : 0, name)
+        assert.deepEqual((await d.worker.request('feed.get')).history.filter((h) => h.how === 'auto-form'), [], name)
+        await d.worker.deactivate()
+      }
+    }
+  }
+})
+
+test('switch off, dryRun false: nothing is checked, logged or read, as before', async () => {
+  let reads = 0
+  const d = await delayWorker({
+    settings: { autoForm: false },
+    config: { denySessions: ['solo'] },
+    top: { agentStats: { command: ['/bin/stats'] } },
+    statsTickMs: 5,
+    runStats: async () => ((reads += 1), sessionsRun({ term_ticket: 'other' }))
+  })
+  await d.askForm()
+  await new Promise((r) => setTimeout(r, 30))
+  assert.deepEqual([d.records(), reads], [[], 0])
+  assert.ok(!d.worker.logs.some((l) => l.startsWith('auto-form: left') || l.startsWith('auto-form: dry run')), d.worker.logs.join('\n'))
+  await d.worker.deactivate()
+})
+
+test('switch off, dryRun true: a qualifying form logs its picks, another its reason, each with switchOn false; on, the field is absent', async () => {
+  const d = await delayWorker({ settings: { autoForm: false }, config: { dryRun: true } })
+  const lines = () => d.records().map((r) => [r.decision, r.why, r.dryRun, r.switchOn, r.questions.map((q) => q.pick)])
+  await d.worker.hooks.fire('agent.tool.before', ask('term_ticket', [modelQ]))
+  await d.worker.hooks.fire('agent.tool.before', ask('term_ticket', [{ ...modelQ, question: 'Push it?' }], 'call-2'))
+  const picked = ['left-for-mike', 'dry run: would answer', true, false, ['Opus (Recommended)']]
+  const left = ['left-for-mike', 'Q1: deny word "push"', undefined, false, [null]]
+  assert.deepEqual(lines(), [picked, left])
+  // No budget spent: the same form qualifies again.
+  await d.worker.hooks.fire('agent.tool.before', ask('term_ticket', [modelQ], 'call-3'))
+  assert.deepEqual(lines()[2], picked)
+  // Other tools are not logged.
+  await d.worker.hooks.fire('agent.tool.before', { ...ask('term_ticket', [], 'call-4'), tool: 'Bash', input: { command: 'ls' } })
+  assert.equal(d.records().length, 3)
+  await d.worker.command('toggle-auto-form')
+  await d.worker.hooks.fire('agent.tool.before', ask('term_ticket', [modelQ], 'call-5'))
+  assert.deepEqual([d.records()[3].dryRun, 'switchOn' in d.records()[3]], [true, false])
+  await d.worker.deactivate()
+})
+
+test('switch off, dryRun true: session names are read with no panel in view, so denySessions judges by name', async () => {
+  for (const [session, why] of [
+    ['other', 'dry run: would answer'],
+    ['solo', 'session in autoForm.denySessions']
+  ] as const) {
+    const d = await delayWorker({
+      settings: { autoForm: false },
+      config: { dryRun: true, denySessions: ['solo'] },
+      top: { agentStats: { command: ['/bin/stats'] } },
+      statsTickMs: 5,
+      runStats: async () => sessionsRun({ term_ticket: session })
+    })
+    await d.askForm()
+    assert.deepEqual(d.records().map((r) => [r.why, r.switchOn]), [[why, false]])
+    await d.worker.deactivate()
+  }
+})
+
+test('switch off, dryRun true: workspace names are read with the panel off, at start and when the dry run is turned on later', async () => {
+  const top = { panel: { enabled: false }, categoryDefaults: { autoForm: true } }
+  const start = await delayWorker({ settings: { autoForm: false }, config: { dryRun: true }, top, categories: [] })
+  await start.askForm()
+  assert.deepEqual(start.records().map((r) => [r.workspace, r.why]), [['PROJ-1234', 'dry run: would answer']])
+  await start.worker.deactivate()
+
+  const later = await delayWorker({ settings: { autoForm: false }, top, categories: [] })
+  await later.askForm()
+  assert.deepEqual(later.records(), [])
+  later.file.change(JSON.stringify({ ...top, autoForm: { dryRun: true } }))
+  await new Promise((r) => setTimeout(r, 20))
+  await later.askForm('call-2')
+  assert.deepEqual(later.records().map((r) => [r.workspace, r.why]), [['PROJ-1234', 'dry run: would answer']])
+  await later.worker.deactivate()
 })
 
 test('autoForm.activeHours: outside the window a form is left for Mike with the reason', async () => {
