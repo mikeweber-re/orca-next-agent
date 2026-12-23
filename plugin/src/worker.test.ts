@@ -713,7 +713,7 @@ test('a wait that ends is stored under the day it ended; stats.enabled false sto
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: now })
   await new Promise((r) => setTimeout(r, 20))
   const stored = worker.host.data().storage
-  assert.deepEqual(stored['stats.2026-12-13'], { v: 2, count: 1, totalMs: 60_000, longestMs: 60_000, agents: { live: 60_000 }, types: { '': { 0: 1 } } })
+  assert.deepEqual(stored['stats.2026-12-13'], { v: 2, count: 1, totalMs: 60_000, longestMs: 60_000, agents: { live: 60_000 }, types: { other: { 0: 1 } } })
   // Older than stats.days: deleted.
   assert.equal('stats.2026-12-01' in stored, false)
 
@@ -1174,7 +1174,7 @@ test('jump log: every jump names its source; a second press of "next" inside 400
   assert.ok(worker.logs.includes('jump: panel-jump term_old -> term_live'))
 
   assert.deepEqual(
-    jumps.records.flatMap((r) => (r.event === 'toggle' ? [] : [[r.event, r.source, r.from, r.to]])),
+    jumps.records.flatMap((r) => (r.event === 'jump' || r.event === 'duplicate' ? [[r.event, r.source, r.from, r.to]] : [])),
     [
       ['jump', 'key', null, 'term_old'],
       ['duplicate', 'key', 'term_old', null],
@@ -1184,8 +1184,46 @@ test('jump log: every jump names its source; a second press of "next" inside 400
       ['jump', 'panel-jump', 'term_old', 'term_live']
     ]
   )
-  assert.deepEqual(jumps.records[0], { ts: 10_000, source: 'key', event: 'jump', from: null, to: 'term_old', title: 'old', state: 'waiting', queue: 2 })
+  assert.deepEqual(jumps.records[0], { ts: 10_000, source: 'key', event: 'jump', from: null, to: 'term_old', title: 'old', state: 'waiting', waitedMs: 9_999, sessionType: 'other', queue: 2 })
   assert.deepEqual(jumps.records[1], { ts: 10_180, source: 'key', event: 'duplicate', from: 'term_old', to: null, queue: 2, afterMs: 180, previous: 'key' })
+})
+
+test('jump log: a wait that ends says how long and how, with stats off too; panel actions are their name only', async () => {
+  let now = 100_000
+  const jumps = memoryJumpLog()
+  const file = memoryConfigFiles(JSON.stringify({ stats: { enabled: false }, categories: [{ id: 'reviews', match: { titles: ['live*'] } }] }))
+  const main = makeWorker({ revealTab: async () => ({ ok: true }), preloadReveal: async () => null, remote: noPairedHosts, pollMs: 0, now: () => now, jumpLog: jumps.log, configFiles: file.files })
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost() })
+  await new Promise((r) => setTimeout(r, 20))
+  jumps.records.length = 0
+  const status = (state: 'blocked' | 'waiting' | 'working') =>
+    worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state, receivedAt: now })
+  const waits = () => jumps.records.flatMap((r) => (r.event === 'wait' && r.key === 'term_live' ? [r] : []))
+
+  await status('blocked')
+  now += 5_000
+  await worker.request('queue.answer', { key: 'term_live', text: 'a private reply', enter: true, as: 'replied' })
+  now += 1_000
+  await status('working')
+  assert.deepEqual(waits(), [{ ts: 106_000, event: 'wait', key: 'term_live', state: 'blocked', sessionType: 'reviews', waitedMs: 6_000, how: 'replied' }])
+
+  now += 1_000
+  await status('blocked')
+  now += 2_000
+  await status('waiting')
+  now += 3_000
+  await status('working')
+  assert.deepEqual(waits().slice(1).map((r) => [r.state, r.waitedMs, r.how]), [['blocked', 2_000, 'state-changed'], ['waiting', 3_000, 'self']])
+
+  await worker.request('queue.hold', { key: 'term_live', action: 'pin' })
+  await worker.request('arrows.press', { key: 'Up' })
+  assert.deepEqual(jumps.records.filter((r) => r.event === 'action'), [
+    { ts: 105_000, event: 'action', name: 'reply' },
+    { ts: now, event: 'action', name: 'pin' },
+    { ts: now, event: 'action', name: 'arrow' }
+  ])
+  assert.ok(!JSON.stringify(jumps.records).includes('private'))
+  await worker.deactivate()
 })
 
 test('status bar: working and idle counts follow each pane; auto jump with no one left adds no note', async () => {

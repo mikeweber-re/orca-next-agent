@@ -1,11 +1,17 @@
-// The jump log: one JSON line per jump (and per auto jump or auto-form toggle) in
-// `~/.orca-next-agent/jumps.jsonl`, so a jump or a toggle can be traced to what asked for it long
-// after `orca plugin logs` (about 200 lines) has dropped it.
+// The jump log: one JSON line per jump, per auto jump or auto-form toggle, per wait that ended and
+// per panel action in `~/.orca-next-agent/jumps.jsonl`, so a jump or a toggle can be traced to what
+// asked for it long after `orca plugin logs` (about 200 lines) has dropped it.
+//
+// Size: 300 waits and 270 jumps a day are about 600 to 800 lines, 120 KB; the roll-over then keeps
+// one to two weeks.
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { CONFIG_DIR_NAME } from './config-files'
+import { resolutionOf, type Departure, type PanelAnswerKind, type Resolution } from './feed'
+import type { HoldAction } from './protocol'
+import type { Waiting } from './queue'
 
 /**
  * What asked for a jump. `palette` is the `next` command, which the palette and the needs-you
@@ -27,6 +33,9 @@ export type JumpRecord = {
   readonly to: string | null
   readonly title?: string
   readonly state?: string
+  /** How long the target had waited, and its session type's id; absent when it was not waiting. */
+  readonly waitedMs?: number
+  readonly sessionType?: string
   /** How many agents were in line. */
   readonly queue: number
   /** For `duplicate`: ms since the press (or auto or idle jump) it repeats, and that one's source. Negative when the jump landed while the press was in flight. */
@@ -50,7 +59,82 @@ export type ToggleRecord = {
   readonly source: ToggleSource
 }
 
-export type LogRecord = JumpRecord | ToggleRecord
+/**
+ * How a wait ended: as the Resolved list says it (src/feed.ts), or
+ * `state-changed`: the pane went straight on to another wait (blocked to waiting, done to blocked);
+ * `unknown`: nothing says how. The pane stopped being counted, its paired host went away, or it is on a
+ * paired host and the panel did not answer it (Orca does not report focus there).
+ */
+export type WaitEnding = Exclude<Resolution, 'rule-denied'> | 'state-changed' | 'unknown'
+
+export type WaitRecord = {
+  readonly ts: number
+  readonly event: 'wait'
+  /** The pane's queue key, as `to` in a jump line. */
+  readonly key: string
+  readonly state: Waiting['state']
+  readonly sessionType: string
+  readonly waitedMs: number
+  readonly how: WaitEnding
+}
+
+/** Panel actions with no jump or toggle line of their own. */
+export type PanelActionName =
+  | HoldAction
+  | 'approve'
+  | 'deny'
+  | 'reply'
+  /** An answer button. */
+  | 'answer'
+  | 'enter'
+  /** A button of the grid, or a key of the arrow row. */
+  | 'button'
+  | 'arrow'
+  /** Jump on a Working or Idle row. */
+  | 'pane-jump'
+  | 'refresh-preview'
+  | 'resume'
+  | 'dismiss-stalled'
+  | 'open-file'
+  /** A write to config.json from the panel. */
+  | 'settings'
+  | 'update'
+
+/** One press in the panel. The name only: never what was typed, or into which pane. */
+export type ActionRecord = { readonly ts: number; readonly event: 'action'; readonly name: PanelActionName }
+
+export type LogRecord = JumpRecord | ToggleRecord | WaitRecord | ActionRecord
+
+const ANSWER_ACTION: Readonly<Record<PanelAnswerKind, PanelActionName>> = { approved: 'approve', denied: 'deny', replied: 'reply' }
+
+/** The action name for an answer sent from the panel. */
+export const answerAction = (as: PanelAnswerKind | undefined): PanelActionName => (as ? ANSWER_ACTION[as] : 'answer')
+
+/** Why panes left the line when no agent event moved them: their terminal closed, or they stopped being counted or listed. */
+export type LeftBecause = 'closed' | 'dropped'
+
+/** What the worker knows about a wait as it ends. */
+export type WaitEnd = {
+  readonly pane: Waiting
+  /** The pane's next wait, when it moved straight to another resting state. */
+  readonly next: Waiting | undefined
+  readonly because: LeftBecause | undefined
+  /** Auto-form's Esc closed its form. */
+  readonly formCancelled: boolean
+  readonly answered: Departure['answered']
+  readonly focused: boolean
+}
+
+export const waitEnding = ({ pane, next, because, formCancelled, answered, focused }: WaitEnd, now: number): WaitEnding => {
+  if (next && (next.state !== 'done' || pane.state === 'done')) return 'state-changed'
+  if (formCancelled) return 'auto-form'
+  // An answer from before this wait began belongs to an earlier one. A paired host's clock may differ, so its times are not compared.
+  const own = answered && (pane.remote || answered.at >= pane.since) ? { answered } : {}
+  const how = resolutionOf({ ...own, closed: because === 'closed', focused }, now)
+  if (how === 'rule-denied') return 'unknown'
+  const guess = how === 'self' || how === 'terminal'
+  return guess && (because === 'dropped' || pane.remote) ? 'unknown' : how
+}
 
 export type LastPress = { readonly at: number; readonly source: JumpSource }
 

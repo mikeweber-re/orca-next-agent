@@ -35,17 +35,19 @@ const build = (events: StatusEvent[]): Queue => events.reduce<Queue>((q, e) => a
 test('a pane that leaves the line or changes resting state ends its wait; one still waiting does not', () => {
   const before = build([ev('a', 'waiting', 100, { title: 'A' }), ev('b', 'blocked', 200), ev('c', 'waiting', 300)])
   const after = build([ev('b', 'done', 900), ev('c', 'waiting', 300)])
-  assert.deepEqual(finishedWaits(before, after, 1000), [
-    { title: 'A', workspace: 'w', state: 'waiting', start: 100, end: 1000, duration: 900 },
-    { title: 'b', workspace: 'w', state: 'blocked', start: 200, end: 1000, duration: 800 }
+  const finished = finishedWaits(before, after, 1000, (w) => (w.title === 'A' ? 'reviews' : 'other'))
+  assert.deepEqual(finished.map((f) => f.wait), [
+    { title: 'A', type: 'reviews', workspace: 'w', state: 'waiting', start: 100, end: 1000, duration: 900 },
+    { title: 'b', type: 'other', workspace: 'w', state: 'blocked', start: 200, end: 1000, duration: 800 }
   ])
+  assert.deepEqual(finished.map((f) => [f.pane.paneKey, f.next?.state]), [['a', undefined], ['b', 'done']])
 })
 
 test('a pane re-keyed from its pane key to its terminal id is the same wait', () => {
   const before = build([ev('tab:leaf', 'waiting', 100)])
   const after = applyEvent(before, ev('tab:leaf', 'waiting', 150, { terminalId: 'term_a' }), true)
   assert.deepEqual([...after.keys()], ['term_a'])
-  assert.deepEqual(finishedWaits(before, after, 200), [])
+  assert.deepEqual(finishedWaits(before, after, 200, () => 'other'), [])
 })
 
 test('a wait that crosses midnight is stored and counted on the day it ended', () => {

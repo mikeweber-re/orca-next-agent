@@ -75,28 +75,33 @@ export const dayOf = (ms: number): string => {
 /** A wait is stored under, and counted on, the day it ended. */
 export const storageKey = (ms: number): string => `${KEY_PREFIX}${dayOf(ms)}`
 
-/** True when a pane's successor in the line is the same wait still going (same pane, same state). */
-const continues = (w: Waiting, after: Queue): boolean => {
-  const next =
-    after.get(entryKey(w)) ??
-    (w.remote
-      ? undefined
-      : [...after.values()].find((n) => !n.remote && (n.paneKey === w.paneKey || (w.terminalId !== undefined && n.terminalId === w.terminalId))))
-  return next !== undefined && next.state === w.state
-}
+/** The same pane in a later line, under its old key or a new one. */
+const successor = (w: Waiting, after: Queue): Waiting | undefined =>
+  after.get(entryKey(w)) ??
+  (w.remote
+    ? undefined
+    : [...after.values()].find((n) => !n.remote && (n.paneKey === w.paneKey || (w.terminalId !== undefined && n.terminalId === w.terminalId))))
 
-/** The waits that ended between two lines: panes that left, or moved to another resting state. */
-export const finishedWaits = (before: Queue, after: Queue, now: number): Wait[] =>
-  [...before.values()]
-    .filter((w) => !continues(w, after))
-    .map((w) => ({
-      title: w.title ?? w.paneKey,
-      workspace: w.workspaceListId ?? w.workspaceId ?? w.remote?.hostId ?? null,
-      state: w.state,
-      start: w.since,
+/** A wait that ended, the pane as it last waited, and the pane's next wait when it moved straight to another resting state. */
+export type Finished = { readonly wait: Wait & { readonly type: string }; readonly pane: Waiting; readonly next: Waiting | undefined }
+
+/** The waits that ended between two lines: panes that left, or moved to another resting state. `typeId` names a pane's session type. */
+export const finishedWaits = (before: Queue, after: Queue, now: number, typeId: (w: Waiting) => string): Finished[] =>
+  [...before.values()].flatMap((pane) => {
+    const next = successor(pane, after)
+    // Same pane, same state: the wait still goes on.
+    if (next?.state === pane.state) return []
+    const wait = {
+      title: pane.title ?? pane.paneKey,
+      type: typeId(pane),
+      workspace: pane.workspaceListId ?? pane.workspaceId ?? pane.remote?.hostId ?? null,
+      state: pane.state,
+      start: pane.since,
       end: now,
-      duration: Math.max(0, now - w.since)
-    }))
+      duration: Math.max(0, now - pane.since)
+    }
+    return [{ wait, pane, next }]
+  })
 
 /** Waits grouped by the storage key of the day each ended. */
 export const byDay = (waits: readonly Wait[]): ReadonlyMap<string, readonly Wait[]> =>
