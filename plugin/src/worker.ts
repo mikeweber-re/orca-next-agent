@@ -41,7 +41,7 @@ import { ENTER, type EnterState, type JumpTarget } from './enter'
 import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
 import { keepKeys, keysToRead, previewReadLines, promptLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
-import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
+import { addWaits, byDay, expiredKeys, finishedWaits, parseDay, type Wait } from './stats'
 import { countRest, formItem, statusItems } from './statusbar'
 import { panelShown, reportVisible, type Seen } from './sidebar'
 import { keyHints, keyPlatform, orcaPlatform, parseKeyOverrides, type KeyHints } from './keys'
@@ -457,7 +457,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const saveWaits = async (waits: readonly Wait[]): Promise<void> => {
       for (const [key, day] of byDay(waits)) {
-        await orca.storage.set(key, addWaits(parseWaits(await orca.storage.get(key)), day))
+        await orca.storage.set(key, addWaits(parseDay(await orca.storage.get(key)), day))
       }
       const old = expiredKeys(await orca.storage.keys(), deps.now(), config.stats.days)
       for (const key of old) await orca.storage.delete(key)

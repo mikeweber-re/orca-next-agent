@@ -3,15 +3,17 @@ import { assert, test } from 'orca/testing'
 import { applyEvent, type Queue, type StatusEvent } from './queue'
 import {
   addWaits,
-  aggregate,
+  bucketOf,
   byDay,
-  dayOf,
+  EMPTY_DAY,
   expiredKeys,
   finishedWaits,
   formatDuration,
-  MAX_PER_DAY,
-  parseWaits,
+  MAX_AGENTS_PER_DAY,
+  NO_TYPE,
+  parseDay,
   storageKey,
+  summarize,
   type Wait
 } from './stats'
 
@@ -51,8 +53,7 @@ test('a wait that crosses midnight is stored and counted on the day it ended', (
   const days = byDay([late, wait('day', at(13, 9), at(13, 9, 5))])
   assert.deepEqual([...days.keys()], [storageKey(at(14, 12)), storageKey(at(13, 12))])
   assert.deepEqual(days.get('stats.2026-12-14'), [late])
-  assert.equal(aggregate([late], '2026-12-13').count, 0)
-  assert.deepEqual(aggregate([late], '2026-12-14'), { count: 1, averageMs: 20 * MIN, longestMs: 20 * MIN, top: [{ title: 'night', totalMs: 20 * MIN }] })
+  assert.deepEqual(summarize(addWaits(EMPTY_DAY, [late])), { count: 1, averageMs: 20 * MIN, longestMs: 20 * MIN, top: [{ title: 'night', totalMs: 20 * MIN }] })
 })
 
 test("today's stats: count, average, longest, and the 3 agents that waited longest in total", () => {
@@ -61,10 +62,9 @@ test("today's stats: count, average, longest, and the 3 agents that waited longe
     wait('b', at(13, 9), at(13, 9, 30)),
     wait('a', at(13, 10), at(13, 10, 25)),
     wait('c', at(13, 11), at(13, 11, 5)),
-    wait('d', at(13, 11), at(13, 11, 2)),
-    wait('old', at(12, 11), at(12, 13))
+    wait('d', at(13, 11), at(13, 11, 2))
   ]
-  assert.deepEqual(aggregate(waits, dayOf(at(13, 12))), {
+  assert.deepEqual(summarize(addWaits(EMPTY_DAY, waits)), {
     count: 5,
     averageMs: 14.4 * MIN,
     longestMs: 30 * MIN,
@@ -74,15 +74,36 @@ test("today's stats: count, average, longest, and the 3 agents that waited longe
       { title: 'c', totalMs: 5 * MIN }
     ]
   })
-  assert.deepEqual(aggregate([], '2026-12-13'), { count: 0, averageMs: 0, longestMs: 0, top: [] })
+  assert.deepEqual(summarize(EMPTY_DAY), { count: 0, averageMs: 0, longestMs: 0, top: [] })
 })
 
-test('a day keeps at most MAX_PER_DAY waits, newest last', () => {
-  const many = Array.from({ length: MAX_PER_DAY }, (_, i) => wait(`w${i}`, i, i + 1))
-  const next = addWaits(many, [wait('new', 0, 1)])
-  assert.equal(next.length, MAX_PER_DAY)
-  assert.equal(next[0].title, 'w1')
-  assert.equal(next.at(-1)?.title, 'new')
+test('a day of 2,000 waits counts every one, and stays small', () => {
+  // The two longest come first: a list cut to the newest waits would lose them.
+  const waits = [wait('slow', 0, 90 * MIN), wait('slow', 0, 80 * MIN), ...Array.from({ length: 1_998 }, (_, i) => wait(`w${i % 50}`, 0, MIN))]
+  const day = waits.reduce((d, w) => addWaits(d, [w]), EMPTY_DAY)
+  const stats = summarize(day)
+  assert.equal(stats.count, 2_000)
+  assert.equal(stats.longestMs, 90 * MIN)
+  assert.equal(stats.averageMs, Math.round(((170 + 1_998) * MIN) / 2_000))
+  assert.deepEqual(stats.top[0], { title: 'slow', totalMs: 170 * MIN })
+  assert.deepEqual(day.types[NO_TYPE], { [bucketOf(80 * MIN)]: 1, [bucketOf(90 * MIN)]: 1, 0: 1_998 })
+  assert.ok(JSON.stringify(day).length < 2_000)
+})
+
+test('agent titles are capped, smallest totals first, so the worst day fits one storage value', () => {
+  const waits = Array.from({ length: MAX_AGENTS_PER_DAY + 50 }, (_, i) => wait(`${i} ${'\u{1F600}'.repeat(200)}`, 0, (i + 1) * 1_000))
+  const day = addWaits(EMPTY_DAY, waits)
+  assert.equal(Object.keys(day.agents).length, MAX_AGENTS_PER_DAY)
+  assert.equal(day.count, waits.length)
+  assert.equal(summarize(day).top[0]?.totalMs, waits.length * 1_000)
+  assert.ok(Buffer.byteLength(JSON.stringify(day)) < 200_000)
+})
+
+test('duration buckets: a minute is an edge, and each is about 4% wide', () => {
+  assert.equal(bucketOf(MIN), 0)
+  assert.equal(bucketOf(MIN + 1), 1)
+  assert.equal(bucketOf(2 * MIN), 16)
+  assert.equal(bucketOf(0), bucketOf(1_000))
 })
 
 test('only stats days older than the kept window expire', () => {
@@ -91,11 +112,21 @@ test('only stats days older than the kept window expire', () => {
   assert.deepEqual(expiredKeys(keys, at(13, 12), 1), ['stats.2026-12-06', 'stats.2026-12-07'])
 })
 
-test('stored values that are not waits are skipped', () => {
+test('a day stored as a list of waits reads as the same totals; new waits add to it', () => {
+  const list = [wait('a', 0, 5 * MIN), wait('b', 0, MIN)]
+  const day = parseDay(list)
+  assert.deepEqual(day, addWaits(EMPTY_DAY, list))
+  assert.deepEqual(summarize(addWaits(day, [wait('b', 0, 6 * MIN)])).top, [{ title: 'b', totalMs: 7 * MIN }, { title: 'a', totalMs: 5 * MIN }])
+  // What comes back from storage is what went in.
+  assert.deepEqual(parseDay(JSON.parse(JSON.stringify(day))), day)
+})
+
+test('stored values that are not waits are skipped, and anything else is an empty day', () => {
   const good = wait('a', 1, 2)
-  assert.deepEqual(parseWaits([good, { title: 'x' }, null, { ...good, state: 'working' }]), [good])
-  assert.deepEqual(parseWaits(null), [])
-  assert.deepEqual(parseWaits({ a: 1 }), [])
+  assert.deepEqual(parseDay([good, { title: 'x' }, null, { ...good, state: 'working' }]), addWaits(EMPTY_DAY, [good]))
+  assert.deepEqual(parseDay(null), EMPTY_DAY)
+  assert.deepEqual(parseDay({ a: 1 }), EMPTY_DAY)
+  assert.deepEqual(parseDay({ ...EMPTY_DAY, count: 'many' }), EMPTY_DAY)
 })
 
 test('durations read as seconds, minutes and seconds, or hours and minutes', () => {

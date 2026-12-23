@@ -5,7 +5,7 @@
 import type { Disposable } from 'orca/host'
 import type { DataChange } from 'orca'
 import { frameVisible, shouldReport } from '../sidebar'
-import { aggregate, dayOf, parseWaits, storageKey } from '../stats'
+import { parseDay, storageKey, summarize } from '../stats'
 import { before, runAction, type Action, type Bridge } from './actions'
 import { cardFlips, chordMatches, moveFocus, rowKeyIntent, screenOrder } from './model'
 import { TICKER_MS } from './events'
@@ -67,8 +67,7 @@ const bridge: Bridge = {
 }
 
 const loadToday = async (): Promise<Msg> => {
-  const now = Date.now()
-  return { type: 'today', today: aggregate(parseWaits(await orca.storage.get(storageKey(now))), dayOf(now)) }
+  return { type: 'today', today: summarize(parseDay(await orca.storage.get(storageKey(Date.now())))) }
 }
 
 const loadSettings = async (): Promise<Msg> => ({ type: 'settings', values: await orca.settings.get() })

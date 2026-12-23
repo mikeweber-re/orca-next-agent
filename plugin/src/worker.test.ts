@@ -713,7 +713,7 @@ test('a wait that ends is stored under the day it ended; stats.enabled false sto
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: now })
   await new Promise((r) => setTimeout(r, 20))
   const stored = worker.host.data().storage
-  assert.deepEqual(stored['stats.2026-12-13'], [{ title: 'live', workspace: 'wl', state: 'blocked', start: now - 60_000, end: now, duration: 60_000 }])
+  assert.deepEqual(stored['stats.2026-12-13'], { v: 2, count: 1, totalMs: 60_000, longestMs: 60_000, agents: { live: 60_000 }, types: { '': { 0: 1 } } })
   // Older than stats.days: deleted.
   assert.equal('stats.2026-12-01' in stored, false)
 
@@ -722,7 +722,7 @@ test('a wait that ends is stored under the day it ended; stats.enabled false sto
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: now })
   await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'p', terminalId: 'term_live', title: 'live', state: 'working', receivedAt: now })
   await new Promise((r) => setTimeout(r, 20))
-  assert.equal((worker.host.data().storage['stats.2026-12-13'] as unknown[]).length, 1)
+  assert.equal((worker.host.data().storage['stats.2026-12-13'] as { count: number }).count, 1)
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
 })
