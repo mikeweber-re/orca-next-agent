@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { DECISIONS_LIMIT, DECISIONS_MAX, decisionsLimit, isFormLogRecord, parseDecisionLines, readDecisions, wholeLines } from './decisions'
+import { DECISIONS_LIMIT, DECISIONS_MAX, decisionsLimit, isDryLine, isFormLogRecord, parseDecisionLines, readDecisions, wholeLines } from './decisions'
 import type { FormLogRecord } from './formlog'
 
 const record = (ts: number, decision: FormLogRecord['decision'] = 'answered'): FormLogRecord => ({
@@ -26,7 +26,13 @@ test('isFormLogRecord: the shape the log writes; a wrong decision, a bad questio
   assert.ok(!isFormLogRecord({ ...record(1), questions: [{ header: 'H', text: 'T', options: [1], pick: null }] }))
   assert.ok(!isFormLogRecord({ ...record(1), path: 'elsewhere' }))
   assert.ok(!isFormLogRecord({ ...record(1), dryRun: false }))
+  assert.ok(isFormLogRecord({ ...record(1), switchOn: false }))
+  assert.ok(!isFormLogRecord({ ...record(1), switchOn: 'no' }))
   assert.ok(!isFormLogRecord(null))
+})
+
+test('isDryLine: a dry run pick, or any line written with the switch off', () => {
+  assert.deepEqual([isDryLine(record(1)), isDryLine({ ...record(1), dryRun: true }), isDryLine({ ...record(1), switchOn: false })], [false, true, true])
 })
 
 test('parseDecisionLines: skips blank, broken and foreign lines, keeps file order', () => {

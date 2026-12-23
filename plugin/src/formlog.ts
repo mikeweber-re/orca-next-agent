@@ -48,6 +48,8 @@ export type FormLogRecord = {
   readonly path: FormPath | null
   /** Set when autoForm.dryRun was on: the picks are what auto-form would have sent; nothing was answered. */
   readonly dryRun?: true
+  /** Set when the Auto-form switch was off: only a dry run logs then, and nothing was answered. Absent: it was on. */
+  readonly switchOn?: false
 }
 
 /** The questions as the log keeps them, with each one's pick when there is one. */

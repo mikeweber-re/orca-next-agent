@@ -33,6 +33,7 @@ import {
   type StatsView
 } from './model'
 import { openKey, type Msg, type PanelState, type Section, type Tab } from './state'
+import { isDryLine } from '../decisions'
 import type { FormLogRecord } from '../formlog'
 import type { PanelEvent } from '../events'
 import { EVENT_ICON, tickerEvents } from './events'
@@ -591,12 +592,12 @@ const DecisionEntry = ({ entry, open, now, on }: { entry: FormLogRecord; open: b
   const why = whyLine(entry)
   const toggle = (): void => on.msg({ type: 'toggle-decision', key })
   return html`<li key=${key} class=${`na-dec na-dec--${entry.decision}${open ? ' is-open' : ''}`}>
-    <button class="na-dec-head" aria-expanded=${open ? 'true' : 'false'} aria-label=${`${title}, ${DECISION_LABEL[entry.decision]}${entry.dryRun ? ', dry run' : ''}, ${clockTime(entry.ts)}`} onClick=${toggle}>
+    <button class="na-dec-head" aria-expanded=${open ? 'true' : 'false'} aria-label=${`${title}, ${DECISION_LABEL[entry.decision]}${isDryLine(entry) ? ', dry run' : ''}, ${clockTime(entry.ts)}`} onClick=${toggle}>
       <span class="na-dec-line">
         <span class="na-dec-time" title=${new Date(entry.ts).toLocaleString()}>${clockTime(entry.ts)}</span>
         <span class="na-title" title=${title}>${title}</span>
         <span class="na-meta">${entry.agent}</span>
-        ${entry.dryRun && html`<span class="na-dec-dry" title="autoForm.dryRun was on: nothing was answered">dry run</span>`}
+        ${isDryLine(entry) && html`<span class="na-dec-dry" title=${`autoForm.dryRun was on${entry.switchOn === false ? ' and Auto-form was off' : ''}: nothing was answered`}>dry run</span>`}
         <span class="na-dec-what">${DECISION_LABEL[entry.decision]}</span>
         <span class="na-age">${ago(now - entry.ts)}</span>
       </span>
@@ -615,7 +616,7 @@ const DecisionEntry = ({ entry, open, now, on }: { entry: FormLogRecord; open: b
           </ul>
         </div>`
       )}
-      <p class="na-muted">${[entry.workspace, entry.terminal, `waited ${formatDuration(entry.waitedMs)}`, entry.path].filter(Boolean).join(' · ')}</p>
+      <p class="na-muted">${[entry.workspace, entry.terminal, `waited ${formatDuration(entry.waitedMs)}`, entry.path, entry.switchOn === false ? 'Auto-form was off' : null].filter(Boolean).join(' · ')}</p>
     </div>`}
   </li>`
 }

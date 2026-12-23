@@ -50,4 +50,11 @@ test('why left: counted by kind, most common first; answered and cancelled are n
     ['other', 1]
   ])
   assert.deepEqual(leftTally([entry(1, 'answered')]), [])
+  // Lines a dry run wrote with the switch off count as left, never as answered.
+  const off = [entry(2, 'left-for-mike', { why: 'dry run: would answer', dryRun: true, switchOn: false }), entry(1, 'left-for-mike', { why: 'Q1: deny word "push"', switchOn: false })]
+  assert.deepEqual(filterCounts(off), { all: 2, answered: 0, left: 2, cancelled: 0 })
+  assert.deepEqual(leftTally(off), [
+    ['dry run, would answer', 1],
+    ['deny word', 1]
+  ])
 })

@@ -446,6 +446,18 @@ test('Decisions: newest first with time, who, agent, decision, dry run and the p
   assert.deepEqual(findAll(body, (el) => el.tag === 'li').map((li) => [textOf(li), li.props.class]), [['Opus (Recommended)', 'is-pick'], ['Sonnet', '']])
 })
 
+test('Decisions: lines written with the switch off are marked dry run, left for Mike, and say Auto-form was off', () => {
+  const entries = [decision(2 * MIN, 'left-for-mike', { switchOn: false })]
+  const { tree, sent } = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries)])
+  const mark = one(tree, hasClass('na-dec-dry'))
+  assert.deepEqual([textOf(mark), mark.props.title], ['dry run', 'autoForm.dryRun was on and Auto-form was off: nothing was answered'])
+  assert.deepEqual(findAll(tree, hasClass('na-chip')).map((c) => textOf(c)), ['All 1', 'Answered 0', 'Left 1', 'Cancelled 0'])
+  press(one(tree, hasClass('na-dec-head')))
+  const key = sent[0]?.type === 'toggle-decision' ? sent[0].key : ''
+  const opened = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries), { type: 'toggle-decision', key }]).tree
+  assert.ok(textOf(one(opened, hasClass('na-dec-body'))).includes('Auto-form was off'))
+})
+
 test('Decisions: empty and off states point at the Decision log setting', () => {
   const empty = textOf(draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg([])]).tree)
   assert.ok(empty.includes('No auto-form decisions yet') && empty.includes('Decision log setting'), empty)
