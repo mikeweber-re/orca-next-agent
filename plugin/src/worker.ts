@@ -2473,6 +2473,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const form = pendingForms.get(key)
       if (!form || form.phase !== 'waiting') return
       if (!autoFormOn) return dropForm(key, 'cancelled-pending', 'auto-form turned off')
+      if (config.autoForm.dryRun) return dropForm(key, 'left-for-mike', 'dry run was turned on while the form waited')
       // Again: the list may have changed, or the pane's name be different or gone.
       const denied = sessionDenied(form.terminalId)
       if (denied) return dropForm(key, 'left-for-mike', denied)
@@ -2486,6 +2487,7 @@ export const makeWorker = (deps: Deps): Worker => {
       if (screen !== 'none') return dropForm(key, 'left-for-mike', screen === null ? 'screen could not be read' : screen === 'typed' ? 'the input box holds text' : 'no form on screen')
       // Checked again after the reads: Mike may have answered meanwhile.
       if (!pendingForms.has(key) || !formAsking(queue.get(form.terminalId)?.state)) return dropForm(key, 'cancelled-pending', 'the pane no longer waits on the form')
+      if (config.autoForm.dryRun) return dropForm(key, 'left-for-mike', 'dry run was turned on while the form waited')
       pendingForms = new Map([...pendingForms, [key, { ...form, phase: 'cancelling' }]])
       const escFailed = await typeInto(form.terminalId, ESC, false)
       if (escFailed) return dropForm(key, 'left-for-mike', `Esc not sent: ${escFailed}`)

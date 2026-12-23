@@ -1786,6 +1786,17 @@ test('allowTerminalSend false: queue.answer and approve rules type nothing', asy
   await worker.deactivate()
 })
 
+test('autoForm.dryRun turned on while a form waits: the form is left alone', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  d.file.change(JSON.stringify({ categories: [TICKETS], autoForm: { delayMinutes: 5, dryRun: true } }))
+  await d.advance(5 * 60_000)
+  assert.deepEqual(d.sent(), [])
+  assert.deepEqual(d.cli, [])
+  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', 'dry run was turned on while the form waited'])
+  await d.worker.deactivate()
+})
+
 test('allowTerminalSend false: a delayed auto-form never sends its Esc and is left for Mike', async () => {
   const d = await delayWorker({ top: { allowTerminalSend: false } })
   await d.askForm()
