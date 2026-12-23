@@ -28,7 +28,7 @@ import { environmentOf, mergeHosts, preloadReveal, remoteHosts, revealTab, sameT
 import type { AutoApprovedRow, HoldAction, HostRow, PanelLine, PanelRow, PanelSection, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
-import { arm, decideFire, decideIdlePickup, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, step, timingOf, type Armed } from './auto'
+import { arm, decideFire, decideIdlePickup, IDLE_DEBOUNCE_MS, isArmedLocal, isAsking, isStale, onFocus, settled, step, timingOf, type Armed } from './auto'
 import { classify, effectiveCategories, landings, type KnownPane, type PaneFacts, type Resolved } from './categories'
 import { hoursText, inHours, msUntilEnd } from './hours'
 import { permissionsView } from './settings-schema'
@@ -1483,7 +1483,12 @@ export const makeWorker = (deps: Deps): Worker => {
       await prepareQueue()
       if (armed !== owner) return
       const others: Queue = new Map([...line()].filter(([k, w]) => k !== owner.key && typeOf(w).controls.autoJump))
-      const target = pickNext(others, null, holds.pinned, priorityOf, placeNow())
+      const ready = settled(others, deps.now())
+      if (ready.kind === 'wait') {
+        orca.log(`auto: everyone else just started waiting; checking again in ${ready.ms} ms`)
+        return startTimer(owner, ready.ms)
+      }
+      const target = pickNext(ready.from, null, holds.pinned, priorityOf, placeNow())
       if (!target) {
         disarm('no one else is waiting')
         return

@@ -1,9 +1,9 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
-import { arm, COOLDOWN_MS, decideFire, decideIdlePickup, DEBOUNCE_MS, DEFAULT_TIMING, timingOf, IDLE_COOLDOWN_MS, IDLE_DEBOUNCE_MS, IDLE_QUIET_MS, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
+import { arm, COOLDOWN_MS, decideFire, decideIdlePickup, DEBOUNCE_MS, DEFAULT_TIMING, FRESH_MS, settled, timingOf, IDLE_COOLDOWN_MS, IDLE_DEBOUNCE_MS, IDLE_QUIET_MS, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
 import { DEFAULT_CONFIG } from './config'
 import { AUTO_PRESS_GUARD_MS, memoryJumpLog } from './jumplog'
-import type { Waiting, RuntimeAgent } from './queue'
+import type { Queue, Waiting, RuntimeAgent } from './queue'
 import type { RemoteHosts } from './reveal'
 import { makeWorker, type Schedule } from './worker'
 import { memoryConfigFiles } from './config-files'
@@ -47,6 +47,21 @@ test('firing: off and stale skip; cooldown waits; else go', () => {
   assert.deepEqual(decideFire({ ...base, lastJumpAt: 9_000 }), { kind: 'wait', ms: COOLDOWN_MS - 1_000 })
   // A paired host's pane whose workspace is not known yet does not block the jump.
   assert.deepEqual(decideFire({ ...base, armed: armedAt({ workspaceId: undefined }) }), { kind: 'go' })
+})
+
+test('settled: fresh agents are left out while an older one is in line; all fresh waits for the oldest; a start time ahead of the clock counts as settled', () => {
+  const now = 1_000_000
+  const line = (...ages: number[]): Queue => new Map(ages.map((age, i) => [`t${i}`, waiting({ terminalId: `t${i}`, since: now - age })]))
+  const picks = (queue: Queue): string[] | number => {
+    const s = settled(queue, now)
+    return s.kind === 'pick' ? [...s.from.keys()] : s.ms
+  }
+  assert.deepEqual(picks(line(60_000, 1_000, FRESH_MS)), ['t0', 't2'])
+  assert.equal(picks(line(1_000, 3_000)), FRESH_MS - 3_000)
+  assert.equal(picks(line(0)), FRESH_MS)
+  assert.equal(picks(line(FRESH_MS - 1)), 1)
+  assert.deepEqual(picks(line(-120_000)), ['t0'])
+  assert.deepEqual(picks(line()), [])
 })
 
 test('focus reports: learn an unknown workspace, let go on a move or a closed terminal', () => {
@@ -196,6 +211,77 @@ test('within the cooldown the jump waits for the rest of it instead of being dro
   setup.clock.now += 1_000
   await setup.timers.fire()
   assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  await worker.deactivate()
+})
+
+test('auto jump passes over an agent that just started waiting while an older one is in line; the key does not', async () => {
+  const setup = localSetup()
+  const worker = await twoWaiting(setup)
+  await status(worker, 'a', 'working', 30)
+  setup.clock.now += 5_000
+  // Pinned, so it is first in line, but it started waiting 1 s ago.
+  await status(worker, 'c', 'waiting', setup.clock.now - 1_000)
+  await worker.request('queue.hold', { key: 'term_c', action: 'pin' })
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
+  setup.clock.now += 1_000
+  assert.equal(await worker.command('next'), 'Jumped to c (waiting)')
+  await worker.deactivate()
+})
+
+/** Auto jump's own timers, without the long-wait notice's (minutes). */
+const autoTimers = (setup: ReturnType<typeof localSetup>): number[] => setup.timers.live().map((t) => t.ms).filter((ms) => ms < 60_000)
+
+test('everyone in line just started waiting: auto jump checks again when the first turns 5 s old, and skips one that carried on', async () => {
+  const setup = localSetup()
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  await status(worker, 'a', 'waiting', 10)
+  await worker.command('next')
+  await status(worker, 'a', 'working', 20)
+  setup.clock.now += 5_000
+  await status(worker, 'b', 'waiting', setup.clock.now - 2_000)
+  await status(worker, 'c', 'waiting', setup.clock.now - 500)
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  assert.deepEqual(autoTimers(setup), [FRESH_MS - 2_000])
+  // b carries on by itself; c is 3.5 s old at the next check, so there is one more.
+  await status(worker, 'b', 'working', setup.clock.now)
+  setup.clock.now += 3_000
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  assert.deepEqual(autoTimers(setup), [FRESH_MS - 3_500])
+  setup.clock.now += 1_500
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a', 'term_c'])
+  await worker.deactivate()
+})
+
+test('waiting on a fresh agent never leaves auto jump stuck: it lets go when the line empties, and a new question cancels it', async () => {
+  const setup = localSetup()
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  await status(worker, 'a', 'waiting', 10)
+  await worker.command('next')
+  await status(worker, 'a', 'working', 20)
+  setup.clock.now += 5_000
+  await status(worker, 'b', 'waiting', setup.clock.now)
+  await setup.timers.fire()
+  assert.equal(autoTimers(setup).length, 1)
+  // The answered agent asks again: no jump away from it, and its next answer starts over.
+  await status(worker, 'a', 'waiting', setup.clock.now)
+  assert.equal(autoTimers(setup).length, 0)
+  await status(worker, 'a', 'working', setup.clock.now + 1)
+  assert.deepEqual(autoTimers(setup), [DEBOUNCE_MS])
+  setup.clock.now += DEBOUNCE_MS
+  await setup.timers.fire()
+  assert.deepEqual(autoTimers(setup), [FRESH_MS - DEBOUNCE_MS])
+  await status(worker, 'b', 'working', setup.clock.now)
+  setup.clock.now += FRESH_MS
+  await setup.timers.fire()
+  assert.deepEqual(setup.reveals, ['term_a'])
+  assert.deepEqual(autoTimers(setup), [])
+  assert.ok(worker.logs.includes('auto: let go of term_a (no one else is waiting)'))
   await worker.deactivate()
 })
 
