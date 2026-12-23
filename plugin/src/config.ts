@@ -26,10 +26,6 @@ export type AnswerButton = { readonly label: string; readonly text: string; read
 /** What a feed button types into the agent's terminal: `text`, then Enter when `enter`. */
 export type TypedAnswer = { readonly text: string; readonly enter: boolean }
 
-/** The panel's tabs before 0.6.0. Still parsed (`feed.defaultTab`), so older files stay clean, but unused. */
-export const FEED_TABS = ['feed', 'line'] as const
-export type FeedTab = (typeof FEED_TABS)[number]
-
 /** Panel colors for one mode; each "#rrggbb" or null (null: follow Orca, or the built-in accent). */
 export type ThemeColors = {
   readonly accent: string | null
@@ -213,8 +209,6 @@ export type Config = {
   readonly feed: {
     /** Show Approve and Deny on permission requests, and the Resolved section. Off: neither, and the worker refuses those answers. */
     readonly enabled: boolean
-    /** Accepted but unused since 0.6.0: the panel has no tabs. */
-    readonly defaultTab: FeedTab
     /** How many resolved requests the feed keeps, in worker memory (0 to 200). */
     readonly historySize: number
     /** What Approve types. The default fits Claude Code's permission menu (1 is Yes). */
@@ -286,7 +280,6 @@ export const DEFAULT_CONFIG: Config = {
   rules: { enabled: false, list: [] },
   feed: {
     enabled: true,
-    defaultTab: 'feed',
     historySize: 30,
     approveAnswer: { text: '1', enter: false },
     denyAnswer: { text: '\u001b', enter: false }
@@ -343,7 +336,6 @@ const SPEC: Spec = {
   rules: { enabled: bool, list: { kind: 'rules' } },
   feed: {
     enabled: bool,
-    defaultTab: { kind: 'oneOf', values: FEED_TABS },
     historySize: { kind: 'int', min: 0, max: 200 },
     approveAnswer: typed,
     denyAnswer: typed
@@ -522,7 +514,7 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
  * Keys that no longer exist. The file written on first run held every default, so most older files
  * have them: they are ignored without a problem, and the rest of the file loads as before.
  */
-const RETIRED_KEYS: ReadonlySet<string> = new Set(['autoJump.idleQuietSeconds', 'autoJump.idleCooldownSeconds'])
+const RETIRED_KEYS: ReadonlySet<string> = new Set(['autoJump.idleQuietSeconds', 'autoJump.idleCooldownSeconds', 'feed.defaultTab'])
 
 /** Lays `raw` over `defaults` key by key, following `spec`. Bad or missing values keep the default. */
 const merge = (spec: Spec, defaults: Readonly<Record<string, unknown>>, raw: unknown, prefix: string): ParsedConfigLoose => {

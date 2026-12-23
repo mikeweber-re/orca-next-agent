@@ -379,7 +379,6 @@ export const FILE_ONLY: readonly string[] = [
   'version',
   'answers.buttons',
   'rules.list',
-  'feed.defaultTab',
   'feed.approveAnswer.text',
   'feed.approveAnswer.enter',
   'feed.denyAnswer.text',

@@ -165,6 +165,7 @@ test('a file with retired keys loads quietly: every other setting and session ty
   const { config, problems } = parseConfig({
     ...DEFAULT_CONFIG,
     autoJump: { idleQuietSeconds: 45, idleCooldownSeconds: 90, debounceMs: 2000, cooldownMs: 5000, staleMinutes: 20 },
+    feed: { ...DEFAULT_CONFIG.feed, defaultTab: 'line', historySize: 12 },
     snooze: { enabled: true, minutes: 7 },
     categories: [
       { id: 'reviews', match: { titles: ['*-review'] }, controls: { autoJump: false, idlePickup: false, priority: 3 } },
@@ -176,6 +177,7 @@ test('a file with retired keys loads quietly: every other setting and session ty
   assert.deepEqual(config, {
     ...DEFAULT_CONFIG,
     autoJump: { debounceMs: 2000, cooldownMs: 5000, staleMinutes: 20 },
+    feed: { ...DEFAULT_CONFIG.feed, historySize: 12 },
     snooze: { enabled: true, minutes: 7 },
     categories: [
       { id: 'reviews', match: { titles: ['*-review'] }, controls: { autoJump: false, priority: 3 } },
