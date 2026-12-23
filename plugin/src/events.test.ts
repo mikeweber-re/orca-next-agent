@@ -37,7 +37,6 @@ test('jump log lines: manual jumps name the source; auto and idle jumps are auto
 test('toggles: the switch, on or off, and the source; the kill switch cascade is auto', () => {
   assert.deepEqual(fromJumpLog({ ts: 2, event: 'toggle', feature: 'auto-jump', on: true, source: 'key' }), { ts: 2, kind: 'toggle', text: 'Auto jump on (shortcut)', auto: false })
   assert.deepEqual(fromJumpLog({ ts: 2, event: 'toggle', feature: 'idle-pickup', on: false, source: 'auto-off' }), { ts: 2, kind: 'toggle', text: 'Idle pickup off (auto jump turned off)', auto: true })
-  assert.equal(fromJumpLog({ ts: 2, event: 'toggle', feature: 'pause-all', on: true, source: 'settings' })?.text, 'Pause all on (settings or panel)')
 })
 
 test('decision log lines: answered with the picks, left with why, cancelled; dry runs say so', () => {

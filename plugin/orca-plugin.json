@@ -83,11 +83,6 @@
         "when": "global"
       },
       {
-        "id": "pause-all",
-        "title": "Next Agent: pause all",
-        "when": "global"
-      },
-      {
         "id": "show-working",
         "title": "Next Agent: show working agents",
         "when": "global"
@@ -232,13 +227,6 @@
         "key": "autoJumpWhenIdle",
         "title": "When idle",
         "description": "Auto jump also picks up a new waiter when you look idle (no focus move for autoJump.idleQuietSeconds in config.json, 20 s by default). Needs Auto jump on.",
-        "type": "boolean",
-        "default": false
-      },
-      {
-        "key": "pauseAll",
-        "title": "Pause all",
-        "description": "Stops auto jump, idle pickup, auto-form and approve rules. Manual jumps still work. Toggle: Next Agent: pause all, or click the Auto item while it reads Paused.",
         "type": "boolean",
         "default": false
       },

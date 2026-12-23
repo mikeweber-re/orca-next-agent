@@ -170,9 +170,6 @@ const readIdlePickup = async (orca: OrcaWorkerApi): Promise<{ on: boolean; whenI
   return { on: settings.autoNext === true, whenIdle: settings.autoJumpWhenIdle === true }
 }
 
-/** pauseAll (Orca setting): off unless turned on. Stops auto jump, idle pickup, auto-form and approve rules. */
-const readPaused = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).pauseAll === true
-
 /** Off unless turned on (src/autoform.ts). */
 const readAutoForm = async (orca: OrcaWorkerApi): Promise<boolean> => (await orca.settings.get()).autoForm === true
 
@@ -185,8 +182,7 @@ const readShortcuts = async (orca: OrcaWorkerApi): Promise<boolean> => shortcuts
 const TOGGLE_LOG_NAME: Readonly<Record<ToggleRecord['feature'], string>> = {
   'auto-jump': 'auto',
   'idle-pickup': 'idle pickup',
-  'auto-form': 'auto-form',
-  'pause-all': 'pause'
+  'auto-form': 'auto-form'
 }
 
 const TOGGLE_SOURCE_TEXT: Readonly<Record<ToggleSource, string>> = {
@@ -332,8 +328,8 @@ export const makeWorker = (deps: Deps): Worker => {
     let lastFocusAt = Number.NEGATIVE_INFINITY
     let idleChecks: ReadonlyMap<string, () => void> = new Map()
     let idling: Promise<void> = Promise.resolve()
-    /** Auto jump, idle pickup, auto-form and pause all as the plugin last saw them, so a change made in Orca Settings (or the panel) can be told from its own toggles. */
-    let seenToggles: Record<ToggleRecord['feature'], boolean | null> = { 'auto-jump': null, 'idle-pickup': null, 'auto-form': null, 'pause-all': null }
+    /** Auto jump, idle pickup and auto-form as the plugin last saw them, so a change made in Orca Settings (or the panel) can be told from its own toggles. */
+    let seenToggles: Record<ToggleRecord['feature'], boolean | null> = { 'auto-jump': null, 'idle-pickup': null, 'auto-form': null }
     /** The live event feed (src/events.ts), newest first, and the number the next event gets. */
     let events: readonly PanelEvent[] = []
     let eventSeq = 0
@@ -390,8 +386,6 @@ export const makeWorker = (deps: Deps): Worker => {
     let listIds: ReadonlyMap<string, string> = new Map()
     /** Terminals `agents.list` reported with a dispatched task (the built-in `bot` session type). */
     let dispatched: ReadonlySet<string> = new Set()
-    /** pauseAll as last read: the hook must not wait on a host call. */
-    let pausedOn = false
 
     /** The one gate in front of every terminal send: null when typing is allowed, else why not. */
     const sendBlocked = (): string | null =>
@@ -846,7 +840,6 @@ export const makeWorker = (deps: Deps): Worker => {
     const autoApprove = async (terminalId: string, candidate: Candidate): Promise<void> => {
       const target = answerTarget(queue, terminalId)
       if (!target.ok) return orca.log(`rules: no auto approval for ${candidate.summary} (${target.message})`)
-      if (pausedOn) return orca.log(`rules: no auto approval for ${candidate.summary} (paused)`)
       const pane = queue.get(terminalId)
       const type = pane ? typeOf(pane) : null
       if (type && !type.controls.approveRules) return orca.log(`rules: no auto approval for ${candidate.summary} (session type ${type.id} has approveRules off)`)
@@ -900,7 +893,6 @@ export const makeWorker = (deps: Deps): Worker => {
         autoOn,
         keys: await shownKeys(orca),
         show: config.statusBar,
-        paused: pausedOn,
         bots,
         hidden
       })
@@ -1416,7 +1408,7 @@ export const makeWorker = (deps: Deps): Worker => {
       stopTimer()
       // Let go of the old pane before the await: an auto jump already reading the line checks `armed` and must see it moved (T236).
       armed = null
-      armed = (await readAutoNext(orca)) && !pausedOn ? arm(target, key, lastJumpAt) : null
+      armed = (await readAutoNext(orca)) ? arm(target, key, lastJumpAt) : null
       await noteOrigin({
         key: target.remote ? key : (target.terminalId ?? key),
         title: target.title ?? target.paneKey,
@@ -1459,7 +1451,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const fire = async (owner: Armed): Promise<void> => {
       const on = await readAutoNext(orca)
       if (armed !== owner) return
-      const decision = decideFire({ on, armed: owner, now: deps.now(), lastJumpAt, timing: timing(), paused: pausedOn })
+      const decision = decideFire({ on, armed: owner, now: deps.now(), lastJumpAt, timing: timing() })
       if (decision.kind === 'skip') return disarm(decision.reason)
       if (decision.kind === 'wait') {
         orca.log(`auto: cooldown, jumping in ${decision.ms} ms`)
@@ -1507,7 +1499,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** A pane just joined the line asking: check again in 2 s whether you look idle, and jump to it if so. */
     const watchIdle = async (key: string): Promise<void> => {
       const { on, whenIdle } = await readIdlePickup(orca)
-      if (!on || !whenIdle || pausedOn) return
+      if (!on || !whenIdle) return
       const pane = line().get(key)
       if (pane && !typeOf(pane).controls.idlePickup) return orca.log(`auto: no idle pickup for ${key} (session type ${typeOf(pane).id} has idlePickup off)`)
       idleChecks.get(key)?.()
@@ -1532,7 +1524,6 @@ export const makeWorker = (deps: Deps): Worker => {
           focusedStates: focusedStates(),
           stillWaiting: target !== undefined && isAsking(target.state),
           timing: timing(),
-          paused: pausedOn,
           typeAllows: target === undefined || typeOf(target).controls.idlePickup
         })
       }
@@ -1775,8 +1766,6 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const runToggleAuto = async (source: ToggleSource): Promise<string> => {
-      // While paused the Auto item reads "Paused": its click (and key) resumes instead.
-      if (await readPaused(orca)) return runPauseAll(source, false)
       const on = !(await readAutoNext(orca))
       noteToggle('auto-jump', on, source)
       await orca.settings.set('autoNext', on)
@@ -2171,7 +2160,6 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       const denied = sessionDenied(event.terminalId)
       if (denied) return skip(denied)
-      if (pausedOn) return skip('paused (pauseAll)')
       const hours = config.autoForm.activeHours
       if (hours && !inHours(hours, now)) return skip(`outside autoForm.activeHours ${hoursText(hours)}`)
       const pane = event.terminalId ? queue.get(event.terminalId) : undefined
@@ -2556,7 +2544,6 @@ export const makeWorker = (deps: Deps): Worker => {
       // Again: the list may have changed, or the pane's name be different or gone.
       const denied = sessionDenied(form.terminalId)
       if (denied) return dropForm(key, 'left-for-mike', denied)
-      if (pausedOn) return dropForm(key, 'left-for-mike', 'paused (pauseAll)')
       const hours = config.autoForm.activeHours
       if (hours && !inHours(hours, deps.now())) return dropForm(key, 'left-for-mike', `outside autoForm.activeHours ${hoursText(hours)}`)
       const blocked = sendBlocked()
@@ -2645,7 +2632,7 @@ export const makeWorker = (deps: Deps): Worker => {
       }
       const answered = autoForm(event)
       if (answered !== null) return { deny: answered }
-      if (rule?.action === 'approve' && event.terminalId && !pausedOn) {
+      if (rule?.action === 'approve' && event.terminalId) {
         candidates = new Map([
           ...candidates,
           [event.terminalId, { summary: formatToolCall(event.tool, event.input), at: deps.now(), rule, ...(event.callId ? { callId: event.callId } : {}) }]
@@ -2728,28 +2715,6 @@ export const makeWorker = (deps: Deps): Worker => {
       return note ? `${state}. ${note}` : state
     }
 
-    /** Turns pauseAll on or off (`to`), or flips it. Stops every automatic action; manual jumps still work. */
-    async function runPauseAll(source: ToggleSource, to?: boolean): Promise<string> {
-      const on = to ?? !(await readPaused(orca))
-      noteToggle('pause-all', on, source)
-      await orca.settings.set('pauseAll', on)
-      await setPaused(on)
-      return on ? 'Paused: no auto jump, idle pickup, auto-form or approve rules until you resume. Manual jumps still work' : 'Resumed'
-    }
-
-    const setPaused = async (on: boolean): Promise<void> => {
-      if (on === pausedOn) return refreshItems(await readAutoNext(orca))
-      pausedOn = on
-      if (on) {
-        disarm('paused')
-        stopIdleChecks()
-        candidates = new Map()
-        for (const key of [...pendingForms.keys()]) dropForm(key, 'left-for-mike', 'paused (pauseAll)')
-      }
-      await refreshItems(await readAutoNext(orca))
-    }
-
-    orca.commands.register('pause-all', () => runPauseAll('palette'))
     orca.commands.register('next', () => runNext('palette'))
     /**
      * Working and idle clicks: show the right sidebar and ask open panels to open that section.
@@ -2800,7 +2765,6 @@ export const makeWorker = (deps: Deps): Worker => {
           .then(async (on) => (seeToggle('auto-jump', on), await setAutoNext(on), await seeAutoNext(on)))
           .catch((error: unknown) => orca.log(`auto: kill switch failed (${errorText(error)})`))
       if (key === 'autoForm') void readAutoForm(orca).then((on) => (seeToggle('auto-form', on), setAutoForm(on)))
-      if (key === 'pauseAll') void readPaused(orca).then((on) => (seeToggle('pause-all', on), setPaused(on)))
       if (key === 'autoJumpWhenIdle') void readIdlePickup(orca).then(({ whenIdle }) => (seeToggle('idle-pickup', whenIdle), whenIdle ? undefined : stopIdleChecks()))
       // Tooltips name the keys only while they work.
       if (key === 'shortcuts') repostKeys()
@@ -2820,13 +2784,7 @@ export const makeWorker = (deps: Deps): Worker => {
       void applyConfig().catch((error: unknown) => orca.log(`config: apply failed (${errorText(error)})`))
     })
 
-    void readPaused(orca)
-      .then((on) => {
-        pausedOn = on
-        seeToggle('pause-all', on)
-        if (on) orca.log('pause: on at start; nothing automatic runs until you resume')
-      })
-      .then(() => readAutoNext(orca))
+    void readAutoNext(orca)
       .then((on) => ((autoWasOn ??= on), seeToggle('auto-jump', on), refreshAutoItem(on)))
       .catch((error: unknown) => orca.log(`auto item failed (${errorText(error)})`))
     void readIdlePickup(orca)

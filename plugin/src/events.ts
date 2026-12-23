@@ -41,8 +41,7 @@ const JUMP_SOURCE_TEXT: Readonly<Record<JumpSource, string>> = {
 const FEATURE_TEXT: Readonly<Record<ToggleRecord['feature'], string>> = {
   'auto-jump': 'Auto jump',
   'idle-pickup': 'Idle pickup',
-  'auto-form': 'Auto-form',
-  'pause-all': 'Pause all'
+  'auto-form': 'Auto-form'
 }
 
 const TOGGLE_SOURCE_TEXT: Readonly<Record<ToggleSource, string>> = {

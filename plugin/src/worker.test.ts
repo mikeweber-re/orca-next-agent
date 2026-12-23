@@ -1740,7 +1740,7 @@ test('first enable: one notice that logs are on, with the path and how to change
   await fresh.deactivate()
 })
 
-// Knobs (0.9.4): allowTerminalSend, pauseAll, autoForm.dryRun and activeHours, the bot session type,
+// Knobs (0.9.4): allowTerminalSend, autoForm.dryRun and activeHours, the bot session type,
 // jump.duplicatePressMs from config, permissions.get.
 
 /** A worker on liveHost with a config file, so a test can set knobs. */
@@ -1795,41 +1795,12 @@ test('allowTerminalSend false: a delayed auto-form never sends its Esc and is le
   await d.worker.deactivate()
 })
 
-test('pauseAll: the command flips the setting and the Auto item; forms are left; toggle-auto while paused resumes', async () => {
-  const { worker } = await formWorker({ autoForm: true }, ticketOnly)
-  const auto = () => (worker.host.callsOf('statusBar.update') as StatusUpdate[]).filter((u) => u.id === 'auto-next').at(-1)
-  assert.ok(((await worker.command('pause-all')) as string).startsWith('Paused: no auto jump'))
-  assert.equal(worker.host.data().settings.pauseAll, true)
-  assert.equal(auto()?.text, 'Paused')
+test('a pauseAll left on by an older version stops nothing: auto-form follows its own switch', async () => {
+  const { worker } = await formWorker({ autoForm: true, pauseAll: true }, ticketOnly)
   const call = ask('term_ticket', [modelQ])
-  assert.deepEqual(await worker.hooks.fire('agent.tool.before', call), { kind: 'continue', event: call })
-  assert.ok(worker.logs.includes('auto-form: left for you (paused (pauseAll))'))
-  // The Auto item's click runs toggle-auto: while paused it resumes, and auto jump stays as it was.
-  assert.equal(await worker.command('toggle-auto'), 'Resumed')
-  assert.equal(worker.host.data().settings.pauseAll, false)
-  assert.equal(auto()?.text, 'Auto')
-  const again = ask('term_ticket', [modelQ], 'call-2')
-  assert.equal(((await worker.hooks.fire('agent.tool.before', again)) as { kind: string }).kind, 'deny')
+  assert.equal(((await worker.hooks.fire('agent.tool.before', call)) as { kind: string }).kind, 'deny')
   assert.deepEqual(worker.host.refusals, [])
   await worker.deactivate()
-})
-
-test('pauseAll: approve rules press nothing, and a waiting delayed form is dropped', async () => {
-  const { worker, sends } = await knobWorker({ rules: { enabled: true, list: [{ action: 'approve', tool: 'Bash' }] } })
-  await worker.command('pause-all')
-  const npm = { agent: 'claude', workspaceId: 'w', terminalId: 'term_live', tool: 'Bash', input: { command: 'npm test' }, callId: 'c1' }
-  await worker.hooks.fire('agent.tool.before', npm)
-  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'term_live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: Date.now() })
-  assert.deepEqual(sends(), [])
-  await worker.deactivate()
-
-  const d = await delayWorker()
-  await d.askForm()
-  await d.worker.command('pause-all')
-  await d.advance(10 * 60_000)
-  assert.deepEqual(d.sent(), [])
-  assert.deepEqual([d.records()[0].decision, d.records()[0].why], ['left-for-mike', 'paused (pauseAll)'])
-  await d.worker.deactivate()
 })
 
 test('autoForm.dryRun: logs what it would answer with dryRun true, answers nothing, and says so in the toggle', async () => {
@@ -1893,12 +1864,9 @@ test('permissions.get: one row per capability, with each gate as it is now', asy
   const { rows } = await worker.request('permissions.get')
   assert.ok(rows.some((r) => r.capability === 'agent:read' && r.gates.length === 0))
   assert.equal((await sendGates())['config:allowTerminalSend'], true)
-  assert.equal((await sendGates())['!orca:pauseAll'], true)
   file.change(JSON.stringify({ allowTerminalSend: false }))
   await new Promise((r) => setTimeout(r, 20))
-  await worker.command('pause-all')
   assert.equal((await sendGates())['config:allowTerminalSend'], false)
-  assert.equal((await sendGates())['!orca:pauseAll'], false)
   await worker.deactivate()
 })
 

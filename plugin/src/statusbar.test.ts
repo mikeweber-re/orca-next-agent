@@ -34,12 +34,6 @@ test('bots: hidden unless a session type turns statusItem on; then "N" with the 
   assert.deepEqual([bots.id, bots.text, bots.icon, bots.visible, bots.tooltip], ['bots', '2', 'bot', true, 'Bots 2 (claude 1, other 1)'])
 })
 
-test('pauseAll: the Auto item reads Paused in amber, shown even when config hides Auto, and a click resumes', () => {
-  const auto = statusItems(input({ paused: true, show: { needsYou: true, autoJump: false, working: true, idle: true } }))[3]
-  assert.deepEqual([auto.id, auto.text, auto.icon, auto.tone, auto.visible], ['auto-next', 'Paused', 'pause', 'warning', true])
-  assert.ok(auto.tooltip.endsWith('Click to resume'))
-})
-
 test('panes a session type keeps out of the line show as +N hidden in the needs-you hover', () => {
   assert.ok(statusItems(input({ hidden: 3 }))[0].tooltip.startsWith('Needs you 2 +3 hidden.'))
   assert.ok(!statusItems(input())[0].tooltip.includes('hidden'))

@@ -42,10 +42,11 @@ export type JumpRecord = {
 /** `auto-off`: turned off because auto jump was turned off (the kill switch). */
 export type ToggleSource = 'key' | 'palette' | 'settings' | 'auto-off'
 
+/** Lines from 0.9.31 and older may also hold the feature `pause-all`, now removed: a reader of the file must accept it. */
 export type ToggleRecord = {
   readonly ts: number
   readonly event: 'toggle'
-  readonly feature: 'auto-jump' | 'idle-pickup' | 'auto-form' | 'pause-all'
+  readonly feature: 'auto-jump' | 'idle-pickup' | 'auto-form'
   readonly on: boolean
   readonly source: ToggleSource
 }

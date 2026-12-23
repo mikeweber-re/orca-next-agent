@@ -292,13 +292,10 @@ export const FieldRow = (field: SchemaField, ctx: SettingsCtx): VNode => {
   const off = master !== null
   const edit = state.edits[field.id]
   const changed = !isDefault(field, value)
-  const banner = field.kind === 'bool' && field.banner === true
   const c: Ctl = { field, value, off, ctx }
   const cls = [
     'na-field',
     `na-field--${field.kind}`,
-    banner ? 'na-field--banner' : '',
-    banner && value === true ? 'is-danger' : '',
     changed ? 'is-changed' : '',
     edit?.error ? 'is-error' : '',
     off ? 'is-off' : ''

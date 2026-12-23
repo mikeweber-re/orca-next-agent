@@ -418,7 +418,7 @@
   //     "controls": { ...any of categoryDefaults' keys } }
   // Match fields are OR'd; globs use * and ignore case. Omitted controls come from
   // categoryDefaults. A row can only turn things off for its panes: the global switches (Orca
-  // autoNext, autoJumpWhenIdle, autoForm, pauseAll; rules.enabled, notify.enabled,
+  // autoNext, autoJumpWhenIdle, autoForm; rules.enabled, notify.enabled,
   // allowTerminalSend) stay in charge.
   // Built in: "bot" (titles "structured-agent-session-*", or a dispatched task) sits first, out of
   // the line and the counts, with its own "Bots N" status bar item. List a row with id "bot" to

@@ -3,7 +3,7 @@
 // approve rules). Pure: no Orca calls; src/worker.ts gathers each pane's facts and asks `classify`.
 //
 // Global switches stay the masters (Orca autoNext, autoJumpWhenIdle, autoForm, rules.enabled,
-// notify.enabled, pauseAll, allowTerminalSend): a category can only turn things off for its panes.
+// notify.enabled, allowTerminalSend): a category can only turn things off for its panes.
 
 /** What a category may match on. Any listed field may match (fields are OR'd); globs are case-insensitive, `*` is any run. */
 export type CategoryMatch = {

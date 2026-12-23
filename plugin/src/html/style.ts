@@ -307,12 +307,6 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-field.is-off { opacity: 0.55; }
 .na-field--hint { background: none; padding: 2px 4px; gap: 6px; align-items: flex-start; }
 .na-field--rule { background: none; padding: 0; }
-.na-field--banner { border: 1px solid var(--na-line); padding: 8px 10px; }
-.na-field--banner .na-field-label { font-weight: 600; }
-.na-field--banner.is-danger { border-color: var(--na-red); }
-.na-field--banner.is-danger .na-switch.is-on { border-color: var(--na-red); }
-.na-field--banner.is-danger .na-switch.is-on .na-switch-knob { background: var(--na-red); }
-.na-field--banner.is-changed::before { display: none; }
 .na-field-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .na-field-label { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .na-field-help { color: var(--na-muted); font-size: 11px; overflow-wrap: anywhere; }

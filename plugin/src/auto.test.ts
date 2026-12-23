@@ -517,10 +517,8 @@ test('timing knobs: defaults equal the old constants; config values change coold
   assert.equal(decideIdlePickup({ ...idle, now: 61_000, lastJumpAt: 55_000, timing }).kind, 'go')
 })
 
-test('pauseAll and session types: paused skips both; a type with idlePickup off skips idle pickup', () => {
-  assert.deepEqual(decideFire({ on: true, armed: armedAt(), now: 10_000, lastJumpAt: 0, paused: true }), { kind: 'skip', reason: 'paused (pauseAll)' })
+test('session types: a type with idlePickup off skips idle pickup', () => {
   const idle = { on: true, whenIdle: true, armed: null, now: 40_000, lastJumpAt: -100_000, lastFocusAt: 0, focusedStates: [] as const, stillWaiting: true }
-  assert.deepEqual(decideIdlePickup({ ...idle, paused: true }), { kind: 'skip', reason: 'paused (pauseAll)' })
   assert.deepEqual(decideIdlePickup({ ...idle, typeAllows: false }), { kind: 'skip', reason: 'its session type has idlePickup off' })
 })
 

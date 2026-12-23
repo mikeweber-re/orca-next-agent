@@ -242,16 +242,14 @@ test('intOrNull: "Same as" checked greys the box with the inherited value; unche
   assert.deepEqual(acts, [{ kind: 'config', patch: { autoForm: { perWorkspaceHour: 10 } }, field: 'autoForm.perWorkspaceHour' }])
 })
 
-test('selects of 2 or 3 options are segmented; rules are lock lines; Pause all is a banner, red when on', () => {
-  const { tree, acts } = draw([settings, { type: 'settings', values: { pauseAll: true } }, open('panel'), open('autoForm'), open('safety')])
+test('selects of 2 or 3 options are segmented; rules are lock lines', () => {
+  const { tree, acts } = draw([settings, open('panel'), open('autoForm')])
   const seg = one(row(tree, 'panel.groupBy'), (el) => el.props.role === 'radiogroup')
   assert.deepEqual(findAll(seg, (el) => el.props.role === 'radio').map((b) => [textOf(b), b.props['aria-checked']]), [['None', 'false'], ['Workspace', 'true'], ['Project', 'false']])
   press(one(seg, (el) => textOf(el) === 'Project' && el.tag === 'button'))
   assert.deepEqual(acts, [{ kind: 'config', patch: { panel: { groupBy: 'project' } }, field: 'panel.groupBy' }])
   assert.ok(textOf(row(tree, 'autoForm.recommendedOnly')).includes('Fixed on purpose'))
   assert.equal(findAll(row(tree, 'autoForm.recommendedOnly'), (el) => el.tag === 'button' || el.tag === 'input').length, 0)
-  const pause = row(tree, 'pauseAll')
-  assert.ok(classes(pause).includes('na-field--banner') && classes(pause).includes('is-danger'))
 })
 
 test('a refused write shows under its row; a saved one says Saved; unset asks the worker', async () => {

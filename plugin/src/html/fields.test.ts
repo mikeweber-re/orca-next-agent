@@ -22,7 +22,7 @@ test('isDefault and offMaster: a changed value differs; a master that is off nam
   assert.equal(offMaster(f('autoJumpWhenIdle'), DEFAULT_CONFIG, { autoNext: true }), null)
   assert.equal(offMaster(f('notify.afterMinutes'), DEFAULT_CONFIG, {}), null)
   assert.equal(offMaster(f('notify.afterMinutes'), { ...DEFAULT_CONFIG, notify: { ...DEFAULT_CONFIG.notify, enabled: false } }, {})?.label, 'Long waits')
-  assert.equal(offMaster(f('pauseAll'), DEFAULT_CONFIG, {}), null)
+  assert.equal(offMaster(f('allowTerminalSend'), DEFAULT_CONFIG, {}), null)
 })
 
 test('ints: whole numbers inside the range, with the unit in the message', () => {

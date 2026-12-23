@@ -112,15 +112,12 @@ export type FireInput = {
   readonly now: number
   readonly lastJumpAt: number
   readonly timing?: Timing
-  /** pauseAll is on: nothing automatic runs. */
-  readonly paused?: boolean
 }
 
 // NOTE: no workspace check here. Orca reports only the main window's focus (`workspace.readContext`),
 // so a pane jumped to in a popped-out window always looks like "another workspace" and auto jump
 // never fired from one. A real move in the main window still lets go of the pane through `onFocus`.
-export const decideFire = ({ on, armed, now, lastJumpAt, timing = DEFAULT_TIMING, paused = false }: FireInput): Fire => {
-  if (paused) return { kind: 'skip', reason: 'paused (pauseAll)' }
+export const decideFire = ({ on, armed, now, lastJumpAt, timing = DEFAULT_TIMING }: FireInput): Fire => {
   if (!on) return { kind: 'skip', reason: 'auto jump is off' }
   if (isStale(armed, now, timing.staleMs)) return { kind: 'skip', reason: 'armed pane is stale' }
   const since = now - lastJumpAt
@@ -174,8 +171,6 @@ export type IdleInput = {
   /** The new pane is still in line, asking and not snoozed. */
   readonly stillWaiting: boolean
   readonly timing?: Timing
-  /** pauseAll is on. */
-  readonly paused?: boolean
   /** The new pane's session type allows idle pickup (src/categories.ts); absent counts as yes. */
   readonly typeAllows?: boolean
 }
@@ -188,7 +183,6 @@ export const decideIdlePickup = (input: IdleInput): IdlePickup => {
   const { now } = input
   const timing = input.timing ?? DEFAULT_TIMING
   const skip = (reason: string): IdlePickup => ({ kind: 'skip', reason })
-  if (input.paused) return skip('paused (pauseAll)')
   if (!input.on) return skip('auto jump is off')
   if (!input.whenIdle) return skip('idle pickup is off')
   if (input.typeAllows === false) return skip('its session type has idlePickup off')

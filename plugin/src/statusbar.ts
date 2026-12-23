@@ -43,8 +43,6 @@ export type StatusInput = {
   readonly keys: KeyHints | null
   /** Which items config.json shows. */
   readonly show: { readonly needsYou: boolean; readonly autoJump: boolean; readonly working: boolean; readonly idle: boolean }
-  /** pauseAll is on: the Auto item says Paused (amber), and a click resumes. */
-  readonly paused?: boolean
   /** Panes in session types with `statusItem` on; null when no type has it, so the item never shows. */
   readonly bots?: readonly Named[] | null
   /** Waiting panes a session type keeps out of the line; the needs-you hover says "+N hidden". */
@@ -70,7 +68,7 @@ const toggleTip = (what: string, on: boolean, key: string | null): string =>
   withKey(`${what} ${on ? 'on. Click to stop' : 'off. Click to start'}`, key)
 
 /** The three count items, Auto, then Bots. A count of 0 hides its item. */
-export const statusItems = ({ counts, autoOn, keys, show, paused = false, bots = null, hidden = 0 }: StatusInput): readonly StatusItem[] => {
+export const statusItems = ({ counts, autoOn, keys, show, bots = null, hidden = 0 }: StatusInput): readonly StatusItem[] => {
   const blocked = (counts.blocked > 0 ? ` (${counts.blocked} blocked)` : '') + (hidden > 0 ? ` +${hidden} hidden` : '')
   const split = byProvider(counts.working)
   return [
@@ -98,16 +96,14 @@ export const statusItems = ({ counts, autoOn, keys, show, paused = false, bots =
       tooltip: `Idle ${counts.idle.length}`,
       visible: show.idle && counts.idle.length > 0
     },
-    paused
-      ? { id: AUTO_ID, text: 'Paused', icon: 'pause', tone: 'warning', tooltip: 'Paused: no auto jump, idle pickup, auto-form or approve rules. Click to resume', visible: true }
-      : {
-          id: AUTO_ID,
-          text: 'Auto',
-          icon: autoOn ? 'next' : 'pause',
-          tone: autoOn ? 'success' : 'neutral',
-          tooltip: toggleTip('Auto jump', autoOn, keys?.toggleAuto ?? null),
-          visible: show.autoJump
-        },
+    {
+      id: AUTO_ID,
+      text: 'Auto',
+      icon: autoOn ? 'next' : 'pause',
+      tone: autoOn ? 'success' : 'neutral',
+      tooltip: toggleTip('Auto jump', autoOn, keys?.toggleAuto ?? null),
+      visible: show.autoJump
+    },
     // Sent last; the manifest order puts it after Idle on the bar.
     {
       id: BOTS_ID,
