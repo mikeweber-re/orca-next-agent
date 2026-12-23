@@ -12,8 +12,11 @@ import {
   MAX_AGENTS_PER_DAY,
   NO_TYPE,
   parseDay,
+  roughDuration,
   storageKey,
   summarize,
+  waitsByType,
+  weekKeys,
   type Wait
 } from './stats'
 
@@ -108,6 +111,29 @@ test('duration buckets: a minute is an edge, and each is about 4% wide', () => {
   assert.equal(bucketOf(0), bucketOf(1_000))
 })
 
+test('waits by type: counts, median, 90th percentile and the share within a minute, over several days', () => {
+  const typed = (type: string, ms: number): Wait => ({ ...wait('a', 0, ms), type })
+  // 1,000 waits of 1 s to 1,000 s on one day, past what a day's list used to hold.
+  const busy = addWaits(EMPTY_DAY, Array.from({ length: 1_000 }, (_, i) => typed('reviews', (i + 1) * 1_000)))
+  const quiet = addWaits(EMPTY_DAY, [typed('other', MIN), typed('other', MIN + 1)])
+  const old = parseDay(Array.from({ length: 5 }, () => wait('b', 0, 10 * MIN)))
+  const rows = waitsByType([busy, quiet, EMPTY_DAY, old])
+  assert.deepEqual(rows.map((r) => [r.type, r.count, r.withinMinute]), [['reviews', 1_000, 0.06], ['other', 2, 0.5], [NO_TYPE, 5, 0]])
+  const near = (got: number, want: number): void => assert.ok(Math.abs(got / want - 1) < 0.022, `${got} is not within 2.2% of ${want}`)
+  near(rows[0]?.medianMs ?? 0, 500_000)
+  near(rows[0]?.p90Ms ?? 0, 900_000)
+  near(rows[2]?.medianMs ?? 0, 10 * MIN)
+  // The same type on two days is one row.
+  assert.deepEqual(waitsByType([quiet, quiet]).map((r) => [r.type, r.count]), [['other', 4]])
+  assert.deepEqual(waitsByType([]), [])
+})
+
+test('the report covers seven local days, today first', () => {
+  const keys = weekKeys(at(13, 12))
+  assert.equal(keys.length, 7)
+  assert.deepEqual([keys[0], keys[6]], ['stats.2026-12-13', 'stats.2026-12-07'])
+})
+
 test('only stats days older than the kept window expire', () => {
   const keys = ['stats.2026-12-06', 'stats.2026-12-07', 'stats.2026-12-13', 'other.2026-01-01']
   assert.deepEqual(expiredKeys(keys, at(13, 12), 7), ['stats.2026-12-06'])
@@ -135,4 +161,5 @@ test('durations read as seconds, minutes and seconds, or hours and minutes', () 
   assert.equal(formatDuration(45_000), '45s')
   assert.equal(formatDuration(4 * MIN + 12_000), '4m 12s')
   assert.equal(formatDuration(63 * MIN), '1h 3m')
+  assert.deepEqual([4 * MIN + 12_000, 25 * MIN + 12_000, 63 * MIN].map(roughDuration), ['4m 12s', '25m', '1h 3m'])
 })

@@ -191,6 +191,69 @@ export const summarize = (day: DayTotals): DayStats => ({
     .slice(0, 3)
 })
 
+/** Days in the panel's wait report, today included. */
+export const WEEK_DAYS = 7
+
+/** The storage keys of the last `WEEK_DAYS` local days, today first. */
+export const weekKeys = (now: number): string[] =>
+  Array.from({ length: WEEK_DAYS }, (_, i) => {
+    const d = new Date(now)
+    d.setDate(d.getDate() - i)
+    return storageKey(d.getTime())
+  })
+
+/** One session type's waits over the report's days. */
+export type TypeWaits = {
+  /** The session type's id, or `NO_TYPE`. */
+  readonly type: string
+  readonly count: number
+  /** Within 2.2% of the true wait (see `Histogram`). */
+  readonly medianMs: number
+  readonly p90Ms: number
+  /** Exact: the share, 0 to 1, that ended within a minute. */
+  readonly withinMinute: number
+}
+
+/** The middle of a bucket, on the scale the buckets are even on. */
+const bucketMs = (bucket: number): number => MINUTE * 2 ** ((bucket - 0.5) / PER_DOUBLING)
+
+/** The wait that `share` of the waits are no longer than (nearest rank). `buckets` is sorted and not empty. */
+const percentile = (buckets: readonly (readonly [number, number])[], count: number, share: number): number => {
+  const rank = Math.ceil(count * share)
+  let seen = 0
+  for (const [bucket, waits] of buckets) {
+    seen += waits
+    if (seen >= rank) return bucketMs(bucket)
+  }
+  return 0
+}
+
+const typeWaits = (type: string, histogram: Histogram): TypeWaits => {
+  const buckets = Object.entries(histogram)
+    .map(([bucket, waits]) => [Number(bucket), waits] as const)
+    .sort(([a], [b]) => a - b)
+  const sum = (some: readonly (readonly [number, number])[]): number => some.reduce((n, [, waits]) => n + waits, 0)
+  const count = sum(buckets)
+  return {
+    type,
+    count,
+    medianMs: percentile(buckets, count, 0.5),
+    p90Ms: percentile(buckets, count, 0.9),
+    withinMinute: count === 0 ? 0 : sum(buckets.filter(([bucket]) => bucket <= 0)) / count
+  }
+}
+
+/** Waits per session type over several days: most waits first, those with no known type last. */
+export const waitsByType = (days: readonly DayTotals[]): TypeWaits[] => {
+  const types = new Map<string, Histogram>()
+  for (const [type, histogram] of days.flatMap((day) => Object.entries(day.types)))
+    types.set(type, Object.entries(histogram).reduce((all, [bucket, waits]) => bump(all, bucket, waits), types.get(type) ?? {}))
+  return [...types]
+    .map(([type, histogram]) => typeWaits(type, histogram))
+    .filter((t) => t.count > 0)
+    .sort((a, b) => Number(a.type === NO_TYPE) - Number(b.type === NO_TYPE) || b.count - a.count)
+}
+
 /** "45s", "4m 12s", "1h 3m". */
 export const formatDuration = (ms: number): string => {
   const s = Math.round(ms / 1000)
@@ -198,3 +261,6 @@ export const formatDuration = (ms: number): string => {
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
+
+/** `formatDuration` without the seconds from 10 minutes up ("25m"): the report's figures are not that exact, and its columns are narrow. */
+export const roughDuration = (ms: number): string => (ms >= 10 * MINUTE && ms < 60 * MINUTE ? `${Math.floor(ms / MINUTE)}m` : formatDuration(ms))

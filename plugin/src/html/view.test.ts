@@ -318,6 +318,35 @@ test('More: today\'s waits (loading, none, summed), Group by asks the worker; st
   assert.equal(findAll(off, hasClass('na-today')).length, 0)
 })
 
+test('More: the week by session type folds; its table names each type, with waits of no known type as Unknown', () => {
+  const more: Msg = { type: 'toggle-section', section: 'more' }
+  const open: Msg = { type: 'toggle-section', section: 'week' }
+  const week: Msg = {
+    type: 'week',
+    week: [
+      { type: 'reviews', count: 40, medianMs: 90_000, p90Ms: 4 * MIN, withinMinute: 0.25 },
+      { type: 'other', count: 3, medianMs: 5_000, p90Ms: 63 * MIN, withinMinute: 2 / 3 },
+      { type: '', count: 2, medianMs: 5_000, p90Ms: 5_000, withinMinute: 1 }
+    ]
+  }
+  const types = withConfig((c) => ({ ...c, categories: [{ id: 'reviews', label: 'Code reviews' }] }))
+  const folded = draw([more, week])
+  assert.equal(findAll(folded.tree, (el) => el.tag === 'table').length, 0)
+  press(one(folded.tree, (el) => hasClass('na-fold-head')(el) && textOf(el) === 'Last 7 days by type'))
+  assert.deepEqual(folded.sent, [open])
+  assert.equal(findAll(draw([more, open]).tree, byLabel('Loading waits by session type')).length, 1)
+  assert.ok(textOf(draw([more, open, { type: 'week', week: [] }]).tree).includes('No finished waits yet'))
+  const { tree } = draw([more, open, week, types])
+  assert.deepEqual(findAll(tree, (el) => el.tag === 'tr').map((r) => r.children.map((c) => textOf(c)).join('|')), [
+    'Type|Waits|Median|90%|≤1m',
+    'Code reviews|40|1m 30s|4m 0s|25%',
+    'Everything else|3|5s|1h 3m|67%',
+    'Unknown|2|5s|5s|100%'
+  ])
+  const off = draw([more, open, week, withConfig((c) => ({ ...c, stats: { ...c.stats, enabled: false } }))]).tree
+  assert.equal(findAll(off, (el) => el.props['data-section'] === 'week').length, 0)
+})
+
 test('panel.enabled false shows only that it is off, and the gear', () => {
   const { tree } = draw([withConfig((c) => ({ ...c, panel: { ...c.panel, enabled: false } }))])
   assert.equal(textOf(tree), 'Next Agent panel is turned off Turn on panel.enabled in config.json, or in Settings')

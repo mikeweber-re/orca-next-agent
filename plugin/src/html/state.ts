@@ -12,7 +12,7 @@ import type { Feed } from '../feed'
 import type { KeyHints } from '../keys'
 import { NO_PANES, type PaneLists } from '../panes'
 import type { HostRow, PanelLine, PanelSection, StalledRow, TypePreviewRow } from '../protocol'
-import type { DayStats } from '../stats'
+import type { DayStats, TypeWaits } from '../stats'
 import type { DecisionsPayload } from '../decisions'
 import type { DecisionFilter } from './decisions'
 import type { PanelEvent } from '../events'
@@ -20,8 +20,8 @@ import { lastId, mergeEvents } from './events'
 import type { ThemeUi } from './themes'
 import { applyEdit, changeCount, draftFrom, moveRow, type TypeEdit, type TypesDraft } from './types-draft'
 
-/** The folding sections under the line. Each starts closed every time the panel opens. */
-export const SECTIONS = ['working', 'idle', 'snoozed', 'resolved', 'more'] as const
+/** The folding sections under the line (`week` sits inside More). Each starts closed every time the panel opens. */
+export const SECTIONS = ['working', 'idle', 'snoozed', 'resolved', 'more', 'week'] as const
 export type Section = (typeof SECTIONS)[number]
 
 /** The tabs under the bar, in order. Queue is the line; each panel starts on it. */
@@ -58,6 +58,8 @@ export type PanelState = {
   readonly gridPage: number
   /** Today's waits, summed; null until read. */
   readonly today: DayStats | null
+  /** The last 7 days' waits by session type; null until read. */
+  readonly week: readonly TypeWaits[] | null
   /** What the last action said when it did not simply work. */
   readonly note: string | null
   /** The open card's key, one at a time; null: every card closed, which is how each open of the panel starts. */
@@ -152,6 +154,7 @@ export const initialState = (now: number): PanelState => ({
   buttons: NO_FOCUS,
   gridPage: 0,
   today: null,
+  week: null,
   note: null,
   open: null,
   full: [],
@@ -204,6 +207,7 @@ export type Msg =
   | { readonly type: 'grid-page'; readonly by: -1 | 1 }
   | { readonly type: 'grid-goto'; readonly page: number }
   | { readonly type: 'today'; readonly today: DayStats }
+  | { readonly type: 'week'; readonly week: readonly TypeWaits[] }
   | { readonly type: 'note'; readonly note: string | null }
   | { readonly type: 'toggle-card'; readonly key: string }
   | { readonly type: 'toggle-full'; readonly key: string }
@@ -304,6 +308,8 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, gridPage: clampPage(msg.page, state.config.panel.buttons.length) }
     case 'today':
       return { ...state, today: msg.today }
+    case 'week':
+      return { ...state, week: msg.week }
     case 'note':
       return { ...state, note: msg.note }
     case 'toggle-card':

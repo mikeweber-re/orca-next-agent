@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { BUILTIN_BOT, checkCategory, classify, DEFAULT_CONTROLS, effectiveCategories, glob, landings, matches, migrateAutoFormScope, type PaneFacts } from './categories'
+import { BUILTIN_BOT, checkCategory, classify, DEFAULT_CONTROLS, effectiveCategories, glob, landings, matches, migrateAutoFormScope, typeLabel, type PaneFacts } from './categories'
 import { ordered, type Queue, type Waiting } from './queue'
 
 const pane = (over: Partial<PaneFacts> = {}): PaneFacts => ({
@@ -96,6 +96,11 @@ test('checkCategory: bad globs are ignored with a problem; bad rows are skipped;
   assert.equal(checkCategory({ match: {} }, 'c').row, null)
   assert.equal(checkCategory({ id: 'other' }, 'c').row, null)
   assert.equal(checkCategory('x', 'c').row, null)
+})
+
+test('typeLabel: the label, else the id; Bots and Everything else have names; a deleted type keeps its id', () => {
+  const rows = [{ id: 'reviews', label: 'Reviews' }, { id: 'plain' }]
+  assert.deepEqual(['reviews', 'plain', 'bot', 'other', 'gone'].map((id) => typeLabel(id, rows)), ['Reviews', 'plain', 'Bots', 'Everything else', 'gone'])
 })
 
 test('landings: each pane under the draft and now; `was` only when it moves; the fallback is Everything else', () => {
