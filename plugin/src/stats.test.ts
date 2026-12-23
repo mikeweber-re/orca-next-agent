@@ -101,7 +101,7 @@ test('agent titles are capped, smallest totals first, so the worst day fits one 
   assert.equal(Object.keys(day.agents).length, MAX_AGENTS_PER_DAY)
   assert.equal(day.count, waits.length)
   assert.equal(summarize(day).top[0]?.totalMs, waits.length * 1_000)
-  assert.ok(Buffer.byteLength(JSON.stringify(day)) < 200_000)
+  assert.ok(new TextEncoder().encode(JSON.stringify(day)).length < 200_000)
 })
 
 test('duration buckets: a minute is an edge, and each is about 4% wide', () => {
