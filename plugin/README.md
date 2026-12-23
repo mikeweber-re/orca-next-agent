@@ -72,15 +72,17 @@ list, top to bottom:
   first answers.
 - Folded sections, each with its count: Working, Idle (panes not in line, with Jump; paired hosts'
   panes too, marked "on <host>"), Snoozed, Resolved, and More (today's wait-time stats,
-  then Group by).
+  the last 7 days by session type, then Group by).
 - One small line per paired host: its saved name (else its id) and when it last answered, or that it is
   failing. Nothing without paired hosts.
 
 Every row is one line that never wraps, at the sidebar's usual ~300 px and narrower: state dot,
-title (cut with an ellipsis; the full title is in its tooltip and label), state, wait time, Jump,
-and a chevron. Only the title shrinks. The top row's Jump is the filled one. Under a closed row a
+title (cut with an ellipsis; the full title is in its tooltip and label), state, wait time, an
+Approve or Take recommended button when the wait can be answered from the row (see Answer from the
+closed row), Jump and a chevron. Only the title shrinks; in a narrow sidebar a row with that button
+drops its state word. The top row's Jump is the filled one. Under a closed row a
 muted line shows the place (when not grouped by workspace) and, for a question form, its first
-question; for any other call, the pending call. Group headers are one line with the count always
+question and the picks Take recommended would send; for any other call, the pending call. Group headers are one line with the count always
 shown. Hovering (or focusing) a closed row shows a card with the workspace, project, host, the
 pending call and the last message; near the panel's bottom it opens upward.
 
@@ -324,7 +326,7 @@ server, any number of them) count in the same badge and are jump targets like lo
 - Session types see a paired pane's workspace, repository and path (the part of its worktree id
   after `::`), from Orca's own names or else the host's `agent.list`.
 - Paired panes can be answered from their card (see Answer from the panel for the checks). Not for
-  them: Enter, the button grid, auto-form and approve rules.
+  them: Enter, the button grid, the closed row's buttons, auto-form and approve rules.
 - `src/reveal.ts`: the runtime calls (tab reveal, paired hosts, remote agent lists). Host API 1.10 has no call that activates a tab: host
   `terminal.focus` (and `orca terminal switch`) focuses the pane inside its tab but leaves another
   workspace or tab on screen. So the worker loads Orca's own CLI RuntimeClient once at start
@@ -513,7 +515,8 @@ armed pane and its timer.
 Each panel card shows the tool call its agent is waiting to run, for example
 `Bash git push --force`: as inline code on a closed card, as a code block on the open one (with
 a muted "Wants to run" caption only when the agent's prompt shows under it). The worker hears it from Orca's
-`agent.tool.before` hook and keeps one call per terminal. The hook only observes: it always
+`agent.tool.before` hook and shows one call per terminal (it also keeps count of every open call, for the closed row's
+buttons). The hook only observes: it always
 passes the call on unchanged, at once, and never denies or edits one. The call leaves the row on
 `agent.tool.after` for the same terminal (and the same call id when both have one), or when the
 pane leaves the line for `working` (you answered it).
@@ -534,8 +537,9 @@ pane leaves the line for `working` (you answered it).
 The open card of an agent on this machine has answer buttons and a reply box under what it asks.
 A button types its text into that agent's terminal; the reply box types what you wrote and presses
 Enter (an empty reply sends nothing). The panel sends `queue.answer` `{ key, text, enter }` (a
-reply adds `as: "replied"` with `feed.enabled` on); the worker types it with host
-`terminal.sendText` (capability `terminal:send`) and answers what happened. A
+reply adds `as: "replied"` with `feed.enabled` on); the worker types it and answers what happened. This works for an agent in any
+workspace: in the focused one it types with host `terminal.sendText` (capability `terminal:send`),
+which reaches only that workspace, and elsewhere, or when that call fails, with the orca CLI. A
 failed answer shows in the warning box at the top. On a permission request the panel shows
 Approve and Deny (see below) and leaves out the answer buttons that type the same as them, so
 with the defaults it shows Approve, Deny and "Yes, always".
@@ -566,8 +570,41 @@ No is Esc, not a digit, because Claude numbers No 3 or 4 depending on the menu. 
   same prompt, and its input box holds no unsent text. Any failed check refuses with a note and reads
   the prompt again. Each wait takes one answer; a send that failed is not repeated, since it may have
   arrived. `src/remoteanswer.ts` holds the checks (pure, unit-tested).
-- `answers.enabled: false` hides the buttons and the box and the worker refuses `queue.answer`;
+- `answers.enabled: false` hides the buttons and the box and the worker refuses `queue.answer`,
+  except from Approve, Deny and replies sent with `feed.enabled` on; it also turns off Take recommended.
   `answers.reply: false` hides only the box.
+
+### Answer from the closed row
+
+Simple waits can be answered without opening the card. The button sits just left of Jump, and Jump
+stays where it is.
+
+- **Approve** shows on a permission request. It does what the open card's Approve does: same
+  settings (`feed.enabled`, `allowTerminalSend`), same keys (`feed.approveAnswer`). Hover it to read
+  the whole call. Deny stays in the open card.
+- **Take recommended** ("Take rec." in a narrow sidebar) shows on a Claude Code question form where
+  every question has exactly one "(Recommended)" option. The muted line shows the picks
+  ("→ Postgres"), and hovering the button lists every question with its pick. A click closes the
+  form with Esc, then types one message that says you clicked Take recommended, with the picks. It is
+  your own click, so it works with auto-form off or in a dry run, does not count toward
+  `autoForm.perHour`, and ignores `autoForm.allow`, `autoForm.denySessions`, `autoForm.activeHours` and
+  the session type. It needs `answers.enabled` and `allowTerminalSend`.
+
+The row keeps only Jump when:
+
+- a question is multi-select, carries an approval tag, or contains one of `autoForm.denyWords`: the
+  message is not a recorded form answer, so those forms are yours to answer in the terminal;
+- more than one tool call is open in that terminal (a parallel call, a subagent's), so it is not
+  certain which one the prompt is for;
+- the call is a plan (`ExitPlanMode`): open the card and read it first;
+- the pane is on a paired host, the plugin did not see the call (it started while the agent was
+  already waiting), or `pendingTool.enabled` is off.
+
+Every click is checked again when it lands: the pane must still wait on the very call the row showed,
+and each call takes one Approve or Take recommended. A click within 0.7 s of the previous one is
+refused, because the line moves up and a double click would land on the next agent. A refused click
+types nothing and says why at the top of the panel. If the form closes but the message cannot be
+typed, a notification says so. `src/rowanswer.ts` holds the checks (pure, unit-tested).
 
 ## Approve and deny rules (off by default)
 
@@ -603,7 +640,8 @@ and `rules.list` is empty by default: the plugin approves nothing without a rule
   types the answer button into it with host `terminal.sendText`: the `answers.buttons` entry
   labelled `answer`, or "Yes" (`1` with the default buttons). Once per call. A newer call on that
   terminal that no approve rule takes, the call finishing (`agent.tool.after`), or more than 5 s
-  passing cancels it. A label no button has leaves the question for you (logged).
+  passing cancels it. A label no button has leaves the question for you (logged). The host call reaches
+  only the focused workspace; when Orca does not take it, the question is left for you (logged).
 - Never for paired-host panes: status events and the hook only come from this machine, and
   `src/answer.ts` refuses paired panes.
 - The worker logs every refusal and every automatic answer (`rules: ...`), and the panel lists
@@ -622,12 +660,15 @@ These are part of the one list: a card is a permission request when its agent ha
   and Deny types `feed.denyAnswer` (default Esc, no Enter: cancels any Claude Code menu), through
   the same `queue.answer` the answer buttons use, with `as: "approved" | "denied"`. They need
   `feed.enabled`, not `answers.enabled`.
+- Approve also shows on the closed row (see Answer from the closed row). When the plugin
+  knows which call it is for, Approve is refused once the pane waits on something else, and a call
+  takes one Approve.
 - Paired-host cards get them when they get the answer buttons, with the same checks (see Answer from
-  the panel), and Jump only until then. Host `terminal.sendText` reaches this machine's terminals only,
+  the panel), and Jump only until then. Host `terminal.sendText` reaches no paired host,
   so these go out with `orca terminal send --environment`. A local pane with no terminal id gets no Approve or Deny either.
 - Resolved (collapsed, near the bottom): when a blocked or waiting agent leaves the line, it moves
   to the top of "Resolved" with when and how: "approved / denied / replied in panel" (a panel
-  button or reply sent for it in the last 2 minutes), "terminal closed" (its terminal or workspace
+  button or reply sent for it in the last 2 minutes; Take recommended reads "replied in panel"), "terminal closed" (its terminal or workspace
   went away), "answered in the terminal" (its workspace was the focused one when it went on), or
   "agent went on by itself" (otherwise). Orca does not say who typed into a terminal, so the last
   two go by focus. The worker keeps the last `feed.historySize` (default 30) in memory; a restart
@@ -667,22 +708,33 @@ that brings an agent back when its snooze runs out; the panel sends `queue.hold`
 
 The worker records every wait: a pane entering the line until it leaves it (you answered it, its
 terminal closed, its workspace or paired host went away), or until it moves to another resting
-state (`waiting` to `done` ends one wait and starts the next). Each finished wait stores the agent
-title, the workspace id (the paired host id for remote panes), the state it waited in, start, end
-and duration in milliseconds.
+state (`waiting` to `done` ends one wait and starts the next). Each finished wait is
+added to its day's totals.
 
 - Waits go to the plugin's storage (`orca.storage`, capability `storage:own`) under one key per
   local day, `stats.<YYYY-MM-DD>`. A wait that crosses midnight counts on the day it ended.
-- A day keeps at most 500 waits; past that the oldest of that day drop. Days older than
-  `stats.days` (default 7, today included) are deleted after each write.
+- A day is stored as totals, not as a list, so its figures are right however many waits it holds: the
+  count, the total and longest wait, the total per agent title, and how many waits of each session
+  type fell in each duration bucket. Titles are cut at 100 characters, and a day keeps the 400 agents
+  with the largest totals, so the top 3 is exact up to 400 agents a day. That keeps a day under Orca's
+  limit of 262,144 bytes per stored value.
+- Days stored by older builds, as a list of at most 500 waits, still read. A day that had already
+  dropped waits stays short of them.
+- Days older than `stats.days` (default 7, today included) are deleted after each write.
 - Waits still open when the worker stops are not recorded.
 - The "Today" part of the panel's collapsed More section shows the number of waits that ended today, the average
   and longest wait, and the 3 agents that waited longest in total. It reads storage itself and
   updates when today's key changes; just after midnight it shows yesterday until the next wait
   ends.
-- `stats.enabled: false` in the client config stops recording and hides the section; stored days
+- "Last 7 days by type", folded under Today, is a table with one row per session type: waits, median,
+  90% (9 in 10 waits were this long or shorter) and the share that ended within 1 minute. The median
+  and the 90% figure come from the duration buckets and are within 2.2% of the true wait; waits under
+  a second count as one second. The count and the 1 minute share are exact. Waits stored before
+  session types were kept are in the "Unknown" row; a type since removed from config.json goes by its
+  id. With `stats.days` under 7 it covers the days kept, and its name says so.
+- `stats.enabled: false` in the client config stops recording and hides both parts; stored days
   stay until they expire.
-- `src/stats.ts` holds the wait detection, day keys, the cap, expiry and the summary (pure,
+- `src/stats.ts` holds the wait detection, day keys, the totals, expiry, the summary and the week by type (pure,
   unit-tested).
 - Adding `storage:own` changes what the plugin asks for, so Orca asks to approve it again on the
   next load.
@@ -832,7 +884,7 @@ At most 63. Bad entries are left out, one problem each. A sample list:
 
 | Key | Type | Default | What it does |
 |---|---|---|---|
-| `allowTerminalSend` | boolean | `true` | Master switch for typing into panes: answer buttons, the reply box, Approve and Deny, approve rules, and auto-form's Esc and message. `false`: each is refused with a note, and a delayed form is left for you. |
+| `allowTerminalSend` | boolean | `true` | Master switch for typing into panes: answer buttons, the reply box, Approve and Deny, Take recommended, approve rules, and auto-form's Esc and message. `false`: each is refused with a note, and a delayed form is left for you. |
 | `autoJump.debounceMs` | int, 200 to 10000 | `1500` | How long an answered pane must keep working before auto jump moves on. |
 | `autoJump.cooldownMs` | int, 0 to 60000 | `3000` | No auto jump within this long of the previous one. |
 | `autoJump.staleMinutes` | int, 1 to 240 | `10` | An armed pane no one answered for this long is let go. |
@@ -935,7 +987,7 @@ default.
 | `panel.buttons` | array of `{ label, type, value, enter?, color? }`, at most 63 | `[]` | The button grid (see Arrow row and button grid). Bad entries are left out, one problem each. |
 | `panel.show` | `{ enter, arrows, buttons, target, ticker }`, booleans | all `true` | Which pieces of the bar to draw. Enter off: Jump to next takes the whole row. `ticker`: the event ticker under the tabs. |
 | `panel.layout` | `"top"` or `"bottom"` | `"top"` | Where the bar sits; `"bottom"` mirrors the panel (see Bar at the bottom). |
-| `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). |
+| `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). Off also hides Approve and Take recommended on closed rows. |
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
 | `notify.afterMinutes` | number, at least 1 | `10` | Minutes an agent waits before its notification. |
 | `notify.onFirst` | boolean | `false` | Also notify when the line goes from empty to one agent. |
@@ -944,7 +996,7 @@ default.
 | `pin.enabled` | boolean | `true` | Show the panel's Pin buttons. `false` clears every pin. |
 | `preview.enabled` | boolean | `true` | Show the last lines of each waiting agent's terminal in the panel (see Terminal preview). |
 | `preview.lines` | number, 1 to 60 | `12` | How many lines the preview shows with `preview.cleanup` off; with it on, the open card shows the full prompt, which always holds at least these lines (see Full prompt). Out of range is clamped and a fraction rounded (both logged). |
-| `stats.enabled` | boolean | `true` | Record every wait and show the "Today" panel section (see Wait-time stats). |
+| `stats.enabled` | boolean | `true` | Count every wait and show "Today" and "Last 7 days by type" in the panel (see Wait-time stats). |
 | `stats.days` | number, at least 1 | `7` | How many days of waits to keep, today included. |
 | `agentStats.command` | array of strings | `[]` | Program and arguments that print context and cache figures (see Context and cache). Empty: none. |
 | `agentStats.pollSeconds` | number, 5 to 600 | `15` | Seconds between reads while a panel is in view or cold alerts are on. |
@@ -952,7 +1004,7 @@ default.
 | `agentStats.coldAlertMinutes` | number, 1 to 55 | `10` | Cache left when an idle agent of a type with `coldAlert` on gets its notice. |
 | `resume.enabled` | boolean | `true` | Keep agents whose terminal closed while they waited, with Resume and Dismiss in the panel (see Stalled agents). |
 | `resume.keepMinutes` | number, at least 1 | `60` | Minutes a stalled agent stays in the panel. |
-| `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on the open card of a local agent (see Answer from the panel). |
+| `answers.enabled` | boolean | `true` | Show answer buttons (and the reply box) on the open card of a local agent (see Answer from the panel). Also gates Take recommended on closed form rows. |
 | `answers.buttons` | array of `{ label: string; text: string; enter: boolean }` | Yes `1`, Yes, always `2`, No Esc, none with Enter | The buttons, in order. `text` is typed as is; `enter: true` presses Enter after it. Not an array, or one bad item, keeps the default list (logged). |
 | `answers.reply` | boolean | `true` | Show a text box that types its text and presses Enter. |
 | `rules.enabled` | boolean | `false` | Apply `rules.list` (see Approve and deny rules). |
@@ -970,7 +1022,7 @@ More keys are described above: Session types, Safety and timing knobs (it also h
 | Key | Type | Default | What it does |
 |---|---|---|---|
 | `autoForm.agents` | array of strings | `["claude"]` | Agents whose forms may be answered. |
-| `autoForm.denyWords` | array of strings | the built-in words | A form with one of these words, or a common form of it, anywhere in it is left for you. A list here replaces the built-in one. |
+| `autoForm.denyWords` | array of strings | the built-in words | A form with one of these words, or a common form of it, anywhere in it is left for you. A list here replaces the built-in one. Also keeps Take recommended off a form, with auto-form on or off. |
 | `autoForm.delayMinutes` | number, at least 0 | `5` | Wait this long before answering, so you can answer first. After it, a form still open is cancelled with Esc and the picks are typed as one `[auto-form]` message. `0` refuses the form at once, with the picks as the reason. |
 | `autoForm.perHour` | int, 0 to 100 | `10` | At most this many answers an hour across all panes. `0` never answers. |
 | `autoForm.log.enabled` | boolean | `true` | Write the decision log (see Decisions tab). |
@@ -1030,7 +1082,9 @@ answers the panel's `stalled.get`, `stalled.resume` and `stalled.dismiss`, and p
 ## Jump log
 
 Every jump writes one JSON line to `~/.orca-next-agent/jumps.jsonl` (next to config.json):
-`{ts, source, event, from, to, title, state, queue}`. `source` says what asked for it: `key`
+`{ts, source, event, from, to, title, state, waitedMs, sessionType, queue}`. `waitedMs` is how long the
+agent had waited and `sessionType` the id of its session type; a Back to a pane that is not in line
+has neither. `source` says what asked for it: `key`
 (the shortcut), `palette` (the `next` command, which the palette and the needs-you status bar item
 share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or `auto`. A Back is
 `event: "back"`, with source `key`, `palette` or `panel-back`. A second
@@ -1043,7 +1097,33 @@ writes a line, `{ts, event: "toggle", feature: "auto-jump" | "auto-form", on, so
 `key`, `palette` (the palette or the status bar item; Orca runs the same command for both and does
 not say which), `settings` (the switch in Orca Settings or the panel) or `auto-off` (turned off
 because auto jump was turned off). Lines from 0.9.31 and older may also hold `source` or `previous`
-`idle`, and the toggle features `idle-pickup` and `pause-all`. The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
+`idle`, and the toggle features `idle-pickup` and `pause-all`.
+
+Every wait that ends writes `{ts, event: "wait", key, state, sessionType, waitedMs, how}`, also with
+`stats.enabled` off. `key` is the pane, as `to` in a jump line. `how` is what the Resolved list
+says, or that nothing says:
+
+| `how` | Means |
+|---|---|
+| `approved`, `denied`, `replied` | Approve, Deny or a reply from the panel in the last 2 minutes; Take recommended counts as `replied` |
+| `rule-approved` | an approve rule answered it |
+| `auto-form` | delayed auto-form cancelled its form |
+| `terminal` | it left while its workspace was the focused one |
+| `self` | it left while you were in another workspace |
+| `closed` | its terminal closed or its workspace was removed |
+| `state-changed` | the pane went straight on to another wait (such as `blocked` to `waiting`) |
+| `unknown` | nothing says: it is on a paired host and the panel did not answer it, its host went away, or finished turns stopped being counted |
+
+A press in the panel that acts on an agent, a file or the plugin, and has no jump or toggle line,
+writes `{ts, event: "action", name}`: the name only, never the pane, the text or the key. Names:
+`approve`, `deny`, `reply`, `take` (Take recommended), `answer` (an answer button, or a reply with
+`feed.enabled` off), `enter`, `button` (the grid), `arrow`, `snooze`, `unsnooze`, `pin`, `unpin`,
+`pane-jump` (a Working or Idle row), `refresh-preview`, `resume`, `dismiss-stalled`, `open-file`,
+`settings` (a write to config.json) and `update` (the Update and Reload buttons). A press that was
+refused is written too.
+
+The file rolls over to `jumps.jsonl.1` at 1 MB. About 300 waits and 270 jumps a day make 600 to 800
+lines, around 120 KB, so the two files together hold one to two weeks. `orca plugin logs` also gets a
 `jump: <source> <from> -> <to>` line and a `Jumped to <title> (<state>) via <source>` line, but keeps
 only about 200 lines.
 

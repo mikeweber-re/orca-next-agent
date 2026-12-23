@@ -11,14 +11,15 @@ longest for you. Press it again for the next one.
 - **Status bar counts.** How many agents need you, are working, or sit idle, and switches for auto jump
   and auto-form.
 - **Sidebar panel.** Everyone in line with their wait time and what they ask. Jump, answer, approve,
-  deny, snooze or pin from there.
+  deny, snooze or pin from there. Simple waits take one click on the row: Approve, or Take recommended
+  for a form with one recommended option per question.
 - **Auto jump** (off by default). After you answer one agent, it takes you to the next.
 - **Auto-form** (off by default). Answers a question form when every question has exactly one option
   marked Recommended. You choose which kinds of session it may answer.
 - **Approve and deny rules** (off by default). Your own rules refuse matching tool calls (Claude Code
   only) or press Yes for them.
-- **Notifications and stats.** A desktop notice when an agent has waited 10 minutes, and today's wait
-  times.
+- **Notifications and stats.** A desktop notice when an agent has waited 10 minutes, today's wait
+  times, and a 7-day table by session type.
 
 [plugin/README.md](plugin/README.md) covers every feature, setting and default.
 
