@@ -21,7 +21,9 @@ export type Action =
   | { readonly kind: 'arrow'; readonly key: ArrowKey }
   | { readonly kind: 'jump-line'; readonly key: string }
   | { readonly kind: 'jump-pane'; readonly key: string }
-  | { readonly kind: 'answer'; readonly key: string; readonly answer: TypedAnswer; readonly as?: PanelAnswerKind }
+  | { readonly kind: 'answer'; readonly key: string; readonly answer: TypedAnswer; readonly as?: PanelAnswerKind; readonly callId?: string }
+  /** Take recommended on a form's closed row; `callId`: the form it was shown for. */
+  | { readonly kind: 'take'; readonly key: string; readonly callId: string }
   | { readonly kind: 'reply'; readonly key: string; readonly text: string; readonly as?: 'replied' }
   | { readonly kind: 'hold'; readonly key: string; readonly action: HoldAction }
   | { readonly kind: 'refresh'; readonly key: string }
@@ -88,9 +90,11 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
     case 'jump-pane':
       return [noteOf((await request('panes.jump', { key: action.key })).message)]
     case 'answer': {
-      const { key, answer, as } = action
-      return [okNote(await request('queue.answer', { key, text: answer.text, enter: answer.enter, ...(as ? { as } : {}) }))]
+      const { key, answer, as, callId } = action
+      return [okNote(await request('queue.answer', { key, text: answer.text, enter: answer.enter, ...(as ? { as } : {}), ...(callId ? { callId } : {}) }))]
     }
+    case 'take':
+      return [okNote(await request('queue.take', { key: action.key, callId: action.callId }))]
     case 'reply': {
       const { key, text, as } = action
       if (text.trim() === '') return []

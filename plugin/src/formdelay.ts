@@ -23,6 +23,8 @@ export type PendingForm = {
   readonly phase: 'waiting' | 'cancelling'
   /** Set once a state change or `agent.tool.after` after the Esc showed the form closed. */
   readonly closedBy?: 'state' | 'tool-after'
+  /** Set when a person clicked Take recommended (src/rowanswer.ts); absent: auto-form's own. */
+  readonly by?: 'you'
 }
 
 export type PendingForms = ReadonlyMap<string, PendingForm>
@@ -41,7 +43,12 @@ export const MIKE_TEXT =
   'This is an auto form decision. We are recording it here. If you have any concerns or cautions about accepting this decision, the asking agent may reserve the right to wait for Mike.'
 export const NOT_MIKE_TEXT = "These picks are not Mike's yes and approve nothing that needs him."
 
-const shown = (text: string): string => text.replace(/\s+/g, ' ').trim()
+/** One line without control characters: these texts are typed into a terminal. */
+const shown = (text: string): string => text.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim()
+
+/** Each question with its pick, as the typed messages word them. */
+export const picksLine = (answers: readonly Chosen[]): string =>
+  answers.map((a, i) => `Q${i + 1}${a.header ? ` ${shown(a.header)}` : ''}: "${shown(a.question)}" -> ${shown(a.label)}.`).join(' ')
 
 /**
  * The one message typed after the Esc. One line on purpose: a raw newline typed into Claude Code's
@@ -50,7 +57,7 @@ const shown = (text: string): string => text.replace(/\s+/g, ' ').trim()
 export const cancelMessage = (answers: readonly Chosen[]): string =>
   [
     '[auto-form]',
-    `${answers.map((a, i) => `Q${i + 1}${a.header ? ` ${shown(a.header)}` : ''}: "${shown(a.question)}" -> ${shown(a.label)}.`).join(' ')}`,
+    picksLine(answers),
     MIKE_TEXT,
     NOT_MIKE_TEXT
   ].join(' ')

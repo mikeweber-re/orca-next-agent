@@ -11,6 +11,7 @@ import type { PanelEvent } from './events'
 import type { Feed, PanelAnswerKind } from './feed'
 import type { KeyHints } from './keys'
 import type { PaneLists } from './panes'
+import type { RowOffer } from './rowanswer'
 import type { PermissionRow } from './settings-schema'
 import type { UpdateState } from './update'
 
@@ -32,6 +33,8 @@ export type PanelRow = {
   readonly pending?: string
   /** The whole tool call, only when `pending` leaves some of it out (cut, or a multi-line command). */
   readonly pendingFull?: string
+  /** What the closed row may answer, and the call it answers (src/rowanswer.ts); absent: only Jump. This machine's panes only. */
+  readonly offer?: RowOffer
   /** Pinned to the front of the line. */
   readonly pinned?: true
   /**
@@ -150,9 +153,16 @@ declare module 'orca' {
      */
     'queue.answer': {
       /** `as`: sent by Approve, Deny or a reply (needs `feed.enabled` instead of `answers.enabled`); the Resolved list says so. */
-      input: { key: string; text: string; enter: boolean; as?: PanelAnswerKind }
+      /** `callId`: the call Approve was shown for (`PanelRow.offer`); nothing is typed when the pane no longer waits on it. */
+      input: { key: string; text: string; enter: boolean; as?: PanelAnswerKind; callId?: string }
       output: { ok: boolean; message: string }
     }
+    /**
+     * Take recommended: closes the form `callId` in this pane with Esc and types its recommended picks as
+     * one message. Types nothing when the pane no longer waits on that form. Answers once the Esc is
+     * sent; a failure after that shows as a notification.
+     */
+    'queue.take': { input: { key: string; callId: string }; output: { ok: boolean; message: string } }
     /** The feed: requests blocking on you, oldest first, and the resolved ones, newest first. */
     'feed.get': { output: Feed }
     /** Reads this pane's terminal again for its preview; the new text arrives with `queue.changed`. */

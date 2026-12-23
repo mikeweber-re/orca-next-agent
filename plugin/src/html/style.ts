@@ -196,6 +196,33 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-jump:hover { border-color: var(--na-line-strong); color: var(--na-text); background: var(--na-raise); }
 .na-jump--next { background: var(--na-accent); border-color: var(--na-accent); color: var(--na-on-accent); font-weight: 600; }
 .na-jump--next:hover { background: var(--na-accent-soft); color: var(--na-on-accent); }
+/* The closed row's answer button, one more column before Jump. What a narrow sidebar hides, and the
+   column counts, keep Jump exactly where it is on a row without the button. */
+.na-rowans { border: 1px solid var(--na-line-strong); background: transparent; border-radius: var(--na-radius); padding: 1px 7px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.na-rowans:hover { background: var(--na-raise); color: var(--na-text); }
+.na-rowans-short { display: none; }
+.na-row.has-answer { grid-template-columns: 7px minmax(0, 1fr) repeat(5, auto); }
+.na-row.has-stats.has-answer { grid-template-columns: 7px minmax(0, 1fr) repeat(6, auto); }
+@media (min-width: 401px) and (max-width: 520px) {
+  .na-row.has-stats.has-answer .na-state, .has-stats .na-rowans-long { display: none; }
+  .has-stats .na-rowans-short { display: inline; }
+  .na-row.has-stats.has-answer { grid-template-columns: 7px minmax(0, 1fr) repeat(5, auto); }
+}
+@media (max-width: 400px) {
+  .na-rowans { padding: 1px 5px; }
+  .na-rowans-long { display: none; }
+  .na-rowans-short { display: inline; }
+  .na-row.has-answer .na-state { display: none; }
+  .na-row.has-answer:not(.has-stats) { grid-template-columns: 7px minmax(0, 1fr) repeat(4, auto); }
+}
+@media (max-width: 340px) {
+  .na-row.has-stats.has-answer .na-stats { display: none; }
+  .na-row.has-stats.has-answer { grid-template-columns: 7px minmax(0, 1fr) repeat(5, auto); }
+}
+@media (max-width: 230px) {
+  .na-row.has-answer .na-age { display: none; }
+  .na-row.has-answer, .na-row.has-stats.has-answer, .na-row.has-answer:not(.has-stats) { grid-template-columns: 7px minmax(0, 1fr) repeat(4, auto); }
+}
 .na-chev, .na-icon-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
   border: 0; border-radius: 4px; background: transparent; color: var(--na-muted);
@@ -212,6 +239,8 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 }
 .na-sub-place { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .na-sub-call { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--na-mono); font-size: 10.5px; }
+
+.na-sub-pick { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; color: var(--na-text); }
 
 /* Hover card: closed rows only; opens upward near the frame's bottom. */
 .na-card {

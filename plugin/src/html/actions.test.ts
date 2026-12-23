@@ -50,6 +50,16 @@ test('answers and replies type into the pane; Approve and replies say how; an em
   assert.deepEqual(before({ kind: 'next' }), [])
 })
 
+test('Approve names its call; Take recommended asks queue.take; a refusal shows', async () => {
+  const { bridge, calls } = fake({ 'queue.answer': { ok: true, message: 'Sent' }, 'queue.take': { ok: false, message: 'it no longer waits' } })
+  await runAction({ kind: 'answer', key: 'a', answer: { text: '1', enter: false }, as: 'approved', callId: 'c1' }, bridge)
+  assert.deepEqual(await runAction({ kind: 'take', key: 'a', callId: 'c2' }, bridge), [{ type: 'note', note: 'it no longer waits' }])
+  assert.deepEqual(calls, [
+    ['queue.answer', { key: 'a', text: '1', enter: false, as: 'approved', callId: 'c1' }],
+    ['queue.take', { key: 'a', callId: 'c2' }]
+  ])
+})
+
 test('holds, refresh, resume and dismiss reach the worker', async () => {
   const stalled = [{ key: 's', title: 'x', lostAt: 0, resumable: true }]
   const { bridge, calls } = fake({

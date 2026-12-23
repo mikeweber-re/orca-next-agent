@@ -86,6 +86,8 @@ export type PanelActionName =
   | 'approve'
   | 'deny'
   | 'reply'
+  /** Take recommended on a form's row. */
+  | 'take'
   /** An answer button. */
   | 'answer'
   | 'enter'

@@ -5,6 +5,8 @@ import type { AnswerButton, Config, GroupBy, PanelLayout, TypedAnswer } from '..
 import { GROUP_BY } from '../config'
 import { kindOf, RESOLUTION_LABEL, type FeedItem, type PanelAnswerKind, type ResolvedItem } from '../feed'
 import type { AutoApprovedRow, HostRow, PanelRow } from '../protocol'
+import { FORM_TOOL } from '../rowanswer'
+import type { Action } from './actions'
 
 /** "40s", "4m", "2h", "3d". */
 export const ago = (ms: number): string => {
@@ -85,7 +87,6 @@ export const isLate = (row: Pick<PanelRow, 'since'>, config: Config, now: number
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-const FORM_TOOL = 'AskUserQuestion'
 const QUESTION = /"question"\s*:\s*"((?:[^"\\]|\\.)*)/
 
 /** A JSON string body, unescaped; a cut-off escape at the end is dropped. */
@@ -148,6 +149,8 @@ export type AnswerChoice = {
   readonly answer: TypedAnswer
   /** Approve, Deny: the Resolved list says how it ended. */
   readonly as?: PanelAnswerKind
+  /** The call it answers, when the worker named it: the press is refused once the pane waits on something else. */
+  readonly callId?: string
   readonly tone: 'approve' | 'deny' | 'plain'
   readonly tooltip: string
 }
@@ -178,11 +181,56 @@ export const answerChoices = (row: PanelRow, config: Config, item: FeedItem | un
   }))
   return approval
     ? [
-        { id: 'approve', label: 'Approve', answer: feed.approveAnswer, as: 'approved', tone: 'approve', tooltip: `Approve: type into ${row.title}` },
+        { id: 'approve', label: 'Approve', answer: feed.approveAnswer, as: 'approved', ...(row.offer?.kind === 'approve' ? { callId: row.offer.callId } : {}), tone: 'approve', tooltip: `Approve: type into ${row.title}` },
         { id: 'deny', label: 'Deny', answer: feed.denyAnswer, as: 'denied', tone: 'deny', tooltip: `Deny: type into ${row.title}` },
         ...typed
       ]
     : typed
+}
+
+/** What pressing an answer button asks the worker. */
+export const answerAction = (key: string, { answer, as, callId }: AnswerChoice): Action => ({
+  kind: 'answer',
+  key,
+  answer,
+  ...(as ? { as } : {}),
+  ...(callId ? { callId } : {})
+})
+
+/** An option's label without its "(Recommended)" mark. */
+const pickText = (label: string): string => oneLine(label.replace(/[([]?\b(recommended\b|rec\.)[)\]]?/i, '').replace(/^[\s:,-]+/, '')) || oneLine(label)
+
+/** The one answer button on a closed row, in line before Jump. */
+export type RowAnswer = {
+  readonly tone: 'approve' | 'take'
+  readonly label: string
+  /** The label in a narrow sidebar. */
+  readonly short: string
+  readonly tooltip: string
+  /** What it picks, for the muted line; Take recommended only. */
+  readonly picks?: string
+  readonly action: Action
+}
+
+/** Approve (the card's own) or Take recommended; null: the row keeps only Jump. */
+export const rowAnswer = (row: PanelRow, config: Config, item: FeedItem | undefined): RowAnswer | null => {
+  const { offer } = row
+  if (!offer) return null
+  if (offer.kind === 'take') {
+    const lines = offer.picks.map((p) => `${oneLine(p.question || p.header)} → ${pickText(p.label)}`)
+    return {
+      tone: 'take',
+      label: 'Take recommended',
+      short: 'Take rec.',
+      tooltip: ['Take recommended: closes the form and types these picks', ...lines].join('\n'),
+      picks: offer.picks.map((p) => pickText(p.label)).join(', '),
+      action: { kind: 'take', key: row.key, callId: offer.callId }
+    }
+  }
+  const approve = answerChoices(row, config, item).find((choice) => choice.as === 'approved')
+  return approve
+    ? { tone: 'approve', label: 'Approve', short: 'Approve', tooltip: `Approve: ${row.pendingFull ?? row.pending ?? row.title}`, action: answerAction(row.key, approve) }
+    : null
 }
 
 /** The reply box shows for panes that can be answered, with answers and replies on. */

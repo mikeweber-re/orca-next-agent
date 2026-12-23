@@ -141,6 +141,47 @@ test('a closed form card shows the first question on its line, never the raw JSO
   assert.equal(textOf(one(item(tree, 't_a').children, hasClass('na-sub'))), 'Bash `git push`')
 })
 
+const picks = [{ header: 'Model', question: 'Which model?', label: 'Opus (Recommended)' }, { header: 'Size', question: 'Which size?', label: 'Small (Recommended)' }]
+const offers: PanelRow[] = [
+  { ...(rows[0] as PanelRow), offer: { kind: 'approve', callId: 'c1' } },
+  { ...(rows[1] as PanelRow), offer: { kind: 'take', callId: 'c2', picks } },
+  rows[2] as PanelRow
+]
+const offerLine: Msg = { type: 'line', line: { rows: offers, snoozed: [] } }
+
+test('closed row with an offer: one button just before Jump; Approve asks what the open card asks', () => {
+  const { tree, acts } = draw([offerLine])
+  const row = rowEl(tree, 't_a')
+  const classes = row.children.filter((c): c is El => typeof c !== 'string').map((c) => String(c.props.class).split(' ')[0])
+  assert.deepEqual(classes, ['na-dot', 'na-title', 'na-state', 'na-age', 'na-rowans', 'na-jump', 'na-chev'])
+  assert.ok(hasClass('has-answer')(row))
+  const approve = one(row.children, hasClass('na-rowans'))
+  assert.equal(approve.props.title, 'Approve: Bash `git push`')
+  assert.equal(press(approve).stopped, true)
+  assert.ok(!textOf(row).includes('Deny'))
+  const open = draw([offerLine, { type: 'toggle-card', key: 't_a' }])
+  assert.equal(findAll(rowEl(open.tree, 't_a').children, hasClass('na-rowans')).length, 0)
+  press(one(one(open.tree, hasClass('na-body')), (el) => el.tag === 'button' && textOf(el) === 'Approve'))
+  assert.deepEqual(acts, [{ kind: 'answer', key: 't_a', answer: { text: '1', enter: false }, as: 'approved', callId: 'c1' }])
+  assert.deepEqual(open.acts, acts)
+})
+
+test('closed form row: Take recommended names each pick in its tooltip and on the muted line before the press', () => {
+  const { tree, acts } = draw([offerLine])
+  const take = one(rowEl(tree, 't_b').children, hasClass('na-rowans'))
+  assert.equal(take.props['aria-label'], 'Take recommended: lead')
+  assert.equal(take.props.title, 'Take recommended: closes the form and types these picks\nWhich model? → Opus\nWhich size? → Small')
+  assert.equal(textOf(one(item(tree, 't_b').children, hasClass('na-sub-pick'))), '→ Opus, Small')
+  press(take)
+  assert.deepEqual(acts, [{ kind: 'take', key: 't_b', callId: 'c2' }])
+})
+
+test('closed row without an offer keeps only Jump, whatever its state; feed off hides Approve', () => {
+  assert.equal(findAll(draw([]).tree, hasClass('na-rowans')).length, 0)
+  const off = draw([offerLine, withConfig((c) => ({ ...c, feed: { ...c.feed, enabled: false } }))]).tree
+  assert.equal(findAll(rowEl(off, 't_a').children, hasClass('na-rowans')).length, 0)
+})
+
 test('grouped by workspace: one-line headers with the count; the row leaves out the place; flat shows the place', () => {
   const grouped = draw([])
   const heads = findAll(grouped.tree, hasClass('na-group'))
