@@ -5,7 +5,11 @@ Newest first. From 0.9.21 the version is `BUILD` in `plugin/src/build.ts`; befor
 
 ## 0.9.32 (2026-12-23)
 
-Orca asks for approval again, because a command and settings were removed.
+The manifest version is now 0.9.32, so Orca asks for approval again: a command and two Orca settings
+were removed.
+
+Going back to 0.9.31: it cannot read days stored in the new stats format, so the wait-time stats for
+those days start over.
 
 ### Added
 
@@ -14,17 +18,25 @@ Orca asks for approval again, because a command and settings were removed.
   default.
 - The auto-form dry run (`autoForm.dryRun`) also works with auto-form off. It checks and logs every form
   and answers none, so you can see what auto-form would do before you turn it on.
-<!-- Stream D (answer from the row) and stream B (usage log, weekly wait report): add here. -->
+- Answer from the closed row: Approve on a permission request, and Take recommended on a Claude Code form
+  where every question has one recommended option. Both answer only the call the row shows.
+- "Last 7 days by type" in the panel's More section: waits, median, 90% and the share within 1 minute, per
+  session type.
+- The jump log (`jumps.jsonl`) also records how long each jump's agent had waited, how each wait ended,
+  and each panel action by name only.
 
 ### Changed
 
 - Auto jump passes over an agent that started waiting under 5 seconds ago while an older one is in line.
   When everyone is that new, it waits until the first has waited 5 seconds.
-<!-- Stream B (stats cap): add here. -->
+- Wait-time stats are stored as totals per day, not as a list of at most 500 waits, so a busy day counts
+  every wait. Days stored by older builds still read.
 
 ### Fixed
 
 - Turning the dry run on now also stops a form that auto-form was already waiting to answer.
+- Panel answers (Approve, Deny, answer buttons and replies) reach agents in any workspace, not only the
+  focused one.
 
 ### Removed
 
