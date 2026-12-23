@@ -33,6 +33,7 @@ const JUMP_SOURCE_TEXT: Readonly<Record<JumpSource, string>> = {
   palette: 'palette or status bar',
   'panel-next': 'panel Jump to next',
   'panel-jump': "a card's Jump",
+  'panel-back': 'panel Back',
   auto: 'auto jump',
   idle: 'idle pickup'
 }
@@ -61,9 +62,10 @@ export const fromJumpLog = (record: LogRecord): EventDraft | null => {
       auto: record.source === 'auto-off'
     }
   }
-  if (record.event !== 'jump') return null
+  if (record.event === 'duplicate') return null
   const title = record.title ?? record.to ?? 'an agent'
   const key = record.to !== null ? { key: record.to } : {}
+  if (record.event === 'back') return { ts: record.ts, kind: 'jump', text: `Back to ${title} (${JUMP_SOURCE_TEXT[record.source]})`, auto: false, ...key }
   if (record.source === 'auto') return { ts: record.ts, kind: 'auto-jump', text: `Auto jump to ${title}`, auto: true, ...key }
   if (record.source === 'idle') return { ts: record.ts, kind: 'idle-jump', text: `Idle pickup: ${title}`, auto: true, ...key }
   return { ts: record.ts, kind: 'jump', text: `Jumped to ${title} (${JUMP_SOURCE_TEXT[record.source]})`, auto: false, ...key }

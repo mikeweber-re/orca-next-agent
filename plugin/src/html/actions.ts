@@ -11,6 +11,8 @@ import type { Msg } from './state'
 
 export type Action =
   | { readonly kind: 'next' }
+  /** Back to the pane the last jump left. */
+  | { readonly kind: 'back' }
   /** Enter in the pane the last jump opened. */
   | { readonly kind: 'enter' }
   /** A grid button: `panel.buttons[index]`, typed into the focused pane; `label` guards a press that raced an edit. */
@@ -55,7 +57,7 @@ export const before = (action: Action): readonly Msg[] =>
       : []
 
 /** Jumps and resumes that worked say so; anything else is a problem worth showing. */
-const WORKED = /^(Jumped to|Resumed) /
+const WORKED = /^(Jumped to|Back to|Resumed) /
 
 const noteOf = (message: string): Msg => ({ type: 'note', note: WORKED.test(message) ? null : message })
 
@@ -73,6 +75,8 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
   switch (action.kind) {
     case 'next':
       return [noteOf((await request('queue.next')).message)]
+    case 'back':
+      return [noteOf((await request('back.go')).message)]
     case 'enter':
       return [okNote(await request('enter.send'))]
     case 'button':

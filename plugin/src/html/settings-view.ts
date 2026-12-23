@@ -325,6 +325,7 @@ export const FieldRow = (field: SchemaField, ctx: SettingsCtx): VNode => {
 
 const KEY_ROWS: readonly (readonly [keyof KeyHints, string])[] = [
   ['next', 'Jump to next'],
+  ['back', 'Jump back'],
   ['toggleAuto', 'Auto jump'],
   ['toggleAutoForm', 'Auto-form']
 ]

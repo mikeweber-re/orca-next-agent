@@ -91,6 +91,18 @@ p { margin: 0; }
 }
 .na-enter:hover:not(:disabled) { background: color-mix(in srgb, var(--na-accent) 14%, transparent); }
 .na-enter:disabled { border-color: var(--na-line); color: var(--na-muted); }
+/* Back: a slim row over the big buttons. The pane's name shrinks last; its workspace and key give way first. */
+.na-back {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 28px; padding: 0 8px; text-align: left; color: var(--na-text);
+  background: var(--na-surface); border: 1px solid var(--na-line); border-radius: var(--na-radius);
+}
+.na-back:hover { border-color: var(--na-accent); }
+.na-back .na-icon { flex: none; width: 14px; height: 14px; color: var(--na-accent); }
+.na-back-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.na-back-place { flex: 0 1000 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--na-muted); }
+.na-back .na-kbd { flex: none; font-size: 10px; color: var(--na-muted); }
+.na-back-label + .na-kbd { margin-left: auto; }
+@media (max-width: 300px) { .na-back .na-kbd { display: none; } }
 @media (max-width: 250px) { .na-bar-controls .na-badge { display: none; } }
 
 .na-note {

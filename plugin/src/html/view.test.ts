@@ -561,3 +561,16 @@ test('context and cache show on rows that have figures, in the hover card, and c
   assert.equal(textOf(one(failing.tree, hasClass('na-stats-problem'))), 'Context and cache: exit 1: boom; figures are 2m old')
   assert.equal(textOf(chip(failing.tree, 't_a')), '67% 42m')
 })
+
+test('Back row: only once a jump left a pane; names it, its workspace and the key, and goes back on a press', () => {
+  assert.equal(findAll(draw([]).tree, hasClass('na-back')).length, 0)
+  const back: Msg = { type: 'back', back: { title: 'checkout', workspace: 'Payments' } }
+  const { tree, acts } = draw([{ type: 'keys', keys: keyHints('mac') }, back])
+  const row = one(tree, hasClass('na-back'))
+  assert.equal(textOf(row), 'Back to checkout Payments ⇧⌘Y')
+  assert.equal(row.props.title, 'Back to checkout (Cmd+Shift+Y)')
+  press(row)
+  assert.deepEqual(acts, [{ kind: 'back' }])
+  assert.equal(textOf(one(draw([back]).tree, hasClass('na-back'))), 'Back to checkout Payments')
+  assert.equal(findAll(draw([back, { type: 'back', back: null }]).tree, hasClass('na-back')).length, 0)
+})

@@ -38,6 +38,10 @@ test('next-key has the Cmd key for macOS and a literal Ctrl key for every platfo
   assert.deepEqual(keysFor('next-key').sort(), ['Cmd+Shift+U', 'Ctrl+Shift+U'])
 })
 
+test('back-key: Cmd+Shift+Y on macOS; Ctrl+Shift+K, since Orca opens Plugins with Ctrl+Shift+Y off macOS', () => {
+  assert.deepEqual(keysFor('back-key').sort(), ['Cmd+Shift+Y', 'Ctrl+Shift+K'])
+})
+
 test('toggle-auto-key has the Cmd key for macOS and a literal Ctrl key for every platform', () => {
   assert.deepEqual(keysFor('toggle-auto-key').sort(), ['Cmd+Shift+Alt+U', 'Ctrl+Shift+Alt+U'])
 })
@@ -45,8 +49,9 @@ test('toggle-auto-key has the Cmd key for macOS and a literal Ctrl key for every
 test('the palette commands carry no key, so the shortcuts setting never blocks them', () => {
   assert.deepEqual(keysFor('next'), [])
   assert.deepEqual(keysFor('toggle-auto'), [])
+  assert.deepEqual(keysFor('back'), [])
   const ids = manifest.contributes.commands.map((c) => c.id)
-  assert.deepEqual(ids, ['next', 'toggle-auto', 'next-key', 'toggle-auto-key', 'toggle-auto-form', 'toggle-auto-form-key', 'pause-all', 'show-working', 'show-idle'])
+  assert.deepEqual(ids, ['next', 'toggle-auto', 'next-key', 'back', 'back-key', 'toggle-auto-key', 'toggle-auto-form', 'toggle-auto-form-key', 'pause-all', 'show-working', 'show-idle'])
   assert.deepEqual(keysFor('pause-all'), [])
   assert.deepEqual([...keysFor('show-working'), ...keysFor('show-idle')], [])
   assert.deepEqual(keysFor('toggle-auto-form'), [])

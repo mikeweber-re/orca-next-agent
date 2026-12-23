@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 
-import { keyHints, keyName, keyPlatform, orcaPlatform, parseKeyOverrides, stripJsonc, withKey } from './keys'
+import { keyHints, keyName, keyPlatform, orcaPlatform, parseKeyOverrides, shortKey, stripJsonc, withKey } from './keys'
 
 test('only darwin is a Mac', () => {
   assert.equal(keyPlatform('darwin'), 'mac')
@@ -9,9 +9,9 @@ test('only darwin is a Mac', () => {
 })
 
 test('macOS names the Cmd keys, Linux and Windows the Ctrl keys', () => {
-  assert.deepEqual(keyHints(keyPlatform('darwin')), { next: 'Cmd+Shift+U', toggleAuto: 'Cmd+Shift+Alt+U', toggleAutoForm: 'Cmd+Shift+Alt+F' })
-  assert.deepEqual(keyHints(keyPlatform('linux')), { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' })
-  assert.deepEqual(keyHints(keyPlatform('win32')), { next: 'Ctrl+Shift+U', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' })
+  assert.deepEqual(keyHints(keyPlatform('darwin')), { next: 'Cmd+Shift+U', back: 'Cmd+Shift+Y', toggleAuto: 'Cmd+Shift+Alt+U', toggleAutoForm: 'Cmd+Shift+Alt+F' })
+  assert.deepEqual(keyHints(keyPlatform('linux')), { next: 'Ctrl+Shift+U', back: 'Ctrl+Shift+K', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' })
+  assert.deepEqual(keyHints(keyPlatform('win32')), { next: 'Ctrl+Shift+U', back: 'Ctrl+Shift+K', toggleAuto: 'Ctrl+Shift+Alt+U', toggleAutoForm: 'Ctrl+Shift+Alt+F' })
 })
 
 test('withKey adds the key in brackets, or leaves the label alone when there is none', () => {
@@ -22,8 +22,8 @@ test('withKey adds the key in brackets, or leaves the label alone when there is 
 
 test('a key set in Orca wins, Mod named per platform; an empty list means no key', () => {
   const overrides = { 'next-key': ['Mod+Alt+J', 'Ctrl+J'], 'toggle-auto-key': [] }
-  assert.deepEqual(keyHints('mac', overrides), { next: 'Cmd+Alt+J', toggleAuto: null, toggleAutoForm: 'Cmd+Shift+Alt+F' })
-  assert.deepEqual(keyHints('other', overrides), { next: 'Ctrl+Alt+J', toggleAuto: null, toggleAutoForm: 'Ctrl+Shift+Alt+F' })
+  assert.deepEqual(keyHints('mac', overrides), { next: 'Cmd+Alt+J', back: 'Cmd+Shift+Y', toggleAuto: null, toggleAutoForm: 'Cmd+Shift+Alt+F' })
+  assert.deepEqual(keyHints('other', overrides), { next: 'Ctrl+Alt+J', back: 'Ctrl+Shift+K', toggleAuto: null, toggleAutoForm: 'Ctrl+Shift+Alt+F' })
   assert.equal(keyName('mod+K', 'mac'), 'Cmd+K')
 })
 
@@ -70,4 +70,10 @@ test('parseKeyOverrides: no file, bad JSON, and two installs that disagree keep 
   const parsed = parseKeyOverrides(two, 'darwin')
   assert.deepEqual(parsed.overrides, { 'toggle-auto-key': ['Mod+3'] })
   assert.match(String(parsed.problem), /next-key/)
+})
+
+test('shortKey: Mac keys in signs, others as they are', () => {
+  assert.equal(shortKey('Cmd+Shift+Y'), '⇧⌘Y')
+  assert.equal(shortKey('Cmd+Alt+J'), '⌥⌘J')
+  assert.equal(shortKey('Ctrl+Shift+K'), 'Ctrl+Shift+K')
 })

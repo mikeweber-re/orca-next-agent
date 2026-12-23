@@ -57,6 +57,7 @@ import { nodeOrcaCli, nodeOrcaLayouts, orcaBin, type OrcaCli, type OrcaLayouts, 
 import { judge, nodeUpdater, PENDING_KEY, UPDATE_CHECK_MS, UPDATE_FIRST_MS, updateNotice, type Updater, type UpdateState } from './update'
 import { isArrowKey, pressPayload } from './buttons'
 import { keyBytes } from './keybytes'
+import { backState, leave, stepBack, type BackEntry, type BackState } from './back'
 import { activePane, allTerminals, enterFromGate, gateState, type ButtonTarget, type FocusTarget } from './focus'
 import { nodeFileLinker, noFileLinker, type FileLinker } from './filelink'
 import { NO_AGENT_STATS, parseStatsText, toByKey, type AgentStatsPayload } from './agentstats'
@@ -71,6 +72,8 @@ export const AUTO_FORM_LOG_KEY = 'auto-form-log'
 const FOCUS_POLL_MS = 1_500
 /** A second focus read this long after a jump, for when Orca draws the pane late. */
 const FOCUS_SETTLE_MS = 400
+/** How long a jump waits to learn which pane you are in, so Back can return to it; past it, the last read counts. */
+const ORIGIN_WAIT_MS = 400
 /**
  * A local jump reveals its pane once more this long after the first reveal (susan#T934): waking a card can
  * make Orca restore a tab the office closed, about 100 to 250 ms after the jump, and that tab lands in front.
@@ -298,6 +301,13 @@ export const makeWorker = (deps: Deps): Worker => {
     let lastKey: string | null = null
     /** The pane the most recent jump opened, from any source: the panel's Enter button presses Enter there. */
     let lastTarget: JumpTarget | null = null
+    /** The panes jumps took you away from, oldest first: what Back returns to (src/back.ts). */
+    let trail: readonly BackEntry[] = []
+    /** The pane the plugin itself last moved to, for when Orca can't say which pane has focus (a paired host's). */
+    let placed: BackEntry | null = null
+    let lastBack: LastPress | null = null
+    /** The Back row's state as last posted to the panels. */
+    let postedBack = 'null'
     /** The Enter button's state as last posted to the panels. */
     let postedEnter = ''
     let hosts: ReadonlyMap<string, HostPoll> = new Map()
@@ -718,6 +728,46 @@ export const makeWorker = (deps: Deps): Worker => {
     const gateNow = (): ButtonTarget => {
       const { focus, why } = focusNow()
       return gateState(lastTarget, terminalLive, focus, why)
+    }
+
+    /** The focused pane, while the last read worked and it is in the focused workspace; else null. */
+    const currentPane = (): FocusTarget | null =>
+      loggedFocusFail === null && focusTarget && focusContext?.terminals.some((t) => t.id === focusTarget?.terminalId) ? focusTarget : null
+
+    const backNow = (): BackState => backState(trail, currentPane()?.terminalId ?? null)
+
+    /** Posts the Back row to open panels when it changed. */
+    const postBack = (): void => {
+      if (!config.panel.enabled) return
+      const state = backNow()
+      const sent = JSON.stringify(state)
+      if (sent === postedBack) return
+      postedBack = sent
+      orca.panels.post('back.changed', state)
+    }
+
+    /** Reads focus, waiting `ORIGIN_WAIT_MS` at most. */
+    const readFocusBriefly = async (): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([readFocus(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ORIGIN_WAIT_MS)))])
+      clearTimeout(timer)
+    }
+
+    /**
+     * Notes the pane you are in before a jump to `to` moves Orca, whatever runs in it. When Orca can't
+     * say (a paired host's pane, or its CLI failed), the pane the last jump opened stands in.
+     */
+    const noteOrigin = async (to: BackEntry): Promise<void> => {
+      await readFocusBriefly()
+      const here = currentPane()
+      const from: BackEntry | null = here
+        ? { key: here.terminalId, title: here.title, workspace: here.workspace, workspaceId: focusContext?.workspaceId ?? null, remote: null }
+        : placed && (placed.remote || loggedFocusFail !== null)
+          ? placed
+          : null
+      trail = leave(trail, from, to.key)
+      placed = to
+      postBack()
     }
 
     /** Whether the focused pane is worth reading: a jump opened a local terminal the gate can compare. */
@@ -1367,6 +1417,13 @@ export const makeWorker = (deps: Deps): Worker => {
       // Let go of the old pane before the await: an auto jump already reading the line checks `armed` and must see it moved (T236).
       armed = null
       armed = (await readAutoNext(orca)) && !pausedOn ? arm(target, key, lastJumpAt) : null
+      await noteOrigin({
+        key: target.remote ? key : (target.terminalId ?? key),
+        title: target.title ?? target.paneKey,
+        workspace: '',
+        workspaceId: target.workspaceId ?? null,
+        remote: target.remote ?? null
+      })
       const message = await jump(target, seq)
       orca.log(`${message} via ${source}`)
       afterJump()
@@ -1541,6 +1598,8 @@ export const makeWorker = (deps: Deps): Worker => {
       setQueue(dropWorkspace(queue, workspaceId))
       states = new Map([...states].filter(([, s]) => s.workspaceId !== workspaceId))
       if (fallbackTerminal?.workspaceId === workspaceId) fallbackTerminal = null
+      trail = trail.filter((entry) => entry.workspaceId === null || (entry.workspaceId !== workspaceId && entry.workspaceId !== workspaceListId))
+      postBack()
       if (armed?.workspaceId === (workspaceListId ?? workspaceId)) disarm('its workspace was removed')
       await refreshNames()
       await refreshStatusBar()
@@ -1594,6 +1653,70 @@ export const makeWorker = (deps: Deps): Worker => {
       const target = pickNext(line(), lastKey, holds.pinned, priorityOf)
       if (!target) return 'No agent needs you right now'
       return jumpTo(target, source)
+    }
+
+    /** Moves Orca to a pane Back remembers: 'front', 'near' (its tab may not be in front), or null when it is gone or out of reach. */
+    const returnTo = async (entry: BackEntry): Promise<'front' | 'near' | null> => {
+      const revealed = entry.remote ? await deps.remote.reveal(entry.remote) : await deps.revealTab(entry.key)
+      orca.log(`back: activate tab ${entry.key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
+      if (revealed.ok) return 'front'
+      if (entry.remote || !entry.workspaceId) return null
+      const workspaceId = listIds.get(entry.workspaceId) ?? entry.workspaceId
+      try {
+        // Checked first, so a closed pane does not open its workspace.
+        const { terminals } = await orca.host.call('terminal.list', { workspaceId })
+        if (!terminals.some((t) => t.id === entry.key)) return null
+      } catch (error) {
+        orca.log(`back: terminal.list ${workspaceId} failed (${errorText(error)})`)
+        return null
+      }
+      const opened = await openWorkspace(workspaceId)
+      return (await focusPane(entry.key)) || opened ? 'near' : null
+    }
+
+    /**
+     * Returns to the pane the last jump left; again steps back through earlier ones, past any that
+     * closed. Only moves focus: nothing is typed. Lets go of auto jump, so nothing pulls you away again.
+     */
+    const runBack = async (source: JumpSource): Promise<string> => {
+      const pressedAt = deps.now()
+      if (isDuplicatePress(lastBack, pressedAt, deps.duplicatePressMs ?? config.jump.duplicatePressMs)) {
+        orca.log(`back: duplicate press ignored (${source})`)
+        return 'Back to the pane you just asked for'
+      }
+      lastBack = { at: pressedAt, source }
+      const seq = ++jumpSeq
+      cancelReReveal?.()
+      cancelReReveal = null
+      disarm('you went back')
+      stopIdleChecks()
+      lastJumpAt = pressedAt
+      await readFocusBriefly()
+      const current = currentPane()?.terminalId ?? null
+      for (let step = stepBack(trail, current); step; step = stepBack(trail, current)) {
+        const { entry, rest } = step
+        trail = rest
+        const moved = await returnTo(entry)
+        if (seq !== jumpSeq) return `A newer jump came before ${entry.title}`
+        if (moved === null) {
+          orca.log(`back: skipped ${entry.title}; its pane is gone or out of reach`)
+          continue
+        }
+        writeJump({ ts: pressedAt, source, event: 'back', from: lastKey, to: entry.key, title: entry.title, queue: line().size })
+        lastKey = entry.key
+        placed = entry
+        lastTarget = { terminalId: entry.remote ? null : entry.key, title: entry.title, remote: entry.remote !== null }
+        // Orca reports no agent status for a plain terminal, so Enter needs it named here.
+        if (!entry.remote && !terminalLive(entry.key) && entry.workspaceId) fallbackTerminal = { terminalId: entry.key, workspaceId: entry.workspaceId }
+        postEnter()
+        postBack()
+        afterJump()
+        const message = moved === 'front' ? `Back to ${entry.title}` : `Moved toward ${entry.title}; its tab may not be in front`
+        orca.log(`${message} via ${source}`)
+        return message
+      }
+      postBack()
+      return 'Nothing to go back to'
     }
 
     const hold = (key: string, action: HoldAction): { ok: boolean; message: string } => {
@@ -1856,6 +1979,12 @@ export const makeWorker = (deps: Deps): Worker => {
       }
     })
     orca.panels.handle('queue.next', async () => ({ message: await runNext('panel-next') }))
+    orca.panels.handle('back.get', () => {
+      const state = backNow()
+      postedBack = JSON.stringify(state)
+      return state
+    })
+    orca.panels.handle('back.go', async () => ({ message: await runBack('panel-back') }))
     orca.panels.handle('queue.jump', async ({ key }) => {
       await prepareQueue()
       const target = queue.get(key)
@@ -1908,6 +2037,7 @@ export const makeWorker = (deps: Deps): Worker => {
       addEvent(fromPaneJump(deps.now(), title, key))
       lastTarget = { terminalId: null, title, remote: true }
       postEnter()
+      await noteOrigin({ key, title, workspace: '', workspaceId: null, remote: pane.remote })
       const revealed = await deps.remote.reveal(pane.remote)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
       afterJump()
@@ -1932,6 +2062,7 @@ export const makeWorker = (deps: Deps): Worker => {
       addEvent(fromPaneJump(deps.now(), label, key))
       lastTarget = { terminalId: key, title: label, remote: false }
       postEnter()
+      await noteOrigin({ key, title: label, workspace: '', workspaceId: pane.workspaceId, remote: null })
       const revealed = await deps.revealTab(key)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
       afterJump()
@@ -2358,6 +2489,7 @@ export const makeWorker = (deps: Deps): Worker => {
         focusReading = null
         postButtons()
         postEnter()
+        postBack()
       }))
 
     orca.panels.handle('buttons.get', async () => {
@@ -2644,6 +2776,8 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.commands.register('toggle-auto-form', () => runToggleAutoForm('palette'))
     orca.commands.register('toggle-auto', () => runToggleAuto('palette'))
     orca.commands.register('next-key', keyOnly('next-key', () => runNext('key')))
+    orca.commands.register('back', () => runBack('palette'))
+    orca.commands.register('back-key', keyOnly('back-key', () => runBack('key')))
     orca.commands.register('toggle-auto-key', keyOnly('toggle-auto-key', () => runToggleAuto('key')))
     orca.commands.register('toggle-auto-form-key', keyOnly('toggle-auto-form-key', () => runToggleAutoForm('key')))
 

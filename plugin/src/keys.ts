@@ -7,13 +7,15 @@
 export type KeyPlatform = 'mac' | 'other'
 
 /** The commands that carry a key, as the manifest names them. */
-export const KEY_COMMANDS = ['next-key', 'toggle-auto-key', 'toggle-auto-form-key'] as const
+export const KEY_COMMANDS = ['next-key', 'back-key', 'toggle-auto-key', 'toggle-auto-form-key'] as const
 export type KeyCommand = (typeof KEY_COMMANDS)[number]
 
 /** What each shortcut is called on this machine; null when it has no key (cleared in Orca). */
 export type KeyHints = {
   /** The `next-key` command. */
   readonly next: string | null
+  /** The `back-key` command. */
+  readonly back: string | null
   /** The `toggle-auto-key` command. */
   readonly toggleAuto: string | null
   /** The `toggle-auto-form-key` command. */
@@ -25,8 +27,8 @@ export const keyPlatform = (platform: string): KeyPlatform => (platform === 'dar
 
 /** The manifest's default keys, as the hints name them per platform. `manifest.test.ts` checks they match. */
 export const DEFAULT_KEYS: Readonly<Record<KeyPlatform, Readonly<Record<KeyCommand, string>>>> = {
-  mac: { 'next-key': 'Cmd+Shift+U', 'toggle-auto-key': 'Cmd+Shift+Alt+U', 'toggle-auto-form-key': 'Cmd+Shift+Alt+F' },
-  other: { 'next-key': 'Ctrl+Shift+U', 'toggle-auto-key': 'Ctrl+Shift+Alt+U', 'toggle-auto-form-key': 'Ctrl+Shift+Alt+F' }
+  mac: { 'next-key': 'Cmd+Shift+U', 'back-key': 'Cmd+Shift+Y', 'toggle-auto-key': 'Cmd+Shift+Alt+U', 'toggle-auto-form-key': 'Cmd+Shift+Alt+F' },
+  other: { 'next-key': 'Ctrl+Shift+U', 'back-key': 'Ctrl+Shift+K', 'toggle-auto-key': 'Ctrl+Shift+Alt+U', 'toggle-auto-form-key': 'Ctrl+Shift+Alt+F' }
 }
 
 /** The user's keys per command from Orca's keybindings file; a command left out keeps its default. */
@@ -46,11 +48,22 @@ export const keyHints = (platform: KeyPlatform, overrides: KeyOverrides = {}): K
     if (set === undefined) return DEFAULT_KEYS[platform][command]
     return set.length > 0 ? keyName(set[0], platform) : null
   }
-  return { next: pick('next-key'), toggleAuto: pick('toggle-auto-key'), toggleAutoForm: pick('toggle-auto-form-key') }
+  return { next: pick('next-key'), back: pick('back-key'), toggleAuto: pick('toggle-auto-key'), toggleAutoForm: pick('toggle-auto-form-key') }
 }
 
 /** "Jump to next (Cmd+Shift+U)", or the bare label when there is no key to name. */
 export const withKey = (label: string, key: string | null | undefined): string => (key ? `${label} (${key})` : label)
+
+const MAC_ORDER = ['Ctrl', 'Alt', 'Shift', 'Cmd'] as const
+const MAC_SIGN: Readonly<Record<(typeof MAC_ORDER)[number], string>> = { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Cmd: '⌘' }
+
+/** A Mac key in signs, for tight spots: "Cmd+Shift+Y" is "⇧⌘Y". A key without Cmd stays as it is. */
+export const shortKey = (key: string): string => {
+  const parts = key.split('+')
+  if (!parts.includes('Cmd')) return key
+  const mods = MAC_ORDER.filter((m) => parts.includes(m))
+  return [...mods.map((m) => MAC_SIGN[m]), ...parts.filter((p) => !(MAC_ORDER as readonly string[]).includes(p))].join('')
+}
 
 // ----- Orca's keybindings file (`~/.orca/keybindings.json`, Orca 1.4.310) -----
 //

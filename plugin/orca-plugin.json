@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "next-agent",
   "name": "Next Agent",
-  "version": "0.9.20",
+  "version": "0.9.31",
   "description": "Jump to the agent that has waited longest for you.",
   "license": "MIT",
   "engines": {
@@ -58,6 +58,16 @@
         "when": "global"
       },
       {
+        "id": "back",
+        "title": "Next Agent: jump back",
+        "when": "global"
+      },
+      {
+        "id": "back-key",
+        "title": "Next Agent: jump back (shortcut)",
+        "when": "global"
+      },
+      {
         "id": "toggle-auto-key",
         "title": "Next Agent: toggle auto jump (shortcut)",
         "when": "global"
@@ -97,6 +107,16 @@
       {
         "command": "next-key",
         "key": "Ctrl+Shift+U",
+        "when": "global"
+      },
+      {
+        "command": "back-key",
+        "key": "Cmd+Shift+Y",
+        "when": "global"
+      },
+      {
+        "command": "back-key",
+        "key": "Ctrl+Shift+K",
         "when": "global"
       },
       {
@@ -225,7 +245,7 @@
       {
         "key": "shortcuts",
         "title": "Keyboard shortcuts",
-        "description": "Next agent: Cmd+Shift+U (Mac) / Ctrl+Shift+U. Auto jump: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U. Auto-form: Cmd+Shift+Alt+F (Mac) / Ctrl+Shift+Alt+F. To change or clear a key, use Orca Settings > Shortcuts (search Next Agent). Off: the keys do nothing.",
+        "description": "Next agent: Cmd+Shift+U (Mac) / Ctrl+Shift+U. Jump back: Cmd+Shift+Y (Mac) / Ctrl+Shift+K. Auto jump: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U. Auto-form: Cmd+Shift+Alt+F (Mac) / Ctrl+Shift+Alt+F. To change or clear a key, use Orca Settings > Shortcuts (search Next Agent). Off: the keys do nothing.",
         "type": "boolean",
         "default": true
       },

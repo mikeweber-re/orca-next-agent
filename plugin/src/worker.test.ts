@@ -132,9 +132,10 @@ const revealOnly = (okIds: readonly string[]) => {
 
 type ListedTerminal = { id: string; title?: string }
 
-const liveHost = (storage: Record<string, never[]> = {}, terminals: readonly ListedTerminal[] = [{ id: 'term_old' }, { id: 'term_live' }], extra: Record<string, unknown> = {}) =>
+const liveHost = (storage: Record<string, never[]> = {}, terminals: readonly ListedTerminal[] = [{ id: 'term_old' }, { id: 'term_live' }], extra: Record<string, unknown> = {}, settings: Record<string, boolean> = {}) =>
   mockHost({
     storage,
+    settings,
     results: {
       'workspace.list': {
         workspaces: [{ id: 'w', kind: 'worktree', name: 'w', path: '/w', branch: 'b', hostId: 'local', status: { state: 'permission', unread: false, terminalCount: 2, lastActivityAt: null } }],
@@ -2151,4 +2152,106 @@ test('arrows: each sends its key bytes to the gated pane; refused before a jump 
   assert.ok(g.worker.logs.includes('arrow: Down refused (Focus moved to live; jump or click back to enable)'))
   assert.equal(g.sends().length, 4)
   await g.worker.deactivate()
+})
+
+/** Three panes in one workspace: `shell` runs no agent; old and live wait. `reveal` moves the fake focus, unless `closed` names the pane. */
+const backWorker = async (settings: Record<string, boolean> = {}, layouts: 'ok' | 'fail' = 'ok') => {
+  const focus = { id: 'term_shell' }
+  const closed = new Set<string>()
+  const jumps = memoryJumpLog()
+  const ids = ['term_shell', 'term_old', 'term_live']
+  const leaf = (id: string) => ({ type: 'terminal', handle: id, leafId: id, title: id.slice(5) })
+  const main = makeWorker({
+    revealTab: async (id: string) => {
+      if (closed.has(id)) return { ok: false, reason: 'closed' }
+      focus.id = id
+      return { ok: true }
+    },
+    preloadReveal: async () => null,
+    remote: noPairedHosts,
+    pollMs: 0,
+    focusPollMs: 0,
+    now: Date.now,
+    duplicatePressMs: 0,
+    jumpLog: jumps.log,
+    orcaLayouts: async () =>
+      layouts === 'fail'
+        ? { ok: false, why: 'orca CLI not found (orca)' }
+        : { ok: true, layouts: [{ worktreeId: 'w', root: { type: 'group', activeTabId: 't', tabs: [{ tabId: 't', title: 'tab', activeLeafId: focus.id, panes: { type: 'pane-split', kids: ids.map(leaf) } }] } }] }
+  })
+  const context = { workspaceId: 'w', branch: 'b', displayName: 'REN-1', terminals: ids.map((id) => ({ id })) }
+  const live = () => ids.filter((id) => !closed.has(id)).map((id) => ({ id }))
+  const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host: liveHost({}, live(), { 'workspace.readContext': context }, settings) })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'live', terminalId: 'term_live', title: 'live', state: 'blocked', receivedAt: 4 })
+  await worker.emit('workspace.changed', { context })
+  await new Promise((r) => setTimeout(r, 10))
+  return {
+    worker,
+    focus,
+    closed,
+    jumps,
+    close: (id: string): void => {
+      closed.add(id)
+      worker.host.respond('terminal.list', { terminals: live(), truncated: false })
+    }
+  }
+}
+
+test('back: returns to the pane a jump left, agent or not, one step per press, and types nothing', async () => {
+  const b = await backWorker()
+  assert.equal(await b.worker.request('back.get'), null)
+  assert.deepEqual(await b.worker.request('back.go'), { message: 'Nothing to go back to' })
+
+  await b.worker.request('queue.jump', { key: 'term_live' })
+  assert.equal(b.focus.id, 'term_live')
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(await b.worker.request('back.get'), { title: 'shell', workspace: 'REN-1' })
+  assert.deepEqual(b.worker.posts.filter((p) => p.event === 'back.changed').at(-1)?.payload, { title: 'shell', workspace: 'REN-1' })
+  await b.worker.request('queue.jump', { key: 'term_old' })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(await b.worker.request('back.get'), { title: 'live', workspace: 'REN-1' })
+
+  assert.deepEqual(await b.worker.request('back.go'), { message: 'Back to live' })
+  assert.equal(b.focus.id, 'term_live')
+  assert.equal(await b.worker.command('back-key'), 'Back to shell')
+  assert.equal(b.focus.id, 'term_shell')
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(await b.worker.request('back.get'), null)
+  assert.equal(await b.worker.command('back'), 'Nothing to go back to')
+
+  const backs = b.jumps.records.flatMap((r) => (r.event === 'back' ? [[r.source, r.to]] : []))
+  assert.deepEqual(backs, [['panel-back', 'term_live'], ['key', 'term_shell']])
+  assert.deepEqual(b.worker.host.callsOf('terminal.sendText'), [])
+  assert.deepEqual(b.worker.host.refusals, [])
+  await b.worker.deactivate()
+})
+
+test('back: passes over a pane that closed, without opening its workspace', async () => {
+  const b = await backWorker()
+  await b.worker.request('queue.jump', { key: 'term_live' })
+  await b.worker.request('queue.jump', { key: 'term_old' })
+  b.close('term_live')
+  assert.deepEqual(await b.worker.request('back.go'), { message: 'Back to shell' })
+  assert.ok(b.worker.logs.includes('back: skipped live; its pane is gone or out of reach'), b.worker.logs.join(' | '))
+  assert.deepEqual(b.worker.host.callsOf('workspace.open'), [])
+  await b.worker.deactivate()
+})
+
+test('back: when Orca cannot say which pane has focus, it knows the panes jumps opened', async () => {
+  const b = await backWorker({}, 'fail')
+  await b.worker.request('queue.jump', { key: 'term_live' })
+  assert.equal(await b.worker.request('back.get'), null)
+  await b.worker.request('queue.jump', { key: 'term_old' })
+  assert.deepEqual(await b.worker.request('back.go'), { message: 'Back to live' })
+  assert.equal(b.focus.id, 'term_live')
+  await b.worker.deactivate()
+})
+
+test('back: lets go of auto jump, so the pane left behind cannot pull you away', async () => {
+  const b = await backWorker({ autoNext: true })
+  await b.worker.request('queue.jump', { key: 'term_live' })
+  await b.worker.request('back.go')
+  assert.ok(b.worker.logs.includes('auto: let go of term_live (you went back)'), b.worker.logs.join(' | '))
+  await b.worker.deactivate()
 })

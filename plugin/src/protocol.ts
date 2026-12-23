@@ -2,6 +2,7 @@
 import type { AgentStatsPayload } from './agentstats'
 import type { Controls } from './categories'
 import type { Config, ConfigPatch } from './config'
+import type { BackState } from './back'
 import type { EnterState } from './enter'
 import type { ButtonTarget } from './focus'
 import type { ArrowKey } from './buttons'
@@ -123,6 +124,10 @@ declare module 'orca' {
     'queue.jump': { input: { key: string }; output: { message: string } }
     /** Same as the `next` command. */
     'queue.next': { output: { message: string } }
+    /** The pane Back returns to (src/back.ts); null: none. */
+    'back.get': { output: BackState }
+    /** Returns to it; answers what happened. */
+    'back.go': { output: { message: string } }
     /** Where the Enter button presses Enter: the pane the last jump opened (src/enter.ts). */
     'enter.get': { output: EnterState }
     /** Presses Enter in the pane the last jump opened; answers what happened. */
@@ -240,6 +245,7 @@ declare module 'orca' {
     /** Posted to every open panel when the `shortcuts` setting or a key in Orca's keybindings changes. */
     'keys.changed': KeyHintsPayload
     /** Posted to every open panel when the Enter button's target, or whether it can take Enter, changes. */
+    'back.changed': BackState
     'enter.changed': EnterState
     /** Posted to every open panel when the gate for the arrows and the grid (target, or why it is off) changes. */
     'buttons.changed': ButtonTarget

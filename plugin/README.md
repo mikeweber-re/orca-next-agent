@@ -323,11 +323,14 @@ server, any number of them) count in the same badge and are jump targets like lo
 | Key | macOS | Linux, Windows |
 |---|---|---|
 | Jump to the next agent (`next-key`) | `Cmd+Shift+U` or `Ctrl+Shift+U` | `Ctrl+Shift+U` (also `Super+Shift+U`) |
+| Jump back (`back-key`, since 0.9.31) | `Cmd+Shift+Y` or `Ctrl+Shift+K` | `Ctrl+Shift+K` (also `Super+Shift+Y`) |
 | Auto jump on or off (`toggle-auto-key`) | `Cmd+Shift+Alt+U` or `Ctrl+Shift+Alt+U` | `Ctrl+Shift+Alt+U` (also `Super+Shift+Alt+U`) |
 | Auto-form on or off (`toggle-auto-form-key`, since 0.8.4) | `Cmd+Shift+Alt+F` or `Ctrl+Shift+Alt+F` | `Ctrl+Shift+Alt+F` (also `Super+Shift+Alt+F`) |
 
 Every key can be changed or cleared in Orca Settings > Shortcuts (search "Next Agent"; the
 plugin's page in Orca Settings > Plugins links there too). See "Changing a key" below.
+
+Jump back is `Ctrl+Shift+K`, not `Ctrl+Shift+Y`: off macOS, Orca opens Plugins with `Ctrl+Shift+Y`.
 
 The auto-form key (since 0.8.4) is new: before it, auto-form had only the palette command and the
 Form item. `Shift+Alt+F` keeps it next to the auto jump key (same modifiers, F for form). Orca
@@ -366,9 +369,9 @@ apps. Orca gives a plugin no way to release its own keys at runtime:
 - The host API has no call that adds, removes or changes a keybinding.
 - A command handler gets only an abort signal, so it can't tell a key press from a palette pick.
 
-So the keys run their own commands (`next-key`, `toggle-auto-key`, `toggle-auto-form-key`),
+So the keys run their own commands (`next-key`, `back-key`, `toggle-auto-key`, `toggle-auto-form-key`),
 which return without doing anything when the setting is off. The palette commands (`next`,
-`toggle-auto`, `toggle-auto-form`) carry no key. The palette lists all six; the three marked
+`back`, `toggle-auto`, `toggle-auto-form`) carry no key. The palette lists all eight; the four marked
 "shortcut" are the key ones.
 
 To free a key for real, clear it in Orca Settings > Shortcuts (next section).
@@ -376,7 +379,7 @@ To free a key for real, clear it in Orca Settings > Shortcuts (next section).
 ### Changing a key (since 0.8.4)
 
 Orca's own Settings > Shortcuts lists plugin commands next to Orca's, and can record a new key or
-clear one for each of the three "(shortcut)" commands. The plugin adds no key settings of its own:
+clear one for each of the four "(shortcut)" commands. The plugin adds no key settings of its own:
 Orca already does this, and the host API has no call that changes a keybinding, so a plugin
 setting could not move the key anyway.
 
@@ -421,6 +424,19 @@ terminals. Found in Orca 1.4.305's renderer bundle (the plugin keybinding matche
   hands Orca a "Process" key, which Orca's shortcut code skips, so the shortcut does not fire. Use
   the status bar item, or turn off IBus's Unicode hotkey. Not tried on a Linux machine.
 - Windows: no system use known.
+
+## Jump back (since 0.9.31)
+
+A jump notes the pane you were in, whatever runs there, and a "Back to <pane>" row shows above
+Jump to next. The row, the `back-key` shortcut or the "jump back" palette command returns you to it;
+again steps back through earlier jumps (the last 20, forgotten on a reload). Panes that closed are
+passed over, and with nothing left the row is gone.
+
+- Back only moves focus. It types nothing, so a half-written prompt stays as it was.
+- Going back lets go of auto jump: answering that pane does not move you on. The next jump arms it again.
+- Before each jump the worker reads which pane has focus from Orca's CLI (`src/focus.ts`), for 400 ms
+  at most. Orca does not say this for a paired host, so there Back knows only panes a jump opened.
+- Pure parts in `src/back.ts`; the jump log gets `event: "back"`.
 
 ## Auto jump (since 0.3.0)
 
@@ -990,7 +1006,8 @@ answers the panel's `stalled.get`, `stalled.resume` and `stalled.dismiss`, and p
 Every jump writes one JSON line to `~/.orca-next-agent/jumps.jsonl` (next to config.json):
 `{ts, source, event, from, to, title, state, queue}`. `source` says what asked for it: `key`
 (the shortcut), `palette` (the `next` command, which the palette and the needs-you status bar item
-share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or `auto`. A second
+share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or `auto`. A Back is
+`event: "back"`, with source `key`, `palette` or `panel-back`. A second
 "jump to next" press within 400 ms of the last one, from any source, is ignored and written as
 `event: "duplicate"` with `afterMs` and the `previous` source; a card's Jump and auto jumps never
 count as duplicates. A "jump to next" press less than 1 s after an auto or idle jump landed (or

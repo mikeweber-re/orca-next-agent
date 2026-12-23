@@ -11,7 +11,7 @@ import { CONFIG_DIR_NAME } from './config-files'
  * What asked for a jump. `palette` is the `next` command, which the palette and the needs-you
  * status bar item share (Orca runs the same command for both, so they can't be told apart).
  */
-export type JumpSource = 'key' | 'palette' | 'panel-next' | 'panel-jump' | 'auto' | 'idle'
+export type JumpSource = 'key' | 'palette' | 'panel-next' | 'panel-jump' | 'panel-back' | 'auto' | 'idle'
 
 /** Presses of "jump to next" closer together than this are one press seen twice. */
 export const DUPLICATE_PRESS_MS = 400
@@ -20,7 +20,8 @@ export type JumpRecord = {
   readonly ts: number
   readonly source: JumpSource
   /** `jump`: a jump ran; `duplicate`: a press inside `DUPLICATE_PRESS_MS`, or inside `AUTO_PRESS_GUARD_MS` of an auto or idle jump, was ignored. */
-  readonly event: 'jump' | 'duplicate'
+  /** `back`: Back returned to the pane a jump left. */
+  readonly event: 'jump' | 'back' | 'duplicate'
   /** The pane the plugin last put in front of you, if any. */
   readonly from: string | null
   readonly to: string | null

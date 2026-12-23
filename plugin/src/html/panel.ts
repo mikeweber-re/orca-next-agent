@@ -90,6 +90,7 @@ const loadAll = (send: (msg: Msg) => void): void => {
     orca.plugin.request('feed.get').then((feed): Msg => ({ type: 'feed', feed })),
     orca.plugin.request('keys.get').then(({ keys }): Msg => ({ type: 'keys', keys })),
     orca.plugin.request('enter.get').then((enter): Msg => ({ type: 'enter', enter })),
+    orca.plugin.request('back.get').then((back): Msg => ({ type: 'back', back })),
     orca.plugin.request('buttons.get').then((buttons): Msg => ({ type: 'buttons', buttons })),
     orca.plugin.request('decisions.get', {}).then((decisions): Msg => ({ type: 'decisions', decisions })),
     orca.plugin.request('events.get').then(({ events }): Msg => ({ type: 'events', events })),
@@ -119,6 +120,7 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
   orca.plugin.on('feed.changed', (feed) => send({ type: 'feed', feed })),
   orca.plugin.on('keys.changed', ({ keys }) => send({ type: 'keys', keys })),
   orca.plugin.on('enter.changed', (enter) => send({ type: 'enter', enter })),
+  orca.plugin.on('back.changed', (back) => send({ type: 'back', back })),
   orca.plugin.on('buttons.changed', (buttons) => send({ type: 'buttons', buttons })),
   orca.plugin.on('panel.focusSection', ({ section }) => send({ type: 'focus-section', section })),
   orca.plugin.on('decisions.changed', (decisions) => send({ type: 'decisions', decisions })),
@@ -136,12 +138,17 @@ const navRows = (): HTMLElement[] => screenOrder([...document.querySelectorAll<H
 
 /**
  * Keys while focus is in the frame. Orca's own shortcuts do not reach it from inside the frame, so
- * the panel runs the same two itself; then arrows move between rows, Enter jumps, Space opens.
+ * the panel runs the same ones itself; then arrows move between rows, Enter jumps, Space opens.
  */
 const onKey = (event: KeyboardEvent, state: PanelState, act: (action: Action) => void, send: (msg: Msg) => void): void => {
   if (state.keys && chordMatches(state.keys.next, event)) {
     event.preventDefault()
     act({ kind: 'next' })
+    return
+  }
+  if (state.keys && chordMatches(state.keys.back, event)) {
+    event.preventDefault()
+    act({ kind: 'back' })
     return
   }
   if (state.keys && chordMatches(state.keys.toggleAuto, event)) {

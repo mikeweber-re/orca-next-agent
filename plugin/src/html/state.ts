@@ -3,6 +3,7 @@
 import { NO_AGENT_STATS, type AgentStatsPayload } from '../agentstats'
 import type { UpdateState } from '../update'
 import { DEFAULT_CONFIG, type Config } from '../config'
+import type { BackState } from '../back'
 import { NO_TARGET, type EnterState } from '../enter'
 import { clampPage, flipPage } from '../buttons'
 import { NO_FOCUS, type ButtonTarget } from '../focus'
@@ -49,6 +50,8 @@ export type PanelState = {
   readonly auto: boolean
   /** Where the Enter button presses Enter (the last jump's pane), or why it cannot. */
   readonly enter: EnterState
+  /** The pane Back returns to; null: no Back row. */
+  readonly back: BackState
   /** Where the button grid types (the focused terminal pane), or why it is off. */
   readonly buttons: ButtonTarget
   /** The grid page in view, 0-based. */
@@ -145,6 +148,7 @@ export const initialState = (now: number): PanelState => ({
   keys: null,
   auto: false,
   enter: NO_TARGET,
+  back: null,
   buttons: NO_FOCUS,
   gridPage: 0,
   today: null,
@@ -194,6 +198,7 @@ export type Msg =
   | { readonly type: 'keys'; readonly keys: KeyHints | null }
   | { readonly type: 'auto'; readonly on: boolean }
   | { readonly type: 'enter'; readonly enter: EnterState }
+  | { readonly type: 'back'; readonly back: BackState }
   | { readonly type: 'buttons'; readonly buttons: ButtonTarget }
   /** Flip the grid one page (wraps), or go to one page. */
   | { readonly type: 'grid-page'; readonly by: -1 | 1 }
@@ -287,6 +292,8 @@ export const reduce = (state: PanelState, msg: Msg): PanelState => {
       return { ...state, keys: msg.keys }
     case 'auto':
       return { ...state, auto: msg.on, orcaSettings: { ...state.orcaSettings, autoNext: msg.on } }
+    case 'back':
+      return { ...state, back: msg.back }
     case 'enter':
       return { ...state, enter: msg.enter }
     case 'buttons':

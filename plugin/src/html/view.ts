@@ -3,10 +3,11 @@
 import type { RowStats } from '../agentstats'
 import type { UpdateState } from '../update'
 import { GROUP_BY, type Config } from '../config'
+import type { BackState } from '../back'
 import { enterTitle, type EnterState } from '../enter'
 import type { FeedItem } from '../feed'
 import { groupRows } from '../grouping'
-import { withKey, type KeyHints } from '../keys'
+import { shortKey, withKey, type KeyHints } from '../keys'
 import type { PaneRow } from '../panes'
 import type { HostRow, PanelRow, SnoozedRow, StalledRow } from '../protocol'
 import { formatDuration, type DayStats } from '../stats'
@@ -90,6 +91,7 @@ type TopBarProps = {
   readonly idle: boolean
   readonly form: boolean
   readonly enter: EnterState
+  readonly back: BackState
   readonly keys: KeyHints | null
   readonly buttons: readonly PanelButton[]
   readonly target: ButtonTarget
@@ -100,10 +102,10 @@ type TopBarProps = {
 
 /**
  * Three rows: brand and gear; the badge and Auto; then the two big buttons, Jump to next and Enter (Jump to next
- * alone, full width, when `panel.show.enter` is off). Under them the arrow row, the target line and the grid,
- * each switched by `panel.show`.
+ * alone, full width, when `panel.show.enter` is off), with the Back row above them once a jump left a pane. Under
+ * them the arrow row, the target line and the grid, each switched by `panel.show`.
  */
-const TopBar = ({ update, count, auto, idle, form, enter, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
+const TopBar = ({ update, count, auto, idle, form, enter, back, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
   const grid = show.buttons && buttons.length > 0
   return html`
   <header class="na-bar na-bar--stack">
@@ -140,6 +142,7 @@ const TopBar = ({ update, count, auto, idle, form, enter, keys, buttons, target,
         press: () => on.act({ kind: 'setting', key: 'autoForm', value: !form })
       })}
     </div>
+    ${BackRow({ back, keys, on })}
     <div class=${`na-bar-row na-bar-actions${show.enter ? '' : ' is-solo'}`}>
       <button class="na-next na-big" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
       ${show.enter && html`<button class="na-enter na-big" disabled=${!enter.ok} title=${enterTitle(enter)} aria-label=${enterTitle(enter)} onClick=${() => on.act({ kind: 'enter' })}>${icon('enter')}Enter</button>`}
@@ -149,6 +152,17 @@ const TopBar = ({ update, count, auto, idle, form, enter, keys, buttons, target,
     ${grid && ButtonGrid({ buttons, target, page, on })}
   </header>
 `
+}
+
+/** Returns to the pane the last jump left, by name. Not there until a jump left one. */
+const BackRow = ({ back, keys, on }: { back: BackState; keys: KeyHints | null; on: On }): VNode | null => {
+  if (!back) return null
+  const tip = withKey(`Back to ${back.title}`, keys?.back)
+  return html`<button class="na-back" title=${tip} aria-label=${tip} onClick=${() => on.act({ kind: 'back' })}>
+    ${icon('back')}<span class="na-back-label">Back to <b>${back.title}</b></span>
+    ${back.workspace && html`<span class="na-back-place">${back.workspace}</span>`}
+    ${keys?.back && html`<kbd class="na-kbd">${shortKey(keys.back)}</kbd>`}
+  </button>`
 }
 
 type SwitchProps = { readonly on: boolean; readonly label: string; readonly name: string; readonly tip: string; readonly dim: boolean; readonly press: () => void }
@@ -710,7 +724,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
     Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   // The bottom layout keeps this DOM order and mirrors it with CSS (src/html/style.ts, `.na-root--bottom`).
   return html`<div class=${config.panel.layout === 'bottom' ? 'na-root na-root--bottom' : 'na-root'}>
-    ${TopBar({ update: state.update, count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
+    ${TopBar({ update: state.update, count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, back: state.back, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
     ${Tabs({ tab: state.tab, on })}
     ${state.tab === 'queue' && config.panel.show.ticker && Ticker({ state, on })}
     ${Note({ note: state.note, on })}
