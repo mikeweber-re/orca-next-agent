@@ -52,7 +52,7 @@ import { mergePaneState, remotePaneStates, toPaneLists, type PaneLists, type Pan
 import { answerAction, isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, waitEnding, type JumpLog, type JumpSource, type LastPress, type LeftBecause, type PanelActionName, type ToggleRecord, type ToggleSource } from './jumplog'
 
 import { appendAudit, deniedSession, denyText, formHash, NO_RATE, outOfScope, notAllowed, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
-import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
+import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForm, type PendingForms } from './formdelay'
 import { coldNotice, planCold, type CachedPane } from './coldalert'
 import { askChanged, askId, screenGate, type SeenAsk } from './remoteanswer'
 import { closeCall, NO_ANSWERS, noteAnswer, openCall, pressRefused, rowOffer, takenMessage, undoAnswer, type OpenCalls, type RowAnswers, type RowOffer } from './rowanswer'
@@ -317,6 +317,8 @@ export const makeWorker = (deps: Deps): Worker => {
     /** Auto jump: the pane the plugin last put in front of you, its pending timer, and when the last jump was. */
     let armed: Armed | null = null
     let cancelTimer: (() => void) | null = null
+    /** That timer only waits for the next pane to settle (FRESH_MS), not for the armed one to keep working. */
+    let settling = false
     let lastJumpAt = Number.NEGATIVE_INFINITY
     /** Counts jumps from every source; a pending re-reveal runs only while no newer jump has started. */
     let jumpSeq = 0
@@ -466,7 +468,7 @@ export const makeWorker = (deps: Deps): Worker => {
       for (const { wait, pane, next: after } of finished) {
         const key = entryKey(pane)
         const workspace = pane.remote ? null : (pane.workspaceListId ?? pane.workspaceId)
-        const formCancelled = pane.terminalId !== undefined && ofTerminal(pendingForms, pane.terminalId).some(([, form]) => form.phase === 'cancelling' && form.by !== 'you')
+        const formCancelled = pane.terminalId !== undefined && ofTerminal(pendingForms, pane.terminalId).some(([, form]) => form.phase !== 'waiting' && form.by !== 'you')
         const how = waitEnding({ pane, next: after, because, formCancelled, answered: answered.get(key), focused: workspace !== null && workspace === focusedWorkspace }, now)
         writeJump({ ts: now, event: 'wait', key, state: pane.state, sessionType: wait.type, waitedMs: wait.duration, how })
       }
@@ -882,7 +884,8 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!button) return orca.log(`rules: no answers.buttons entry named "${candidate.rule.answer ?? 'Yes'}"; ${candidate.summary} left for you`)
       // The rule answers this call: a panel press on it now must not type a second answer.
       const { callId } = candidate
-      if (callId) rowAnswers = noteAnswer(rowAnswers, callId, deps.now())
+      // It is no click, so it starts no double-click guard.
+      if (callId) rowAnswers = { ...noteAnswer(rowAnswers, callId, deps.now()), at: rowAnswers.at }
       try {
         const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text: button.text, enter: button.enter })
         if (!accepted && callId) rowAnswers = undoAnswer(rowAnswers, callId)
@@ -1105,6 +1108,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const stopTimer = (): void => {
       cancelTimer?.()
       cancelTimer = null
+      settling = false
     }
 
     const disarm = (reason: string): void => {
@@ -1458,6 +1462,7 @@ export const makeWorker = (deps: Deps): Worker => {
       stopTimer()
       cancelTimer = schedule(() => {
         cancelTimer = null
+        settling = false
         // A newer jump or a let-go since the timer started: this one no longer counts.
         if (armed !== owner) return
         void fire(owner).catch((error: unknown) => orca.log(`auto: jump failed (${errorText(error)})`))
@@ -1470,6 +1475,8 @@ export const makeWorker = (deps: Deps): Worker => {
       const { staleMs, debounceMs } = timing()
       if (isStale(armed, deps.now(), staleMs)) return disarm(`no answer for ${Math.round(staleMs / 60_000)} min`)
       const next = step(armed, state)
+      // It already worked long enough and only the next pane is too fresh: a finished turn does not call the jump off.
+      if (next.kind === 'cancel' && settling && state === 'done') return
       if (next.kind === 'cancel') {
         if (cancelTimer) orca.log(`auto: ${armed.key} went ${state} before ${debounceMs} ms; no jump`)
         stopTimer()
@@ -1495,7 +1502,9 @@ export const makeWorker = (deps: Deps): Worker => {
       const ready = settled(others, deps.now())
       if (ready.kind === 'wait') {
         orca.log(`auto: everyone else just started waiting; checking again in ${ready.ms} ms`)
-        return startTimer(owner, ready.ms)
+        startTimer(owner, ready.ms)
+        settling = true
+        return
       }
       const target = pickNext(ready.from, null, holds.pinned, priorityOf, placeNow())
       if (!target) {
@@ -1937,13 +1946,16 @@ export const makeWorker = (deps: Deps): Worker => {
         rowAnswers = noteAnswer(rowAnswers, callId, deps.now())
       }
       // Works in any workspace: the host call types into the focused one only, the orca CLI into the rest.
-      const failed = await typeInto(target.terminalId, text, enter, 'answer')
+      // Noted before the send: the agent may go working before a CLI send returns.
+      const before = answered.get(key)
+      if (as) answered = new Map([...answered, [key, { kind: as, at: deps.now() }]])
+      const failed = await typeInto(target.terminalId, text, enter, 'answer', () => callId === undefined || offerFor(key)?.callId === callId)
       orca.log(`answer: ${target.terminalId} ${text.length} char(s)${enter ? ' + Enter' : ''} ${failed ? `failed (${failed})` : 'sent'}`)
       if (failed) {
         if (callId !== undefined) rowAnswers = undoAnswer(rowAnswers, callId)
+        if (as) answered = before ? new Map([...answered, [key, before]]) : new Map([...answered].filter(([k]) => k !== key))
         return { ok: false, message: `Could not type into ${target.label} (${failed})` }
       }
-      if (as) answered = new Map([...answered, [key, { kind: as, at: deps.now() }]])
       return { ok: true, message: `Answered ${target.label}` }
     })
     // Take recommended on a form's closed row: a person's click, so auto-form's switch, scope and budget do not apply.
@@ -2036,6 +2048,8 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return gone
       const title = pane.title ?? pane.paneKey
       if (!pane.remote) return { message: `${title} is on a paired host that named no workspace for it` }
+      disarm('you jumped to another pane')
+      lastJumpAt = deps.now()
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
       addEvent(fromPaneJump(deps.now(), title, key))
       lastTarget = { terminalId: null, title, remote: true }
@@ -2062,6 +2076,8 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!pane || (pane.state !== 'working' && pane.state !== 'done')) return gone
       const label = pane.title ?? key
       jumpSeq += 1
+      disarm('you jumped to another pane')
+      lastJumpAt = deps.now()
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
       addEvent(fromPaneJump(deps.now(), label, key))
       lastTarget = { terminalId: key, title: label, remote: false }
@@ -2361,8 +2377,27 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const dropAllForms = (why: string): void => {
-      for (const [key, form] of [...pendingForms]) if (form.by !== 'you') dropForm(key, 'cancelled-pending', why)
+      for (const [key, form] of [...pendingForms]) {
+        // A click's form, or a message already on its way, finishes.
+        if (form.by === 'you' || form.phase === 'typing') continue
+        if (form.phase === 'waiting') dropForm(key, 'cancelled-pending', why)
+        else {
+          dropForm(key, 'left-for-mike', why)
+          noticeHalfway(form, why)
+        }
+      }
     }
+
+    /** The form got its Esc but not its message: say so, since nothing on screen does. */
+    const noticeHalfway = (form: PendingForm, why: string): void => {
+      void orca.host
+        .call('notifications.show', { title: form.by === 'you' ? 'Take recommended stopped halfway' : 'Auto-form stopped halfway', body: `${form.title}: the form was cancelled but the picks were not typed (${why}). The agent waits for you.` })
+        .catch((error: unknown) => orca.log(`auto-form: notice failed (${errorText(error)})`))
+    }
+
+    const MOVED_ON = 'it no longer waits on that request'
+    /** Orca refused the call before it typed anything. */
+    const wasRefused = (error: unknown): boolean => ['action_failed', 'not_permitted'].includes(String((error as { code?: unknown } | null)?.code))
 
     /** Whether the terminal is in the focused workspace: the host call `terminal.sendText` takes only those. */
     const inFocusedWorkspace = async (terminalId: string): Promise<boolean> => {
@@ -2380,15 +2415,20 @@ export const makeWorker = (deps: Deps): Worker => {
      * CLI (`orca terminal send`) for any other pane or when the host call throws. Answers null, or why
      * it could not.
      */
-    const typeInto = async (terminalId: string, text: string, enter: boolean, tag: string = 'auto-form'): Promise<string | null> => {
+    const typeInto = async (terminalId: string, text: string, enter: boolean, tag: string = 'auto-form', still: () => boolean = () => true): Promise<string | null> => {
       const blocked = sendBlocked()
       if (blocked) return blocked
-      if (await inFocusedWorkspace(terminalId)) {
+      const focused = await inFocusedWorkspace(terminalId)
+      if (!still()) return MOVED_ON
+      if (focused) {
         try {
           const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter })
           return accepted ? null : 'Orca did not take the input'
         } catch (error) {
+          // Any other error (a timeout, say) may come after the text arrived: a second send could answer the next question.
+          if (!wasRefused(error)) return errorText(error)
           orca.log(`${tag}: terminal.sendText ${terminalId} failed (${errorText(error)}); trying the orca CLI`)
+          if (!still()) return MOVED_ON
         }
       }
       const sent = await orcaCli(terminalId, text, enter)
@@ -2610,11 +2650,11 @@ export const makeWorker = (deps: Deps): Worker => {
       if (!form || form.phase !== 'cancelling') return
       const failed = (why: string): void => {
         dropForm(key, 'left-for-mike', why)
-        void orca.host
-          .call('notifications.show', { title: form.by === 'you' ? 'Take recommended stopped halfway' : 'Auto-form stopped halfway', body: `${form.title}: the form was cancelled but the picks were not typed (${why}). The agent waits for you.` })
-          .catch((error: unknown) => orca.log(`auto-form: notice failed (${errorText(error)})`))
+        noticeHalfway(form, why)
       }
       const screen = await readScreen(form.terminalId)
+      // Another check, or a drop, may have come during the read.
+      if (pendingForms.get(key)?.phase !== 'cancelling') return
       if (screen === 'typed') return failed('the input box holds text')
       // Gone: an event said so and the empty input box is back, or no event came but the box is back after every check.
       const gone = screen === 'empty' && (form.closedBy !== undefined || attempt >= CLOSE_CHECKS)
@@ -2624,6 +2664,8 @@ export const makeWorker = (deps: Deps): Worker => {
         return
       }
       const judged = judgedForms.get(key)
+      // One message only: from here a late state event or check must not type it again.
+      pendingForms = new Map([...pendingForms, [key, { ...form, phase: 'typing' }]])
       const messageFailed = await typeInto(form.terminalId, form.by === 'you' ? takenMessage(form.answers) : cancelMessage(form.answers), true)
       if (messageFailed) return failed(`message not sent: ${messageFailed}`)
       formTimers = new Map([...formTimers].filter(([k]) => k !== key))
@@ -2638,7 +2680,7 @@ export const makeWorker = (deps: Deps): Worker => {
       for (const [key, form] of ofTerminal(pendingForms, terminalId)) {
         if (formAsking(state)) continue
         if (form.phase === 'waiting') dropForm(key, 'cancelled-pending', `the pane went ${state}`)
-        else if (!form.closedBy) {
+        else if (form.phase === 'cancelling' && !form.closedBy) {
           pendingForms = new Map([...pendingForms, [key, { ...form, closedBy: 'state' }]])
           formTimers.get(key)?.()
           formTimers = new Map([...formTimers, [key, schedule(() => void checkClosed(key, 1).catch((error: unknown) => orca.log(`auto-form: close check failed (${errorText(error)})`)), 300)]])

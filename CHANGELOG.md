@@ -36,7 +36,11 @@ those days start over.
 
 - Turning the dry run on now also stops a form that auto-form was already waiting to answer.
 - Panel answers (Approve, Deny, answer buttons and replies) reach agents in any workspace, not only the
-  focused one.
+  focused one. They are checked again right before the text is sent, and a send that may have arrived is
+  not repeated.
+- Auto-form types its message once, even when the send is slow and a late state event comes in.
+- Turning auto-form off after it closed a form, but before it typed the picks, shows a notice.
+- A jump from the Working or Idle list cancels a pending auto jump.
 
 ### Removed
 

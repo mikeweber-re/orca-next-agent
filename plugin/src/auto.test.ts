@@ -620,3 +620,36 @@ test('kill switch: auto jump already off at start turns nothing else off', async
   assert.equal(worker.host.data().settings.autoForm, true)
   await worker.deactivate()
 })
+
+/** Auto jump armed on `a`, which works again, with a fresh `b` in line: the settle wait runs. */
+const settling = async () => {
+  const setup = localSetup()
+  const worker = await mountWorker(setup.main, { host: setup.host })
+  await settle()
+  await status(worker, 'c', 'working', 5)
+  await status(worker, 'a', 'waiting', 10)
+  await worker.command('next')
+  await status(worker, 'a', 'working', 20)
+  setup.clock.now += 5_000
+  await status(worker, 'b', 'waiting', setup.clock.now - 1_000)
+  await setup.timers.fire()
+  return { setup, worker }
+}
+
+test('auto jump: the answered pane finishing its turn during the settle wait does not call the jump off', async () => {
+  const { setup, worker } = await settling()
+  await status(worker, 'a', 'done', setup.clock.now)
+  setup.clock.now += 4_000
+  await setup.timers.fire()
+  assert.equal(setup.reveals.at(-1), 'term_b')
+  await worker.deactivate()
+})
+
+test('auto jump: a jump to a Working row during the settle wait cancels it', async () => {
+  const { setup, worker } = await settling()
+  await worker.request('panes.jump', { key: 'term_c' })
+  setup.clock.now += 4_000
+  await setup.timers.fire()
+  assert.ok(!setup.reveals.includes('term_b'), setup.reveals.join())
+  await worker.deactivate()
+})

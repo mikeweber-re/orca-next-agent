@@ -19,8 +19,8 @@ export type PendingForm = {
   readonly answers: readonly Chosen[]
   /** When the form was asked. */
   readonly at: number
-  /** `waiting`: the delay runs; `cancelling`: Esc was sent and the worker waits to see the form gone. */
-  readonly phase: 'waiting' | 'cancelling'
+  /** `waiting`: the delay runs; `cancelling`: Esc was sent and the worker waits to see the form gone; `typing`: the one message is on its way. */
+  readonly phase: 'waiting' | 'cancelling' | 'typing'
   /** Set once a state change or `agent.tool.after` after the Esc showed the form closed. */
   readonly closedBy?: 'state' | 'tool-after'
   /** Set when a person clicked Take recommended (src/rowanswer.ts); absent: auto-form's own. */

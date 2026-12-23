@@ -163,3 +163,10 @@ test('durations read as seconds, minutes and seconds, or hours and minutes', () 
   assert.equal(formatDuration(63 * MIN), '1h 3m')
   assert.deepEqual([4 * MIN + 12_000, 25 * MIN + 12_000, 63 * MIN].map(roughDuration), ['4m 12s', '25m', '1h 3m'])
 })
+
+test('a day keeps its totals when a pane is titled like an object member', () => {
+  const wait = { title: 'constructor', workspace: null, state: 'waiting' as const, start: 0, end: 5_000, duration: 5_000, type: 'other' }
+  const day = parseDay(JSON.parse(JSON.stringify(addWaits(EMPTY_DAY, [wait, { ...wait, title: 'toString' }]))))
+  assert.equal(summarize(day).count, 2)
+  assert.deepEqual(summarize(day).top.map((t) => t.totalMs), [5_000, 5_000])
+})

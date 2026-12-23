@@ -110,7 +110,7 @@ export const byDay = (waits: readonly Wait[]): ReadonlyMap<string, readonly Wait
     return new Map([...days, [key, [...(days.get(key) ?? []), w]]])
   }, new Map<string, readonly Wait[]>())
 
-const bump = (counts: Readonly<Record<string, number>>, key: string, by: number): Record<string, number> => ({ ...counts, [key]: (counts[key] ?? 0) + by })
+const bump = (counts: Readonly<Record<string, number>>, key: string, by: number): Record<string, number> => ({ ...counts, [key]: (Object.prototype.hasOwnProperty.call(counts, key) ? counts[key]! : 0) + by })
 
 const cutTitle = (title: string): string => [...title].slice(0, MAX_TITLE).join('')
 

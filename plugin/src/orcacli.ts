@@ -20,8 +20,8 @@ export const sendArgs = (terminalId: string, text: string, enter: boolean, envir
   ...(environment === undefined ? [] : ['--environment', environment]),
   '--terminal',
   terminalId,
-  '--text',
-  text,
+  // One argument: a text that starts with `--` would be read as a flag of its own.
+  `--text=${text}`,
   ...(enter ? ['--enter'] : []),
   '--json'
 ]

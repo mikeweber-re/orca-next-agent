@@ -12,7 +12,7 @@ import { memoryJumpLog } from './jumplog'
 import { cancelMessage } from './formdelay'
 import { takenMessage } from './rowanswer'
 import { FIRST_ENABLE_KEY, memoryFormLog } from './formlog'
-import { memoryOrcaCli, type CliResult, type RunResult } from './orcacli'
+import { memoryOrcaCli, type CliResult, type OrcaCli, type RunResult } from './orcacli'
 import type { FileLinker } from './filelink'
 
 /** The fields of a statusBar.update call these tests read. */
@@ -1454,9 +1454,9 @@ const FORM_SCREEN = ['☐ Model', 'Which model?', '❯ 1. Opus (Recommended)', '
 const EMPTY_BOX = ['⏺ Interrupted', RULE_LINE, '❯ ', RULE_LINE]
 const TYPED_BOX = [RULE_LINE, '❯ something Mike typed', RULE_LINE]
 
-type DelayOptions = { focused?: boolean; cli?: CliResult; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; top?: Record<string, unknown>; sendThrows?: boolean; runStats?: () => Promise<RunResult>; statsTickMs?: number; settings?: Record<string, boolean>; categories?: JsonValue[] }
+type DelayOptions = { focused?: boolean; cli?: CliResult; cliFn?: OrcaCli; extra?: Record<string, unknown>; storage?: Record<string, JsonValue>; config?: Record<string, unknown>; top?: Record<string, unknown>; sendThrows?: boolean | 'timeout'; runStats?: () => Promise<RunResult>; statsTickMs?: number; settings?: Record<string, boolean>; categories?: JsonValue[] }
 
-const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, config = {}, top = {}, sendThrows = false, runStats, statsTickMs, settings = { autoForm: true }, categories = [TICKETS] }: DelayOptions = {}) => {
+const delayWorker = async ({ focused = true, cli = { ok: true }, cliFn, extra = {}, storage = {}, config = {}, top = {}, sendThrows = false, runStats, statsTickMs, settings = { autoForm: true }, categories = [TICKETS] }: DelayOptions = {}) => {
   let now = 1_000_000
   const timers: { fn: () => void; at: number }[] = []
   const screen = { lines: FORM_SCREEN }
@@ -1478,7 +1478,7 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
     },
     configFiles: file.files,
     formLog: formLog.log,
-    orcaCli: orcaCli.cli,
+    orcaCli: cliFn ?? orcaCli.cli,
     ...(runStats ? { runStats } : {}),
     ...(statsTickMs === undefined ? {} : { statsTickMs })
   })
@@ -1492,7 +1492,12 @@ const delayWorker = async ({ focused = true, cli = { ok: true }, storage = {}, c
       'notifications.show': { delivered: true },
       'workspace.readContext': { workspaceId: 'w-ticket', branch: 'b', displayName: 'PROJ-1234', terminals: focused ? [{ id: 'term_ticket' }] : [{ id: 'term_other' }] },
       'terminal.read': () => ({ lines: screen.lines, truncated: false }),
-      'terminal.sendText': sendThrows ? () => hostError('action_failed', 'terminal is outside the active worktree') : { accepted: true }
+      'terminal.sendText': sendThrows
+        ? () => {
+            throw hostError(sendThrows === 'timeout' ? 'timeout' : 'action_failed', 'terminal is outside the active worktree')
+          }
+        : { accepted: true },
+      ...extra
     }
   })
   const worker = await mountWorker({ default: main.activate, deactivate: main.deactivate }, { host })
@@ -2544,4 +2549,107 @@ test('row approve: no offer while a form or a second call is open in that termin
   await far.advance(1_000)
   assert.ok((await approveCall(far, 'b1')).message.startsWith('Could not type into'))
   await far.worker.deactivate()
+})
+
+/** An orca CLI whose sends wait until `release`. */
+const slowCli = () => {
+  const sends: string[] = []
+  let open: (() => void)[] = []
+  const cli: OrcaCli = async (_terminalId, text) => {
+    sends.push(text)
+    await new Promise<void>((resolve) => void (open = [...open, resolve]))
+    return { ok: true }
+  }
+  const release = async (): Promise<void> => {
+    for (const go of open) go()
+    open = []
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  return { cli, sends, release }
+}
+
+test('delayed auto-form: a slow send and a late state event still type one message', async () => {
+  const slow = slowCli()
+  const d = await delayWorker({ focused: false, cliFn: slow.cli })
+  await d.askForm()
+  await d.advance(5 * 60_000)
+  assert.equal(slow.sends.length, 1)
+  await slow.release()
+  d.screen.lines = EMPTY_BOX
+  // No state event: the empty box after every check says the form closed.
+  for (let i = 0; i < 3; i += 1) await d.advance(2_000)
+  assert.equal(slow.sends.length, 2)
+  await d.status('working')
+  await d.advance(1_000)
+  await slow.release()
+  await d.advance(10_000)
+  assert.equal(slow.sends.length, 2)
+  assert.deepEqual(d.records().map((r) => r.decision), ['answered'])
+  await d.worker.deactivate()
+})
+
+test('delayed auto-form: turned off between the Esc and the message, nothing more is typed and a notice says so', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  await d.advance(5 * 60_000)
+  const typed = d.sent().length
+  await d.worker.command('toggle-auto-form')
+  d.screen.lines = EMPTY_BOX
+  await d.advance(10_000)
+  assert.equal(d.sent().length, typed)
+  assert.equal(d.records()[0].decision, 'left-for-mike')
+  assert.ok((d.worker.host.callsOf('notifications.show') as { title: string }[]).some((n) => n.title === 'Auto-form stopped halfway'))
+  await d.worker.deactivate()
+})
+
+test('row approve: a host error that may come after the text arrived is not sent again through the orca CLI', async () => {
+  const d = await delayWorker({ sendThrows: 'timeout' })
+  await d.worker.hooks.fire('agent.tool.before', bashCall('b1'))
+  await d.status('blocked')
+  assert.equal((await approveCall(d, 'b1')).ok, false)
+  assert.deepEqual(d.cli, [])
+  await d.worker.deactivate()
+})
+
+test('row approve: types nothing when the agent moves to another call while the press is on its way', async () => {
+  let during: () => Promise<void> = async () => undefined
+  const context = { workspaceId: 'w-ticket', branch: 'b', displayName: 'PROJ-1234', terminals: [{ id: 'term_ticket' }] }
+  const d = await delayWorker({ extra: { 'workspace.readContext': async () => (await during(), context) } })
+  await d.worker.hooks.fire('agent.tool.before', bashCall('b1'))
+  await d.status('blocked')
+  during = async () => {
+    during = async () => undefined
+    // Not awaited: the worker reads the context while it handles these too.
+    void d.status('working').then(() => d.worker.hooks.fire('agent.tool.before', bashCall('b2'))).then(() => d.status('blocked'))
+    await new Promise((r) => setTimeout(r, 60))
+  }
+  assert.equal((await approveCall(d, 'b1')).ok, false)
+  assert.deepEqual(d.sent(), [])
+  assert.deepEqual(d.cli, [])
+  await d.worker.deactivate()
+})
+
+test('row approve: an answer through a slow orca CLI is credited to the wait it answered', async () => {
+  const slow = slowCli()
+  const d = await delayWorker({ focused: false, cliFn: slow.cli })
+  await d.worker.hooks.fire('agent.tool.before', bashCall('b1'))
+  await d.status('blocked')
+  const press = approveCall(d, 'b1')
+  await new Promise((r) => setTimeout(r, 20))
+  await d.status('working')
+  await slow.release()
+  assert.equal((await press).ok, true)
+  assert.equal((await d.worker.request('feed.get')).history[0]?.how, 'approved')
+  await d.worker.deactivate()
+})
+
+test('row approve: an approve rule answering another pane does not refuse a click', async () => {
+  const d = await delayWorker({ top: { rules: { enabled: true, list: [{ action: 'approve', tool: 'Bash', match: 'npm test' }] } } })
+  await d.worker.hooks.fire('agent.tool.before', bashCall('b1'))
+  await d.status('blocked')
+  await d.worker.hooks.fire('agent.tool.before', { agent: 'claude', workspaceId: 'ev-ticket', terminalId: 'term_two', tool: 'Bash', input: { command: 'npm test' }, callId: 'r1' })
+  await d.worker.emit('agent.status.changed', { workspaceId: 'ev-ticket', workspaceListId: 'w-ticket', paneKey: 'p2', terminalId: 'term_two', title: 'two', state: 'blocked', receivedAt: 1_000_000 })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal((await approveCall(d, 'b1')).ok, true)
+  await d.worker.deactivate()
 })
