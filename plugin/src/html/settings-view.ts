@@ -342,7 +342,7 @@ const ShortcutsBlock = ({ state, on }: SettingsCtx): VNode => html`<ul class="na
 
 const FILES: readonly (readonly [PanelFile, string, string])[] = [
   ['config', 'config.json', 'Everything here, plus what lives only in the file: answer buttons, approve and deny rules, feed answers, the log path.'],
-  ['jumps', 'Jump log', 'One line per jump, with why it happened.'],
+  ['jumps', 'Jump log', 'One line per jump, ended wait and panel action.'],
   ['autoFormLog', 'Auto-form log', 'One line per form auto-form saw.']
 ]
 

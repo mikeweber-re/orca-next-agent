@@ -10,7 +10,8 @@ import { groupRows } from '../grouping'
 import { shortKey, withKey, type KeyHints } from '../keys'
 import type { PaneRow } from '../panes'
 import type { HostRow, PanelRow, SnoozedRow, StalledRow } from '../protocol'
-import { formatDuration, type DayStats } from '../stats'
+import { typeLabel } from '../categories'
+import { formatDuration, NO_TYPE, roughDuration, WEEK_DAYS, type DayStats, type TypeWaits } from '../stats'
 import type { Action } from './actions'
 import {
   ago,
@@ -553,9 +554,48 @@ const Today = ({ stats }: { stats: DayStats | null }): VNode => {
   return html`<div class="na-today"><h3 class="na-sub-head">Today</h3>${body}</div>`
 }
 
+/** Waits by session type over the last days. */
+const Week = ({ week, config }: { week: readonly TypeWaits[] | null; config: Config }): VNode => {
+  if (week === null) return html`<div class="na-skeleton" aria-label="Loading waits by session type"><span></span></div>`
+  if (week.length === 0) return html`<p class="na-muted">No finished waits yet</p>`
+  return html`<table class="na-week" aria-label="Waits by session type">
+    <thead><tr>
+      <th scope="col">Type</th>
+      <th scope="col">Waits</th>
+      <th scope="col" title="Half the waits were this long or shorter (within 2.2%)">Median</th>
+      <th scope="col" title="9 in 10 waits were this long or shorter (within 2.2%)">90%</th>
+      <th scope="col" title="Share of waits that ended within 1 minute">≤1m</th>
+    </tr></thead>
+    <tbody>${week.map((row) => {
+      const label = row.type === NO_TYPE ? 'Unknown' : typeLabel(row.type, config.categories)
+      return html`<tr key=${row.type}>
+        <th scope="row" title=${row.type === NO_TYPE ? 'Waits stored before session types were kept' : label}>${label}</th>
+        <td>${row.count}</td>
+        <td>${roughDuration(row.medianMs)}</td>
+        <td>${roughDuration(row.p90Ms)}</td>
+        <td>${`${Math.round(row.withinMinute * 100)}%`}</td>
+      </tr>`
+    })}</tbody>
+  </table>`
+}
+
+/** The report covers the days kept, at most a week. */
+const weekLabel = (daysKept: number): string => {
+  const days = Math.min(WEEK_DAYS, Math.ceil(daysKept))
+  return days === 1 ? 'Today by type' : `Last ${days} days by type`
+}
+
 const More = ({ state, on }: { state: PanelState; on: On }): VNode => html`
   <div class="na-more">
     ${state.config.stats.enabled && Today({ stats: state.today })}
+    ${state.config.stats.enabled &&
+    Fold({
+      id: 'week',
+      label: weekLabel(state.config.stats.days),
+      open: state.sections.includes('week'),
+      on,
+      body: () => Week({ week: state.week, config: state.config })
+    })}
     <label class="na-select">
       <span>Group by</span>
       <select value=${state.config.panel.groupBy} onChange=${(event: InputEvent) => on.act({ kind: 'group-by', value: event.currentTarget.value })}>

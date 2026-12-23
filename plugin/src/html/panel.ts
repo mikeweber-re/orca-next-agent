@@ -5,7 +5,7 @@
 import type { Disposable } from 'orca/host'
 import type { DataChange } from 'orca'
 import { frameVisible, shouldReport } from '../sidebar'
-import { aggregate, dayOf, parseWaits, storageKey } from '../stats'
+import { parseDay, storageKey, summarize, waitsByType, weekKeys } from '../stats'
 import { before, runAction, type Action, type Bridge } from './actions'
 import { cardFlips, chordMatches, moveFocus, rowKeyIntent, screenOrder } from './model'
 import { TICKER_MS } from './events'
@@ -67,8 +67,12 @@ const bridge: Bridge = {
 }
 
 const loadToday = async (): Promise<Msg> => {
-  const now = Date.now()
-  return { type: 'today', today: aggregate(parseWaits(await orca.storage.get(storageKey(now))), dayOf(now)) }
+  return { type: 'today', today: summarize(parseDay(await orca.storage.get(storageKey(Date.now())))) }
+}
+
+const loadWeek = async (): Promise<Msg> => {
+  const days = await Promise.all(weekKeys(Date.now()).map((key) => orca.storage.get(key)))
+  return { type: 'week', week: waitsByType(days.map(parseDay)) }
 }
 
 const loadSettings = async (): Promise<Msg> => ({ type: 'settings', values: await orca.settings.get() })
@@ -96,7 +100,8 @@ const loadAll = (send: (msg: Msg) => void): void => {
     orca.plugin.request('events.get').then(({ events }): Msg => ({ type: 'events', events })),
     orca.plugin.request('update.get').then((update): Msg => ({ type: 'update', update })),
     loadSettings(),
-    loadToday()
+    loadToday(),
+    loadWeek()
   ]
   loads.forEach((load) => void load.then(send, (error: unknown) => send(failed(error))))
 }
@@ -130,7 +135,11 @@ const listen = (send: (msg: Msg) => void): readonly Disposable[] => [
     send({ type: 'tick', now: Date.now() })
   }),
   orca.settings.onDidChange((_change: DataChange) => void loadSettings().then(send)),
-  orca.storage.onDidChange(({ key }: DataChange) => void (key === storageKey(Date.now()) && loadToday().then(send)))
+  orca.storage.onDidChange(({ key }: DataChange) => {
+    if (key !== storageKey(Date.now())) return
+    void loadToday().then(send)
+    void loadWeek().then(send)
+  })
 ]
 
 /** The rows the arrow keys move between, in screen order (the bottom layout reverses lists with CSS). */

@@ -266,6 +266,10 @@ export const checkControls = (raw: unknown, path: string): { value: Partial<Cont
 /** What the settings view calls the `other` row. */
 export const OTHER_LABEL = 'Everything else'
 
+/** What the panel calls the type with this id; a type no longer in config.json goes by its id. */
+export const typeLabel = (id: string, rows: readonly Category[]): string =>
+  id === OTHER_ID ? OTHER_LABEL : (effectiveCategories(rows).find((r) => r.id === id)?.label ?? id)
+
 /** One pane the worker knows, for `landings`. */
 export type KnownPane = { readonly key: string; readonly title: string; readonly facts: PaneFacts }
 

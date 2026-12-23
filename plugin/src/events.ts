@@ -50,8 +50,9 @@ const TOGGLE_SOURCE_TEXT: Readonly<Record<ToggleSource, string>> = {
   'auto-off': 'auto jump turned off'
 }
 
-/** The event for a jump log line: a jump or a toggle. Ignored presses (`duplicate`) are not events. */
+/** The event for a jump log line: a jump or a toggle. Ignored presses (`duplicate`), ended waits (`fromResolved` has those) and panel actions are not events. */
 export const fromJumpLog = (record: LogRecord): EventDraft | null => {
+  if (record.event === 'wait' || record.event === 'action') return null
   if (record.event === 'toggle') {
     return {
       ts: record.ts,

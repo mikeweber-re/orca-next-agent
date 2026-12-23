@@ -43,13 +43,13 @@ import { ENTER, type EnterState, type JumpTarget } from './enter'
 import { approvalButton, approveDue, decide, denyReason, ruleSummary, type Candidate } from './rules'
 import { keepKeys, keysToRead, previewReadLines, promptLines, toPreviewText, type Preview } from './preview'
 import { addResolved, EMPTY_FEED, resolutionOf, stepFeed, toItems, type Feed, type PanelAnswerKind } from './feed'
-import { addWaits, byDay, expiredKeys, finishedWaits, parseWaits, type Wait } from './stats'
+import { addWaits, byDay, expiredKeys, finishedWaits, parseDay, type Wait } from './stats'
 import { countRest, formItem, statusItems } from './statusbar'
 import { panelShown, reportVisible, type Seen } from './sidebar'
 import { keyHints, keyPlatform, orcaPlatform, parseKeyOverrides, type KeyHints } from './keys'
 import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from './keybindings-file'
 import { mergePaneState, remotePaneStates, toPaneLists, type PaneLists, type PaneState, type RemotePaneState } from './panes'
-import { isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, type JumpLog, type JumpSource, type LastPress, type ToggleRecord, type ToggleSource } from './jumplog'
+import { answerAction, isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, waitEnding, type JumpLog, type JumpSource, type LastPress, type LeftBecause, type PanelActionName, type ToggleRecord, type ToggleSource } from './jumplog'
 
 import { appendAudit, deniedSession, denyText, formHash, NO_RATE, outOfScope, notAllowed, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
 import { cancelMessage, CLOSE_CHECK_MS, CLOSE_CHECKS, ESC, inputBox, isAsking as formAsking, ofTerminal, pendingKey, without, type InputBox, type PendingForms } from './formdelay'
@@ -448,16 +448,25 @@ export const makeWorker = (deps: Deps): Worker => {
 
     const saveWaits = async (waits: readonly Wait[]): Promise<void> => {
       for (const [key, day] of byDay(waits)) {
-        await orca.storage.set(key, addWaits(parseWaits(await orca.storage.get(key)), day))
+        await orca.storage.set(key, addWaits(parseDay(await orca.storage.get(key)), day))
       }
       const old = expiredKeys(await orca.storage.keys(), deps.now(), config.stats.days)
       for (const key of old) await orca.storage.delete(key)
     }
 
-    /** Every change to the line goes through here: waits that ended are stored (`stats`). */
-    const setQueue = (next: Queue): void => {
-      const waits = config.stats.enabled ? finishedWaits(queue, next, deps.now()) : []
+    /** Every change to the line goes through here: waits that ended are logged, and stored (`stats`). `because`: why panes left, when no agent event moved them. */
+    const setQueue = (next: Queue, because?: LeftBecause): void => {
+      const now = deps.now()
+      const finished = finishedWaits(queue, next, now, (w) => typeOf(w).id)
       queue = next
+      for (const { wait, pane, next: after } of finished) {
+        const key = entryKey(pane)
+        const workspace = pane.remote ? null : (pane.workspaceListId ?? pane.workspaceId)
+        const formCancelled = pane.terminalId !== undefined && ofTerminal(pendingForms, pane.terminalId).some(([, form]) => form.phase === 'cancelling')
+        const how = waitEnding({ pane, next: after, because, formCancelled, answered: answered.get(key), focused: workspace !== null && workspace === focusedWorkspace }, now)
+        writeJump({ ts: now, event: 'wait', key, state: pane.state, sessionType: wait.type, waitedMs: wait.duration, how })
+      }
+      const waits = config.stats.enabled ? finished.map((f) => f.wait) : []
       if (waits.length === 0) return
       saving = saving.then(() => saveWaits(waits)).catch((error: unknown) => orca.log(`stats: save failed (${errorText(error)})`))
     }
@@ -1130,7 +1139,7 @@ export const makeWorker = (deps: Deps): Worker => {
           if (truncated) continue
           const live = new Set(terminals.map((t) => t.id))
           keepStates(workspaceId, live)
-          setQueue(keepLive(queue, workspaceId, live))
+          setQueue(keepLive(queue, workspaceId, live), 'closed')
         } catch (error) {
           orca.log(`prune: terminal.list ${workspaceId} failed (${errorText(error)})`)
         }
@@ -1183,7 +1192,7 @@ export const makeWorker = (deps: Deps): Worker => {
       lastHostError = problem || null
       const lost = [...remoteStates.keys()].some((id) => !listed.has(id))
       remoteStates = new Map([...remoteStates].filter(([id]) => listed.has(id)))
-      setQueue(keepHosts(queue, listed))
+      setQueue(keepHosts(queue, listed), 'dropped')
       postHosts()
       if (lost || renamed) await refreshStatusBar()
     }
@@ -1211,7 +1220,7 @@ export const makeWorker = (deps: Deps): Worker => {
         const failed = (hosts.get(hostId)?.failures ?? 0) + 1
         if (failed === 1) orca.log(`host ${hostId} poll failed (${errorText(error)}); backing off`)
         if (failed >= DROP_AFTER_FAILURES) {
-          setQueue(replaceHost(queue, hostId, [], includeDone))
+          setQueue(replaceHost(queue, hostId, [], includeDone), 'dropped')
           remoteStates = new Map([...remoteStates].filter(([id]) => id !== hostId))
         }
         next({ failures: failed, nextAt: now + backoffMs(deps.pollMs, failed) })
@@ -1375,7 +1384,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     /** Shared by the command and the auto jump: drop stale entries, read paired hosts (briefly), refresh the badge. */
     const prepareQueue = async (): Promise<void> => {
-      setQueue(keepCounted(queue, await readIncludeDone(orca)))
+      setQueue(keepCounted(queue, await readIncludeDone(orca)), 'dropped')
       await pruneClosed()
       await Promise.race([refreshRemote('answering'), new Promise((resolve) => setTimeout(resolve, PRESS_WAIT_MS))])
       await refreshStatusBar()
@@ -1387,6 +1396,11 @@ export const makeWorker = (deps: Deps): Worker => {
       if (error) orca.log(`jump log: write failed (${error})`)
       addEvent(fromJumpLog(record))
     }
+    /** One jump log line for a panel action that has no jump or toggle line; its name only. */
+    const noteAction = (name: PanelActionName): void => writeJump({ ts: deps.now(), event: 'action', name })
+    /** How long a pane in line has waited, and its session type, for a jump log line. */
+    const waitedFacts = (w: Waiting | undefined): { waitedMs?: number; sessionType?: string } =>
+      w ? { waitedMs: Math.max(0, deps.now() - w.since), sessionType: typeOf(w).id } : {}
 
     /** Jumps, then arms the new pane when auto jump is on. Every jump names its source in the log and the jump log. */
     const jumpTo = async (target: Waiting, source: JumpSource): Promise<string> => {
@@ -1394,7 +1408,7 @@ export const makeWorker = (deps: Deps): Worker => {
       const from = lastKey
       const seq = ++jumpSeq
       orca.log(`jump: ${source} ${from ?? '-'} -> ${key}`)
-      writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, queue: line().size })
+      writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, ...waitedFacts(target), queue: line().size })
       lastKey = key
       lastTarget = { terminalId: target.remote ? null : (target.terminalId ?? null), title: target.title ?? target.paneKey, remote: Boolean(target.remote) }
       postEnter()
@@ -1518,7 +1532,7 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.events.on('workspace.removed', async ({ workspaceId, workspaceListId }) => {
       closed = new Set([...closed, ...[...queue].filter(([, w]) => w.workspaceId === workspaceId).map(([key]) => key)])
       for (const w of [...queue.values()].filter((w) => w.workspaceId === workspaceId && w.terminalId)) for (const [formKey] of ofTerminal(pendingForms, w.terminalId as string)) dropForm(formKey, 'cancelled-pending', 'its workspace was removed')
-      setQueue(dropWorkspace(queue, workspaceId))
+      setQueue(dropWorkspace(queue, workspaceId), 'closed')
       states = new Map([...states].filter(([, s]) => s.workspaceId !== workspaceId))
       if (fallbackTerminal?.workspaceId === workspaceId) fallbackTerminal = null
       trail = trail.filter((entry) => entry.workspaceId === null || (entry.workspaceId !== workspaceId && entry.workspaceId !== workspaceListId))
@@ -1623,7 +1637,7 @@ export const makeWorker = (deps: Deps): Worker => {
           orca.log(`back: skipped ${entry.title}; its pane is gone or out of reach`)
           continue
         }
-        writeJump({ ts: pressedAt, source, event: 'back', from: lastKey, to: entry.key, title: entry.title, queue: line().size })
+        writeJump({ ts: pressedAt, source, event: 'back', from: lastKey, to: entry.key, title: entry.title, ...waitedFacts(queue.get(entry.key)), queue: line().size })
         lastKey = entry.key
         placed = entry
         lastTarget = { terminalId: entry.remote ? null : entry.key, title: entry.title, remote: entry.remote !== null }
@@ -1795,17 +1809,20 @@ export const makeWorker = (deps: Deps): Worker => {
       return panelLine()
     })
     orca.panels.handle('preview.refresh', ({ key }) => {
+      noteAction('refresh-preview')
       if (!config.preview.enabled || !queue.has(key) || reading.has(key)) return { ok: false }
       readPreviews([key])
       return { ok: true }
     })
     orca.panels.handle('queue.hold', async ({ key, action }) => {
+      noteAction(action)
       const answer = hold(key, action)
       if (answer.ok) orca.log(`hold: ${answer.message}`)
       await refreshStatusBar()
       return answer
     })
     orca.panels.handle('config.set', async ({ patch }) => {
+      noteAction('settings')
       const result = patchConfigText(configFiles.read(), patch)
       if (!result.ok) {
         orca.log(result.message)
@@ -1819,6 +1836,7 @@ export const makeWorker = (deps: Deps): Worker => {
       return { ok: true as const, config }
     })
     orca.panels.handle('config.unset', async ({ path }) => {
+      noteAction('settings')
       const result = unsetConfigText(configFiles.read(), path)
       if (!result.ok) {
         orca.log(result.message)
@@ -1874,6 +1892,7 @@ export const makeWorker = (deps: Deps): Worker => {
 
     // The pane stays in line: it leaves by itself when its agent goes working, as after a typed answer.
     orca.panels.handle('queue.answer', async ({ key, text, enter, as }) => {
+      noteAction(answerAction(as))
       if (as && !config.feed.enabled) return { ok: false, message: 'The feed is turned off (feed.enabled in config.json)' }
       if (!as && !config.answers.enabled) return { ok: false, message: 'Answers are turned off (answers.enabled in config.json)' }
       const far = queue.get(key)
@@ -1910,8 +1929,14 @@ export const makeWorker = (deps: Deps): Worker => {
     orca.panels.handle('events.get', () => ({ events }))
     orca.panels.handle('update.get', () => update)
     orca.panels.handle('update.check', () => checkUpdate())
-    orca.panels.handle('update.apply', () => applyUpdate())
-    orca.panels.handle('update.reload', () => updateAndReload())
+    orca.panels.handle('update.apply', () => {
+      noteAction('update')
+      return applyUpdate()
+    })
+    orca.panels.handle('update.reload', () => {
+      noteAction('update')
+      return updateAndReload()
+    })
     orca.panels.handle('panel.visible', ({ visible }, { panel }) => {
       seenPanels = reportVisible(seenPanels, panel.id, visible, deps.now())
       pollStats()
@@ -1963,6 +1988,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.panels.handle('panes.jump', async ({ key }) => {
+      noteAction('pane-jump')
       const far = remotePanes().get(key)
       if (far) return jumpRemotePane(key, far)
       const listed = states.get(key)
@@ -2001,6 +2027,7 @@ export const makeWorker = (deps: Deps): Worker => {
     // focused workspace (src/filelink.ts) and opened there. When that fails, the path comes back so
     // the panel can show it with Copy.
     orca.panels.handle('files.open', async ({ file }) => {
+      noteAction('open-file')
       const path = file === 'config' ? configFiles.describe : file === 'jumps' ? jumpLog.describe : expandHome(config.autoForm.log.path)
       try {
         const context = await orca.host.call('workspace.readContext', {})
@@ -2028,11 +2055,13 @@ export const makeWorker = (deps: Deps): Worker => {
       return { stalled: toStalledRows(stalled) }
     })
     orca.panels.handle('stalled.dismiss', ({ key }) => {
+      noteAction('dismiss-stalled')
       stalled = new Map([...stalled].filter(([k]) => k !== key))
       postStalled()
       return { stalled: toStalledRows(stalled) }
     })
     orca.panels.handle('stalled.resume', async ({ key }) => {
+      noteAction('resume')
       const lost = stalled.get(key)
       if (!lost) return { message: 'That agent is no longer stalled' }
       if (lost.agent === null) return { message: `Orca did not say which agent ${lost.title} is, so it cannot be resumed` }
@@ -2329,6 +2358,7 @@ export const makeWorker = (deps: Deps): Worker => {
       return state
     })
     orca.panels.handle('enter.send', async () => {
+      noteAction('enter')
       // Read focus again: Enter is on only while the last jump's pane is the focused terminal (re-checked here, not only in the view).
       if (needsFocus()) await readFocus()
       const state = enterNow()
@@ -2442,6 +2472,7 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     orca.panels.handle('buttons.press', async ({ index, label }) => {
+      noteAction('button')
       const button = config.panel.buttons[index]
       if (!button || button.label !== label) {
         orca.log(`button: ${label} refused (the buttons changed; press again)`)
@@ -2450,6 +2481,7 @@ export const makeWorker = (deps: Deps): Worker => {
       return pressGated('button', button.label, pressPayload(button))
     })
     orca.panels.handle('arrows.press', async ({ key }) => {
+      noteAction('arrow')
       if (!isArrowKey(key)) {
         orca.log(`arrow: ${String(key)} refused (not an arrow key)`)
         return { ok: false, message: 'Not an arrow key' }

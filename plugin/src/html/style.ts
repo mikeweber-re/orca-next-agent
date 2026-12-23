@@ -120,7 +120,7 @@ p { margin: 0; }
 .na-section--needs .na-head { color: var(--na-accent); border-color: var(--na-accent); }
 .na-fold-head:hover { color: var(--na-text); }
 .na-fold-chev { width: 10px; height: 10px; transform: rotate(-90deg); transition: transform 0.12s; }
-.na-fold.is-open .na-fold-chev { transform: none; }
+.na-fold.is-open > .na-fold-head .na-fold-chev { transform: none; }
 .na-count { flex: none; font-variant-numeric: tabular-nums; }
 .na-group {
   display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; font-size: 11px; font-weight: 600;
@@ -279,6 +279,12 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-kv dt { color: var(--na-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .na-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .na-kv-agent { padding-left: 8px; }
+.na-week { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.na-week th, .na-week td { padding: 1px 0 1px 6px; text-align: right; white-space: nowrap; font-size: 11px; font-weight: 400; }
+.na-week th { color: var(--na-muted); }
+.na-week thead th { font-size: 10px; }
+/* The type column takes what is left and cuts long names. */
+.na-week th:first-child { width: 100%; max-width: 0; padding-left: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 .na-select { display: flex; align-items: center; gap: 8px; }
 .na-select select { flex: 1; min-width: 0; padding: 2px 4px; border-radius: var(--na-radius); border: 1px solid var(--na-line); background: var(--na-surface); }
 
@@ -606,7 +612,7 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-root--bottom .na-section--needs .na-head, .na-root--bottom .na-section.is-flash > .na-head { border-top-color: var(--na-accent); }
 .na-root--bottom .na-stalled-head { border-top-color: var(--na-amber); }
 .na-root--bottom .na-group { margin: 2px 0 6px; }
-.na-root--bottom .na-fold.is-open .na-fold-chev, .na-root--bottom .is-open > .na-row .na-chev .na-icon { transform: rotate(180deg); }
+.na-root--bottom .na-fold.is-open > .na-fold-head .na-fold-chev, .na-root--bottom .is-open > .na-row .na-chev .na-icon { transform: rotate(180deg); }
 .na-root--bottom .na-item { display: flex; flex-direction: column; }
 .na-root--bottom .na-body { order: -1; padding: 8px 8px 2px 19px; }
 .na-root--bottom .na-card { top: auto; bottom: 100%; margin: 0 0 2px; }

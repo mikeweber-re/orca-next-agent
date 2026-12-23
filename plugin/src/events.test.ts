@@ -31,6 +31,8 @@ test('jump log lines: manual jumps name the source; auto jumps are auto; ignored
   assert.deepEqual(fromJumpLog({ ts: 1, source: 'auto', event: 'jump', from: 'term_a', to: 'term_b', title: 'beta', queue: 1 })?.text, 'Auto jump to beta')
   assert.equal(fromJumpLog({ ts: 1, source: 'auto', event: 'jump', from: null, to: 'term_b', queue: 1 })?.auto, true)
   assert.equal(fromJumpLog({ ts: 1, source: 'key', event: 'duplicate', from: null, to: null, queue: 1, afterMs: 10, previous: 'key' }), null)
+  assert.equal(fromJumpLog({ ts: 1, event: 'wait', key: 'term_a', state: 'waiting', sessionType: 'other', waitedMs: 5, how: 'self' }), null)
+  assert.equal(fromJumpLog({ ts: 1, event: 'action', name: 'enter' }), null)
 })
 
 test('toggles: the switch, on or off, and the source; the kill switch cascade is auto', () => {

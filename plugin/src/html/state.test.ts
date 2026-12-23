@@ -10,7 +10,7 @@ test('the panel opens with every card and section closed and no note', () => {
   assert.deepEqual(state.full, [])
   assert.equal(state.note, null)
   assert.equal(state.now, 5)
-  assert.deepEqual([...SECTIONS], ['working', 'idle', 'snoozed', 'resolved', 'more'])
+  assert.deepEqual([...SECTIONS], ['working', 'idle', 'snoozed', 'resolved', 'more', 'week'])
 })
 
 test('one card open at a time: toggling opens it, toggling again or another closes or moves it', () => {
