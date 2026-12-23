@@ -4,16 +4,19 @@ One shortcut (`Ctrl+Shift+U`, or `Cmd+Shift+U` on macOS) jumps to the agent pane
 waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished turns (`done`) come
 after them only when the `includeDone` setting is on (off by default). Press again to cycle.
 
-The status bar shows up to six items: three counts, a Bots count (since 0.9.4), then two toggles (since 0.8.0). Each is an
-icon with a short text and a short hover (since 0.9.1 the hovers name no panes; the panel does).
+This file describes how the plugin works today. What changed in each version is in the
+[changelog](../CHANGELOG.md); a short overview and the install steps are in the [top README](../README.md).
+
+The status bar shows up to six items: three counts, a Bots count, then two toggles. Each is an
+icon with a short text and a short hover (the hovers name no panes; the panel does).
 
 | Item | Shows | Colour | Hover | Click |
 |---|---|---|---|---|
 | bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked). Click to jump (Cmd+Shift+U)` (`Ctrl+Shift+U` off macOS) | jumps to the next one |
-| activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1)` | shows the right sidebar at the Working section (`show-working`, since 0.9.1) |
-| check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1` | shows the right sidebar at the Idle section (`show-idle`, since 0.9.1) |
+| activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1)` | shows the right sidebar at the Working section (`show-working`) |
+| check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1` | shows the right sidebar at the Idle section (`show-idle`) |
 | bot | how many bot sessions are running (hidden at 0; see Session types) | grey | `Bots 2 (claude 2)` | shows the right sidebar at the Working section |
-| Auto | chevron (next) when auto jump is on, pause when off; reads "Paused" while Pause all is on (since 0.9.4) | green on, grey off, amber paused | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off; while paused, resumes |
+| Auto | chevron (next) when auto jump is on, pause when off; reads "Paused" while Pause all is on | green on, grey off, amber paused | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off; while paused, resumes |
 | Form | form icon | green on, grey off | `Auto-form on. Click to stop (Cmd+Shift+Alt+F)` (`Ctrl+Shift+Alt+F` off macOS) | turns auto-form on or off |
 
 The keys in the hovers follow Orca Settings > Shortcuts. The Working hover splits the count by
@@ -31,35 +34,36 @@ or Idle), opens it and lights it in the accent colour for a moment. The panel co
 shows and has a size; it checks every 2 s and repeats that every 30 s, and the worker forgets a
 report after 70 s.
 
-The Next Agent panel (since 0.4.0; open it from Orca's right sidebar) lists everyone in line, in
-jump order, with how long each has waited and the paired host for remote panes. Since 0.9.0 it is
+The Next Agent panel (open it from Orca's right sidebar) lists everyone in line, in
+jump order, with how long each has waited and the paired host for remote panes. It is
 an HTML panel (`"ui": "html"`) in Orca's sandboxed frame, drawn with Preact and htm vendored as
 plain ES modules in `src/html/vendor/` (no build step, no network). `src/html/panel.ts` is the
 frame entry; `src/html/view.ts` and `src/html/settings-view.ts` are the components;
 `src/html/state.ts`, `model.ts`, `actions.ts` and `settings.ts` hold every rule as pure code with
 node tests. `src/protocol.ts` types the worker requests and posts.
 
-### Panel layout (since 0.9.0)
+### Panel layout
 
 Orca's own theme greys inside the panel, with one accent colour kept to the Jump buttons, the
 Needs you header and waiting dots. The accent and, optionally, every grey come from
-`panel.theme` in config.json (since 0.9.4; see Panel theme); Orca's own theme is untouched. One
+`panel.theme` in config.json (see Panel theme); Orca's own theme is untouched. One
 list, top to bottom:
 
-- A bar in three rows: the brand ("ORCA NEXT AGENT" since 0.9.12) with the settings gear at the right;
-  a "N need you" badge and the Auto switch; then two large buttons side by side, "Jump to next" (filled
+- A bar in three rows: the brand ("ORCA NEXT AGENT") with the settings gear at the right;
+  a "N need you" badge and the Auto, Idle (When idle) and Form (auto-form) switches, Idle dimmed while
+  Auto is off; then two large buttons side by side, "Jump to next" (filled
   with the accent) and "Enter" (outlined). Enter presses Enter in the pane your last jump opened (Jump
-  to next, a card's Jump, the shortcut, auto or idle pickup); its tooltip names that pane. Since 0.9.12
-  it is on only while that pane is the focused terminal (see Arrow row and button grid). It is
+  to next, a card's Jump, the shortcut, auto or idle pickup); its tooltip names that pane. It
+  is on only while that pane is the focused terminal (see Arrow row and button grid). It is
   disabled before your first jump, when the pane is on a paired host, or once its terminal closed.
   `panel.show.enter` false hides it and Jump to next takes the whole row. Narrow sidebars drop the badge.
-- Each agent's title starts with a small mark for its provider (since 0.9.23; `src/html/provider.ts`):
+- Each agent's title starts with a small mark for its provider (`src/html/provider.ts`):
   Claude, Codex, Antigravity and Gemini have their own, any other shows its first letter, and an agent
   Orca has not named yet shows none. In Needs you, Working, Idle, Snoozed and Resolved.
 - Needs you, Working and Idle rows show the context left and the prompt cache time left ("67% 42m")
-  when a stats source is set (since 0.9.25; see Context and cache).
-- Under them (since 0.9.12): the arrow row, the target line and your own button grid.
-- Tabs (since 0.9.18): Queue (everything below), Decisions (see Decisions tab) and, since 0.9.19,
+  when a stats source is set (see Context and cache).
+- Under the bar's buttons: the arrow row, the target line and your own button grid.
+- Tabs: Queue (everything below), Decisions (see Decisions tab) and
   Events (see Live event feed). On Queue, a two-line event ticker sits under the tabs while
   something just happened.
 - A warning box when the last action did not work, with Dismiss.
@@ -67,9 +71,9 @@ list, top to bottom:
 - Needs you: one row per agent, grouped (see below). Grey placeholder rows show until the worker
   first answers.
 - Folded sections, each with its count: Working, Idle (panes not in line, with Jump; paired hosts'
-  panes too since 0.9.22, marked "on <host>"), Snoozed, Resolved, and More (today's wait-time stats,
+  panes too, marked "on <host>"), Snoozed, Resolved, and More (today's wait-time stats,
   then Group by).
-- Since 0.9.22, one small line per paired host: its saved name (else its id) and when it last answered, or that it is
+- One small line per paired host: its saved name (else its id) and when it last answered, or that it is
   failing. Nothing without paired hosts.
 
 Every row is one line that never wraps, at the sidebar's usual ~300 px and narrower: state dot,
@@ -89,14 +93,14 @@ Keys inside the panel: Up and Down (Home, End) move between rows, Enter jumps, S
 Right open and close. Orca's shortcuts do not reach a frame that has focus, so the panel runs the
 three shortcut keys in use (see Shortcuts) itself while it has focus.
 
-### Bar at the bottom (since 0.9.17, off by default)
+### Bar at the bottom (off by default)
 
 `panel.layout` (Settings > Panel > Layout) is `"top"` (the default, as above) or `"bottom"`, a
 mirror of the same panel:
 
 - The bar is pinned at the bottom. Its own rows keep the top layout's order: brand and gear, the
   badge and switches, Jump to next and Enter, the arrow row, the target line and the grid.
-- The tabs sit just above the bar (since 0.9.18), the event ticker above them, then the warning and Stalled boxes, then Needs you with its header next to them
+- The tabs sit just above the bar, the event ticker above them, then the warning and Stalled boxes, then Needs you with its header next to them
   and the next agent to jump to as the row nearest the bar. The folded sections follow upward, More
   at the top.
 - Open cards, folded sections and hover cards open upward, away from the bar (a hover card near the
@@ -106,17 +110,17 @@ mirror of the same panel:
 The panel draws the same markup in both layouts; `.na-root--bottom` in `src/html/style.ts` turns it
 around with `column-reverse` and `order`. The settings view keeps its usual layout.
 
-### Decisions tab (since 0.9.18)
+### Decisions tab
 
 The Decisions tab lists the auto-form decision log (`autoForm.log.path`, by default
 `~/.orca-next-agent/auto-form.jsonl`), newest first. Chips filter it: All, Answered, Left (left for
-Mike, dry runs included) and Cancelled, each with its count. Each entry shows the time, the
+you, dry runs included) and Cancelled, each with its count. Each entry shows the time, the
 workspace (or the agent when the log has none) and the agent, the decision, a "dry run" mark when
 `autoForm.dryRun` was on, then one line per question (`header: pick`, or the header alone when
 nothing was picked) and, unless it was answered, why. Click an entry to see each question in full
 with its options, the pick marked, and the wait, terminal and path.
 
-Since 0.9.27 a line above the list counts why the forms in it were left ("deny word 62 · type off 31").
+A line above the list counts why the forms in it were left ("deny word 62 · type off 31").
 
 When the log is empty or off, the tab says so and points at the Decision log setting (Settings >
 Auto-form). Turning the log off keeps showing the lines already written, with a note. The tab you
@@ -129,7 +133,7 @@ and reads the rotated `.1` file only when the current one holds fewer than the l
 line it writes, and after each config.json change, it posts `decisions.changed` with the same
 answer. Pure parts: `src/decisions.ts` (parse and tail), `src/html/decisions.ts` (filters and lines).
 
-### Live event feed (since 0.9.19)
+### Live event feed
 
 The worker keeps the last 200 things it did in memory (`src/events.ts`; gone when it restarts):
 
@@ -154,13 +158,13 @@ Events tab. `panel.show.ticker` (Settings > Panel > Event ticker) turns it off. 
 set in the OS, nothing slides or fades. Pure parts: `src/events.ts` (the events from each record),
 `src/html/events.ts` (merging, the ticker window, the icons).
 
-### Settings view (since 0.9.0)
+### Settings view
 
-The gear opens settings inside the panel; the back arrow returns to the line. Since 0.9.5 one
+The gear opens settings inside the panel; the back arrow returns to the line. One
 schema (`SETTINGS_SCHEMA` in `src/settings-schema.ts`) draws every knob, so each config.json value
 has an input except the file-only ones (`FILE_ONLY`: answer buttons, the rule list, feed answers,
 the log path, `categoryDefaults`). Sections, in order: Safety, Jumping, Auto-form, Notifications,
-Session types, Panel, Status bar, Theme, Shortcuts, Files. Each has a one-line intro; the open ones
+Session types, Buttons, Panel, Status bar, Theme, Shortcuts, Files. Each has a one-line intro; the open ones
 stay open until the panel reloads. A search box filters rows by label, help and config key.
 
 Each row: the label and its control, then a help line with the default and range ("Default 20 s,
@@ -178,22 +182,21 @@ and the theme editor (see Theme editor and saved themes; the session types grid,
 plug in through `SECTION_BLOCKS` in `src/html/settings-view.ts`; `BLOCK_ONLY` lists the config keys a
 block draws instead of a row.
 
-The built-in deny words are generic since 0.9.6 (merge, push, deploy, delete, send, secret and the
+The built-in deny words are generic (merge, push, deploy, delete, send, secret and the
 like). Words for your own tools go in `autoForm.denyWords`; a list there replaces the built-in one,
 so keep the built-in words in it.
 
-**Allow list** (since 0.9.27): `autoForm.allow` in config.json lists rules like
+**Allow list**: `autoForm.allow` in config.json lists rules like
 `{ "header": "Resume" }` or `{ "header": "Handoff*", "type": "tickets" }`. With any rule there, a form is
 answered only when every question's header matches one (`*` globs, any case; `type` is a session type
 id). It only narrows: deny words, approval tags, the one-Recommended rule and each type's `autoForm`
 switch still apply. Empty is no allow list. A list whose entries are all bad allows nothing. To try
 one, set `autoForm.dryRun` and read what it would have answered on the Decisions tab.
 
-**Denied sessions** (since 0.9.29): `autoForm.denySessions` lists session names (`*` globs, any case)
+**Denied sessions**: `autoForm.denySessions` lists session names (`*` globs, any case)
 whose forms always go to you. It is checked first, so no session type, workspace or allow rule gets
 past it, and a dry run logs them as left, not as "would answer". With any name listed, a form is
-answered only when `agentStats.command` gives a `session` for its terminal and that name is not listed
-(since 0.9.30): without a stats program, before its first answer, after a failed read or with no row
+answered only when `agentStats.command` gives a `session` for its terminal and that name is not listed: without a stats program, before its first answer, after a failed read or with no row
 for the terminal, forms are left for you. A pane's title, or any part of it split by `·`, can also deny
 but never clears a pane, since an agent can change its title. A list with a bad entry denies every
 session.
@@ -203,17 +206,14 @@ are written with `orca.settings.set`; config.json options go through the worker'
 which keeps the rest of the file. Shortcuts lists the key each command uses
 now; Orca has no action a plugin can run to open its settings, so it names Orca Settings >
 Shortcuts. Files opens config.json, the jump log and the auto-form log in Orca's editor
-(`files.open` in the worker). `editor.open` takes only a path inside the workspace, so since 0.9.4
+(`files.open` in the worker). `editor.open` takes only a path inside the workspace, so
 the worker hard-links the file into `.orca-next-agent/` in the focused workspace (listed in the
 repo's `.git/info/exclude`, never in .gitignore) and opens that. A hard link is the same file, so
 edits land in the real one. A link left from before is reused while it is still the same file and
 made again after a log rotation (`src/filelink.ts`). When the link fails (another volume, a paired
 host's workspace, a file that does not exist yet), the path shows with a Copy button and the reason.
 
-Before 0.9.0 the panel was a components panel (`src/panel.tsx`); 0.8.1 to 0.8.4 shipped the HTML
-panel beside it as "Next Agent (HTML preview)".
-
-### Terminal preview (since 0.5.6)
+### Terminal preview
 
 The open card shows what the agent asks (see Full prompt below), or with `preview.cleanup` off the
 last lines of its terminal (12 by default, `preview.lines`), so you can read it without jumping. The worker reads a pane's terminal when the pane joins the line and each
@@ -222,7 +222,7 @@ on a card reads it again. Escape codes, control characters, trailing spaces and 
 lines are stripped (`src/preview.ts`, pure, unit-tested). The text sits in a box with a small
 fixed height that scrolls.
 
-- This machine: host `terminal.read` (`terminal:read` capability, added in 0.5.6).
+- This machine: host `terminal.read` (`terminal:read` capability).
 - Paired hosts: their `agent.list` names no terminal, so the worker asks that host's runtime for
   the worktree's terminals (`terminal.list` with `worktree: "id:<worktree id>"`), picks the one
   whose tab and leaf match the pane, and reads it with the runtime `terminal.read` (`src/reveal.ts`,
@@ -234,7 +234,7 @@ fixed height that scrolls.
 
 `preview.enabled: false` hides the previews and the refresh buttons and stops the reads.
 
-The panel groups the line (since 0.5.9): one section per workspace by default, with a header and
+The panel groups the line: one section per workspace by default, with a header and
 its count, or one per project (repository or folder), or one flat list. Inside a section agents
 keep their jump order; sections come in the order of their oldest waiting agent. The Group by menu
 in the panel's collapsed More section changes `panel.groupBy` in the config file: the panel sends the worker
@@ -243,12 +243,12 @@ the rest of the file as you wrote it. A value `parseConfig` rejects, or a file t
 JSON, leaves the file alone and the panel says why. Names come from host `workspace.list` (its
 `project` field, else `project.list` by `projectId`). The worker keeps them and reads them again on
 `workspace.created`, `workspace.removed` and `workspace.changed`, and when a pane's workspace is
-not among them (at most every 10 s; once for a paired host's workspace, since 0.9.22). A paired-host
+not among them (at most every 10 s; once for a paired host's workspace). A paired-host
 pane whose workspace this Orca does not list goes under the workspace and repository names its host
-gives (since 0.9.22), else under its host's name; under a workspace header its row still says the host. A pane with no known workspace goes under "Unknown workspace" (or
+gives, else under its host's name; under a workspace header its row still says the host. A pane with no known workspace goes under "Unknown workspace" (or
 "Unknown project"). `src/grouping.ts` holds the names and the grouping (pure, unit-tested).
 
-### Readable previews (since 0.5.10)
+### Readable previews
 
 The preview shows the agent's message, not its screen frame. With `preview.cleanup` on (the
 default) the worker drops Claude Code's chrome from the lines it read: the input box and its
@@ -267,7 +267,7 @@ read (a message longer than the read, or another agent), it shows all the cleane
 - `preview.cleanup: false` shows the terminal's last lines as they are, done panes included.
   Changing it reads every pane again.
 
-### Full prompt (since 0.6.0)
+### Full prompt
 
 With `preview.cleanup` on, the open card shows the whole of what the agent asks, not only the last
 lines: from the start of its last message (its last `⏺` mark, which a permission question sits
@@ -287,8 +287,7 @@ small box that scrolls; a prompt over 8 lines gets "Show all", which grows the b
 
 Every agent provider Orca tracks (Claude, Codex, Gemini, others) goes through the same rules: the
 queue reads Orca's state, never the provider name. Agents on paired Orca hosts (a paired Orca
-server, any number of them) count in the same badge and are jump targets like local ones (since
-0.2.2).
+server, any number of them) count in the same badge and are jump targets like local ones.
 
 - `src/queue.ts`: the waiting list and the pick order. Pure, unit-tested.
 - `src/worker.ts`: listens to `agent.status.changed`, updates the status bar, runs the command.
@@ -297,20 +296,20 @@ server, any number of them) count in the same badge and are jump targets like lo
   pane forward with Orca's runtime `terminal.reveal`.
 - Paired hosts: Orca sends no `agent.status.changed` events for them and the host API does not
   list them. Every 30 s the worker reads which paired hosts this Orca knows, from two places: the
-  local runtime's `agent.list` (`hostScope.omittedHostIds`, as `runtime:<environment id>`) and, since
-  0.9.22, the environments saved in Orca (its own `listEnvironments`). Those records hold pairing
+  local runtime's `agent.list` (`hostScope.omittedHostIds`, as `runtime:<environment id>`) and
+  the environments saved in Orca (its own `listEnvironments`). Those records hold pairing
   secrets, so only their ids are kept. While one source fails, the hosts known before stay. Every
   5 s it polls each host's `agent.list`; each poll replaces that host's entries. A host that fails
   is polled again with backoff (up to 2 min) and drops out of the line after 2 failed polls in a
   row; a host neither source names drops out at the next read. Hosts are polled apart from each
   other, and a press waits at most 250 ms, only for hosts whose panes it knows. Its panes are revealed with `terminal.reveal` and `executionHostId: "runtime:<id>"`, as
   Orca's CLI does; there is no host-call fallback for them.
-- Paired panes in the Working and Idle lists (since 0.9.22): Jump asks the host again first, then
+- Paired panes in the Working and Idle lists: Jump asks the host again first, then
   reveals the pane the same way. A pane that is gone, a host that does not answer or a failed reveal
   says so; nothing on this machine is tried instead.
 - Session types see a paired pane's workspace, repository and path (the part of its worktree id
-  after `::`) since 0.9.22, from Orca's own names or else the host's `agent.list`.
-- Paired panes can be answered from their card since 0.9.28 (see Answers for the checks). Not for
+  after `::`), from Orca's own names or else the host's `agent.list`.
+- Paired panes can be answered from their card (see Answer from the panel for the checks). Not for
   them: Enter, the button grid, auto-form and approve rules.
 - `src/reveal.ts`: the runtime calls (tab reveal, paired hosts, remote agent lists). Host API 1.10 has no call that activates a tab: host
   `terminal.focus` (and `orca terminal switch`) focuses the pane inside its tab but leaves another
@@ -323,21 +322,20 @@ server, any number of them) count in the same badge and are jump targets like lo
 | Key | macOS | Linux, Windows |
 |---|---|---|
 | Jump to the next agent (`next-key`) | `Cmd+Shift+U` or `Ctrl+Shift+U` | `Ctrl+Shift+U` (also `Super+Shift+U`) |
-| Jump back (`back-key`, since 0.9.31) | `Cmd+Shift+Y` or `Ctrl+Shift+K` | `Ctrl+Shift+K` (also `Super+Shift+Y`) |
+| Jump back (`back-key`) | `Cmd+Shift+Y` or `Ctrl+Shift+K` | `Ctrl+Shift+K` (also `Super+Shift+Y`) |
 | Auto jump on or off (`toggle-auto-key`) | `Cmd+Shift+Alt+U` or `Ctrl+Shift+Alt+U` | `Ctrl+Shift+Alt+U` (also `Super+Shift+Alt+U`) |
-| Auto-form on or off (`toggle-auto-form-key`, since 0.8.4) | `Cmd+Shift+Alt+F` or `Ctrl+Shift+Alt+F` | `Ctrl+Shift+Alt+F` (also `Super+Shift+Alt+F`) |
+| Auto-form on or off (`toggle-auto-form-key`) | `Cmd+Shift+Alt+F` or `Ctrl+Shift+Alt+F` | `Ctrl+Shift+Alt+F` (also `Super+Shift+Alt+F`) |
 
 Every key can be changed or cleared in Orca Settings > Shortcuts (search "Next Agent"; the
 plugin's page in Orca Settings > Plugins links there too). See "Changing a key" below.
 
 Jump back is `Ctrl+Shift+K`, not `Ctrl+Shift+Y`: off macOS, Orca opens Plugins with `Ctrl+Shift+Y`.
 
-The auto-form key (since 0.8.4) is new: before it, auto-form had only the palette command and the
-Form item. `Shift+Alt+F` keeps it next to the auto jump key (same modifiers, F for form). Orca
+`Shift+Alt+F` keeps the auto-form key next to the auto jump key (same modifiers, F for form). Orca
 1.4.310 binds `Mod+Alt+F` and `Mod+Shift+F` but not `Mod+Alt+Shift+F`, and the manifest test
 checks it lands on no other Next Agent chord.
 
-The literal `Ctrl` keys (since 0.3.1) are for a PC keyboard on a Mac, where the Windows key acts
+The literal `Ctrl` keys are for a PC keyboard on a Mac, where the Windows key acts
 as Cmd, and for any machine off macOS. The manifest spells the Mac keys `Cmd`, not `Mod`: Orca
 reads `Mod` as Cmd on macOS and Ctrl elsewhere, and its validator rejects a manifest where two
 keys land on the same chord on any platform (`Mod+Shift+U` next to `Ctrl+Shift+U` fails with
@@ -345,17 +343,17 @@ keys land on the same chord on any platform (`Mod+Shift+U` next to `Ctrl+Shift+U
 desktop usually takes for itself. `src/manifest.test.ts` checks both keys per command and that no
 two collide on any platform.
 
-Hints name the key in use (since 0.8.4; one key per platform since 0.8.2). That covers the status
-bar tooltips (bell, Auto, Form) and the "Jump to next" hover in both panels. With no change in
+Hints name the key in use, one per platform. That covers the status
+bar tooltips (bell, Auto, Form) and the "Jump to next" hover in the panel. With no change in
 Orca, a hint names the default: `Cmd` on macOS, `Ctrl` on Linux and Windows. The literal `Ctrl` key
 still works on a Mac; the hints just don't name it there. After a change in Orca Settings >
 Shortcuts, the hint names the first key set there (`Mod` shown as `Cmd` on macOS, `Ctrl`
 elsewhere), and a cleared key drops out of the hint. The worker reads it from Orca's file
 (`src/keys.ts`, `src/keybindings-file.ts`) at start and on every change, and hands the names to the
-panels (`keys.get`, `keys.changed`). Settings descriptions can't branch or read the file, so they
+panel (`keys.get`, `keys.changed`). Settings descriptions can't branch or read the file, so they
 name both defaults: "Cmd+Shift+U (Mac) / Ctrl+Shift+U".
 
-### Turning the shortcuts off (since 0.3.2)
+### Turning the shortcuts off
 
 The `shortcuts` setting ("Keyboard shortcuts" in Orca Settings, under the plugin) is on by
 default. Turn it off and the keys above do nothing. It changes at once, no reload. The palette
@@ -376,7 +374,7 @@ which return without doing anything when the setting is off. The palette command
 
 To free a key for real, clear it in Orca Settings > Shortcuts (next section).
 
-### Changing a key (since 0.8.4)
+### Changing a key
 
 Orca's own Settings > Shortcuts lists plugin commands next to Orca's, and can record a new key or
 clear one for each of the four "(shortcut)" commands. The plugin adds no key settings of its own:
@@ -425,7 +423,7 @@ terminals. Found in Orca 1.4.305's renderer bundle (the plugin keybinding matche
   the status bar item, or turn off IBus's Unicode hotkey. Not tried on a Linux machine.
 - Windows: no system use known.
 
-## Jump back (since 0.9.31)
+## Jump back
 
 A jump notes the pane you were in, whatever runs there, and a "Back to <pane>" row shows above
 Jump to next. The row, the `back-key` shortcut or the "jump back" palette command returns you to it;
@@ -438,21 +436,22 @@ passed over, and with nothing left the row is gone.
   at most. Orca does not say this for a paired host, so there Back knows only panes a jump opened.
 - Pure parts in `src/back.ts`; the jump log gets `event: "back"`.
 
-## Auto jump (since 0.3.0)
+## Auto jump
 
 Off by default. Turn it on or off with `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS), by clicking the "Auto" status
 bar item, or with the `autoNext` switch in Orca Settings. The choice is saved and changes at once,
-no reload.
+no reload. Turning auto jump off, from anywhere, also turns off When idle and auto-form; turning it
+back on leaves both off.
 
 When it is on, each jump (by key, click or auto) arms the pane it brought forward. When that pane
 goes from asking (`blocked` or `waiting`) to `working` and stays working for 1.5 s, the plugin
 jumps to the next agent in line. That switch is the sign you answered it: the plugin API has no
 keystroke or focused-pane event.
 
-### When idle (since 0.7.1)
+### When idle
 
-Off by default: the `autoJumpWhenIdle` switch ("When idle") in Orca Settings, under Auto jump. With
-nothing armed, a new waiting agent only raised the badge. With When idle on (and Auto jump on), an
+Off by default: the `autoJumpWhenIdle` switch ("When idle") in Orca Settings, under Auto jump. Without it, a
+new waiting agent only raises the badge when nothing is armed. With When idle on (and Auto jump on), an
 agent that starts asking is jumped to if, 2 s later, it still waits and you look idle: no workspace
 switch for 20 s, no pane in the focused workspace working or asking, and no jump in the last 60 s.
 The jump arms it like any other, so the normal chain goes on from there. It logs
@@ -460,12 +459,12 @@ The jump arms it like any other, so the normal chain goes on from there. It logs
 names it `source: "idle"`. Orca can't see typing or reading in a plain shell or editor tab, or a
 switch in a popped-out window, so it can jump while you do that.
 
-Paired panes count too since 0.9.22: one that starts asking between two polls is picked up once per
+Paired panes count too: one that starts asking between two polls is picked up once per
 wait. Panes already asking at a host's first answer, or its first after it dropped out, are not, as
 for local panes found at start. A paired workspace in front of you holds the pickup back while a pane
 in it works or asks, if Orca's focus report names the host's worktree id (not confirmed live).
 
-It does nothing when:
+Auto jump does nothing when:
 
 - the pane flips back to resting within 1.5 s (a flicker; it stays armed for your real answer);
 - you moved to another workspace in the main window since the jump, or its terminal closed (it lets go of the pane);
@@ -473,8 +472,8 @@ It does nothing when:
 - no one else is waiting (it lets go; the log says so);
 - the pane got no answer for 10 min.
 
-Pop-out cards work too (since 0.6.1): Orca reports only the main window's focus, so the plugin no
-longer checks the workspace when the timer fires. Known limit: clicking to another workspace in the
+Pop-out cards work too: Orca reports only the main window's focus, so the plugin does
+not check the workspace when the timer fires. Known limit: clicking to another workspace in the
 main window while you answer a pane in a pop-out still lets that pane go.
 
 Within 3 s of the previous jump it waits out the rest of the 3 s, then jumps. Paired-host panes
@@ -503,13 +502,13 @@ pane leaves the line for `working` (you answered it).
 - The hooks need no capability beyond `agent:read`, but adding them to `contributes.hooks` changes
   what the plugin asks for, so Orca asks to approve the plugin again on the next load.
 
-## Answer from the panel (since 0.5.11)
+## Answer from the panel
 
 The open card of an agent on this machine has answer buttons and a reply box under what it asks.
 A button types its text into that agent's terminal; the reply box types what you wrote and presses
 Enter (an empty reply sends nothing). The panel sends `queue.answer` `{ key, text, enter }` (a
 reply adds `as: "replied"` with `feed.enabled` on); the worker types it with host
-`terminal.sendText` (capability `terminal:send`, added in 0.5.11) and answers what happened. A
+`terminal.sendText` (capability `terminal:send`) and answers what happened. A
 failed answer shows in the warning box at the top. On a permission request the panel shows
 Approve and Deny (see below) and leaves out the answer buttons that type the same as them, so
 with the defaults it shows Approve, Deny and "Yes, always".
@@ -533,7 +532,7 @@ No is Esc, not a digit, because Claude numbers No 3 or 4 depending on the menu. 
   to jump to it. `src/answer.ts` holds that check (pure, unit-tested).
 - The pane stays in line after an answer. It leaves by itself when its agent reports `working`,
   the same as when you type in the terminal, so auto jump and the pending call behave as usual.
-- Paired-host cards (since 0.9.28) get the buttons and the reply box once the worker has read the
+- Paired-host cards get the buttons and the reply box once the worker has read the
   pane's prompt (`preview.enabled` on). A press asks the host again and sends with `orca terminal send
   --environment` only if every check holds: the host answers now, the pane has the same state and
   `updatedAt` the panel showed, its terminal is looked up again, the rendered screen still ends in the
@@ -543,7 +542,7 @@ No is Esc, not a digit, because Claude numbers No 3 or 4 depending on the menu. 
 - `answers.enabled: false` hides the buttons and the box and the worker refuses `queue.answer`;
   `answers.reply: false` hides only the box.
 
-## Approve and deny rules (since 0.5.12, off by default)
+## Approve and deny rules (off by default)
 
 Rules in the client config refuse or answer tool calls by themselves. `rules.enabled` is `false`
 and `rules.list` is empty by default: the plugin approves nothing without a rule you wrote.
@@ -586,19 +585,19 @@ and `rules.list` is empty by default: the plugin approves nothing without a rule
   expression is reported by the config parser and skipped; the other rules stay.
 - `src/rules.ts` holds the matching (pure, unit-tested).
 
-## Approve, Deny and Resolved (since 0.5.13; one list since 0.6.0)
+## Approve, Deny and Resolved
 
-From 0.5.13 to 0.5.14 these lived in a Feed tab beside the Line tab. Since 0.6.0 they are part of
-the one list: a card is a permission request when its agent has a pending tool call or is
+These are part of the one list: a card is a permission request when its agent has a pending tool call or is
 `blocked`; any other wait is a question.
 
-- Approve and Deny show on the open card of a permission request on this machine, with
+- Approve and Deny show on the open card of a permission request, with
   `feed.enabled` on. Approve types `feed.approveAnswer` (default `1`, no Enter: Claude Code's Yes)
   and Deny types `feed.denyAnswer` (default Esc, no Enter: cancels any Claude Code menu), through
   the same `queue.answer` the answer buttons use, with `as: "approved" | "denied"`. They need
   `feed.enabled`, not `answers.enabled`.
-- Paired-host cards get Jump only, as with the answer buttons: host `terminal.sendText` reaches
-  this machine's terminals only. A local pane with no terminal id gets no Approve or Deny either.
+- Paired-host cards get them when they get the answer buttons, with the same checks (see Answer from
+  the panel), and Jump only until then. Host `terminal.sendText` reaches this machine's terminals only,
+  so these go out with `orca terminal send --environment`. A local pane with no terminal id gets no Approve or Deny either.
 - Resolved (collapsed, near the bottom): when a blocked or waiting agent leaves the line, it moves
   to the top of "Resolved" with when and how: "approved / denied / replied in panel" (a panel
   button or reply sent for it in the last 2 minutes), "terminal closed" (its terminal or workspace
@@ -611,16 +610,16 @@ the one list: a card is a permission request when its agent has a pending tool c
   "denied by a rule". The "auto-approved: ..." notes the worker sends for a minute after an
   approve rule pressed its button also show in Resolved, until the history has that request.
 - `feed.enabled: false` hides Approve, Deny and Resolved; permission cards get the answer buttons
-  instead. `feed.defaultTab` is still accepted but does nothing now that there are no tabs.
+  instead. `feed.defaultTab` is still accepted but does nothing: the panel has no Feed or Line tab.
 - `src/feed.ts` builds the items, moves the ones that left into the history, and picks how each
   was resolved (pure, unit-tested); the worker keeps the feed and posts `feed.changed` when it
   changes.
 
-## Snooze and pin (since 0.5.5)
+## Snooze and pin
 
 The open card has a Snooze button (pause icon) and a Pin button (star icon, filled in accent
-while pinned). A pinned card also shows a "★ pinned" badge. The "Auto" status bar item
-uses play and stop (since 0.6.0), so pause means snooze only.
+while pinned). A pinned card also shows a "★ pinned" badge. In the status bar, a pause
+icon on the "Auto" item means auto jump is off or paused.
 
 - Snooze hides the agent from the line for `snooze.minutes` (default 10). A snoozed agent does
   not count in the badge, and the shortcut and auto jump skip it. It shows in the panel's
@@ -636,6 +635,7 @@ reload, or Orca restarting the worker after a file in the plugin folder changes)
 `snooze.enabled` and `pin.enabled` in the config file hide the buttons and clear what is held.
 `src/holds.ts` holds the rules (pure, unit-tested); `src/worker.ts` holds the state and the timer
 that brings an agent back when its snooze runs out; the panel sends `queue.hold`.
+
 ## Wait-time stats
 
 The worker records every wait: a pane entering the line until it leaves it (you answered it, its
@@ -660,7 +660,7 @@ and duration in milliseconds.
 - Adding `storage:own` changes what the plugin asks for, so Orca asks to approve it again on the
   next load.
 
-## Context and cache (since 0.9.25, off by default)
+## Context and cache (off by default)
 
 `agentStats.command` in config.json names a program (with arguments, run with no shell) that prints
 the Agent Cards stats contract v1: a JSON array, one object per agent, with `handle` (its Orca
@@ -679,7 +679,7 @@ terminal handle), `contextLeftPct` and `cacheExpiresAt` (epoch seconds), and opt
 - `src/agentstats.ts` parses and joins (pure; a copy of Agent Cards' `contract.ts`), `src/orcacli.ts`
   runs the program. Figures travel in their own `agentStats.changed` event, so they never repost the line.
 
-**Cache going cold** (since 0.9.26, off by default): turn on `coldAlert` for a session type (column A in
+**Cache going cold** (off by default): turn on `coldAlert` for a session type (column A in
 the grid) and an idle agent of that type gets one desktop notice when its prompt cache has
 `agentStats.coldAlertMinutes` (10) left, with the panel open or closed. One notice per cache window: a
 turn that warms the cache, or the cache going cold, arms it again. Working and asking agents get none
@@ -687,7 +687,7 @@ turn that warms the cache, or the cache going cold, arms it again. Working and a
 `notify.quietHours` holds these back; `notify.enabled` does not. A worker restart forgets which panes
 were already alerted. `src/coldalert.ts` holds the rule (pure).
 
-## Session types (since 0.9.4)
+## Session types
 
 `categories` in config.json sorts panes into session types. Each row has an `id`, an optional
 `label`, a `match` and the `controls` it changes. The first row that matches a pane wins; panes no
@@ -716,7 +716,7 @@ and the counts, with `statusItem` on. A config row with id `bot` adds its globs 
 and `enabled: false` turns it off. The needs you item's hover adds "+N hidden" for asking panes a
 type keeps out of the line.
 
-### The grid in settings (since 0.9.6)
+### The grid in settings
 
 The Session types section draws the types as a grid: one row per type in match order, Everything
 else (the `other` row, `categoryDefaults`) pinned last, and the nine on/off controls as columns
@@ -744,14 +744,14 @@ The old `autoForm.workspaces` and `autoForm.blockWorkspaces` keys are read as tw
 first) and logged, so an old file keeps working. `src/categories.ts` holds the rules (pure,
 unit-tested).
 
-## Arrow row and button grid (since 0.9.12)
+## Arrow row and button grid
 
 Under Jump to next and Enter, top to bottom:
 
 - **Arrow row**: four small buttons, ← ↑ ↓ →, that send the arrow keys' raw bytes (`ESC [D`, `ESC [A`,
   `ESC [B`, `ESC [C`).
-- **Target line**: "→ susan · REN-1234" (pane title and workspace) when the buttons are on, or why
-  they are off: "Jump to a pane first", "Focus moved to cody; jump or click back to enable".
+- **Target line**: "→ lead · PROJ-1" (pane title and workspace) when the buttons are on, or why
+  they are off: "Jump to a pane first", "Focus moved to reviewer; jump or click back to enable".
 - **Button grid**: your own buttons from `panel.buttons`, 3x3 per page. More than 9 page with the
   side arrows (full-height tap zones), the dots under the grid, or Left/Right while the grid has
   focus. Arrows and dots hide with one page; the grid hides with no buttons.
@@ -802,7 +802,7 @@ At most 63. Bad entries are left out, one problem each. A sample list:
 `panel.show` switches each piece (all on by default; also in the gear's Panel section): `enter`,
 `arrows`, `buttons` (the grid) and `target` (the line; it shows only with the arrows or the grid).
 
-## Pause all (since 0.9.4)
+## Pause all
 
 One switch stops everything automatic: auto jump, When idle, auto-form and approve rules. Manual
 jumps, answers you type and the panel keep working. Turn it on with the "Pause all" command or the
@@ -810,7 +810,7 @@ jumps, answers you type and the panel keep working. Turn it on with the "Pause a
 click (or the auto jump key) resumes. Pausing lets go of the armed pane, stops idle checks, forgets
 pending approvals and leaves waiting delayed forms for you (logged `paused (pauseAll)`).
 
-## Safety and timing knobs (since 0.9.4)
+## Safety and timing knobs
 
 | Key | Type | Default | What it does |
 |---|---|---|---|
@@ -830,7 +830,7 @@ pending approvals and leaves waiting delayed forms for you (logged `paused (paus
 The settings view lists the new keys, plus a read-only Permissions group: each capability the
 plugin holds and which switches gate it (`permissions.get`).
 
-## Panel theme (since 0.9.4)
+## Panel theme
 
 `panel.theme` sets the panel's colours. `accentUsage` is `"sparse"` (the default: Jump buttons,
 the Needs you header, waiting dots) or `"full"` (also the brand, waiting state labels, card labels, key hints, note and card borders, and button hovers).
@@ -839,15 +839,15 @@ the Needs you header, waiting dots) or `"full"` (also the brand, waiting state l
 Only `accent` has a built-in default: `#7c5cff` dark, `#6941e0` light. Hover shades are mixed
 from the accent. `src/html/theme.ts` holds the rules.
 
-### Theme editor and saved themes (since 0.9.7)
+### Theme editor and saved themes
 
 The gear's Theme section edits a draft; nothing changes until you press Apply.
 
 - A strip of cards: the presets Default (fixed built-in greys), Follow Orca (every color null, so
   the greys come from Orca's theme) and Ember (orange `#ff4f00` accent, sparse), then your saved
   themes, and Import. Clicking a card loads it into the draft. The card in use has a dot; a
-  `panel.theme` that matches no card shows as "Custom (not saved)". A file from before 0.9.7 keeps
-  working as it is: its `panel.theme` is still what the panel draws.
+  `panel.theme` that matches no card shows as "Custom (not saved)". A file with a `panel.theme` and
+  no `panel.themeName` works as it is: `panel.theme` is what the panel draws.
 - Editor: a Dark / Light tab, the accent, Accent use (Sparse / Full), and the seven greys under
   "Advanced greys". Each color is a swatch plus a hex box; empty means built-in. A bad hex turns
   the row red and stays out of the draft. A changed color shows a reset back to the card's value.
@@ -868,7 +868,7 @@ The gear's Theme section edits a draft; nothing changes until you press Apply.
 Pure parts: `src/html/themes.ts` (presets, matching, import and export, the draft); the view is
 `src/html/theme-editor.ts`, plugged in as `SECTION_BLOCKS.theme`.
 
-## Update button (since 0.9.21)
+## Update button
 
 The worker checks `origin/main` 15 s after it starts and every 30 min after that (`git fetch` in
 the plugin's own folder, found from `src/update.ts`'s path). When `BUILD` in `src/build.ts` there is
@@ -884,20 +884,20 @@ newer, you get one desktop notification and the header shows a button beside the
   the button doesn't merge. Pressing it says what changed. Update by hand: `git pull`, then
   `orca plugin enable local.next-agent` prints the fingerprint to approve.
 
-**Reload button** (since 0.9.24): the round arrow beside the gear, always shown. It checks `origin/main`
+**Reload button**: the round arrow beside the gear, always shown. It checks `origin/main`
 at once. A newer version goes the same way as the Update button, with the same refusals. With nothing
 newer, or GitHub out of reach, it restarts the plugin on the files already here (`orca plugin dev reload`,
 then `orca plugin restart`, since a reload alone leaves the worker running when no file changed).
 
 **Releasing:** count up `BUILD` in `src/build.ts` with every release. Leave `orca-plugin.json`'s
 `version` alone unless access, commands, shortcuts, panels or status bar items change, because Orca
-asks for re-approval whenever that version changes (tested: 0.9.21 in the manifest went pending; the
-same code labeled 0.9.20 kept running). Settings and description changes don't need approval. The
+asks for re-approval whenever that version changes (tested: the same code went pending under a new
+manifest version and kept running under the old one). Settings and description changes don't need approval. The
 check never passes `--approve`.
 
-## Client config (since 0.5.0)
+## Client config
 
-`~/.orca-next-agent/config.json` (in your home folder, since 0.5.1) turns parts of the plugin on
+`~/.orca-next-agent/config.json` (in your home folder) turns parts of the plugin on
 and off. The worker
 writes it with every default on first run, reads it at every start, and applies a change as soon
 as you save it (no reload). Leave a key out to keep its default. A wrong type, a value outside its
@@ -916,7 +916,7 @@ default.
 | `panel.enabled` | boolean | `true` | Show the list in the sidebar panel. Orca cannot remove a panel at runtime, so when `false` the panel only says it is turned off, and the worker stops sending it rows. |
 | `panel.groupBy` | `"none"`, `"workspace"` or `"project"` | `"workspace"` | Group the panel's list by workspace, by project, or not at all. The panel's Group by menu writes this key. |
 | `panel.buttons` | array of `{ label, type, value, enter?, color? }`, at most 63 | `[]` | The button grid (see Arrow row and button grid). Bad entries are left out, one problem each. |
-| `panel.show` | `{ enter, arrows, buttons, target, ticker }`, booleans | all `true` | Which pieces of the bar to draw. Enter off: Jump to next takes the whole row. `ticker` (since 0.9.19): the event ticker under the tabs. |
+| `panel.show` | `{ enter, arrows, buttons, target, ticker }`, booleans | all `true` | Which pieces of the bar to draw. Enter off: Jump to next takes the whole row. `ticker`: the event ticker under the tabs. |
 | `panel.layout` | `"top"` or `"bottom"` | `"top"` | Where the bar sits; `"bottom"` mirrors the panel (see Bar at the bottom). |
 | `pendingTool.enabled` | boolean | `true` | Show the tool call each agent is waiting to run on its panel card (see Pending tool call). |
 | `notify.enabled` | boolean | `true` | Send desktop notifications for long waits (see Notifications). |
@@ -940,14 +940,25 @@ default.
 | `answers.reply` | boolean | `true` | Show a text box that types its text and presses Enter. |
 | `rules.enabled` | boolean | `false` | Apply `rules.list` (see Approve and deny rules). |
 | `rules.list` | array of `{ action: "approve" \| "deny"; agent?: string; tool: string; match?: string; reason?: string; answer?: string }` | `[]` | Approve and deny rules; deny wins. A bad rule or invalid `match` regex is logged and skipped. |
-| `feed.enabled` | boolean | `true` | Show Approve and Deny on permission requests, and the Resolved section (see Approve, Deny and Resolved). `false`: neither, and the worker refuses those buttons. Before 0.6.0 it showed the Feed and Line tabs. |
-| `feed.defaultTab` | `"feed"` or `"line"` | `"feed"` | Accepted but does nothing since 0.6.0 (the panel has no tabs). Kept so older files still parse cleanly. |
+| `feed.enabled` | boolean | `true` | Show Approve and Deny on permission requests, and the Resolved section (see Approve, Deny and Resolved). `false`: neither, and the worker refuses those buttons. |
+| `feed.defaultTab` | `"feed"` or `"line"` | `"feed"` | Accepted but does nothing (the panel has no Feed or Line tab). Kept so older files still parse cleanly. |
 | `feed.historySize` | number, 0 to 200 | `30` | How many resolved requests the feed keeps, in worker memory. |
 | `feed.approveAnswer` | `{ text: string; enter: boolean }` | `1`, no Enter | What Approve types (Claude Code's Yes). |
 | `feed.denyAnswer` | `{ text: string; enter: boolean }` | Esc, no Enter | What Deny types (cancels any Claude Code menu). |
 | `preview.cleanup` | boolean | `true` | Drop agent chrome from the preview; a finished turn shows the agent's last message (see Readable previews). |
 
-Keys added in 0.9.4 are in Session types, Safety and timing knobs and Panel theme above.
+More keys are described above: Session types, Safety and timing knobs (it also has
+`autoForm.dryRun`, `autoForm.activeHours` and `autoForm.perWorkspaceHour`), Panel theme, and, for
+`autoForm.allow` and `autoForm.denySessions`, Settings view. The rest of the `autoForm` block:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `autoForm.agents` | array of strings | `["claude"]` | Agents whose forms may be answered. |
+| `autoForm.denyWords` | array of strings | the built-in words | A form with one of these words, or a common form of it, anywhere in it is left for you. A list here replaces the built-in one. |
+| `autoForm.delayMinutes` | number, at least 0 | `5` | Wait this long before answering, so you can answer first. After it, a form still open is cancelled with Esc and the picks are typed as one `[auto-form]` message. `0` refuses the form at once, with the picks as the reason. |
+| `autoForm.perHour` | int, 0 to 100 | `10` | At most this many answers an hour across all panes. `0` never answers. |
+| `autoForm.log.enabled` | boolean | `true` | Write the decision log (see Decisions tab). |
+| `autoForm.log.path` | string | `~/.orca-next-agent/auto-form.jsonl` | Where the decision log goes. |
 
 `includeDone`, `autoNext`, `autoJumpWhenIdle`, `shortcuts`, `autoForm` and `pauseAll` stay in Orca Settings; the file holds the rest.
 
@@ -960,17 +971,16 @@ The file is outside the plugin folder on purpose. Orca hashes every file in the 
 except `.git` (`orca plugin inspect .` changed from `1bc17b60…` to `c0236bcf…` when only a
 `config.json` there changed), the approval fingerprint is bound to that hash, and an installed
 plugin's worker re-hashes its folder at start and refuses to run on "content hash mismatch"
-(Orca 1.4.308's bundle). No ignore file or files list excludes a file from the hash. In 0.5.0 the
-file lived in `plugin/.orca-next-agent/`, which would have stopped an installed copy after its
-first start; that old file, if present, is no longer read. The worker watches the home folder
+(Orca 1.4.308's bundle). No ignore file or files list excludes a file from the hash. A `config.json`
+in `plugin/.orca-next-agent/` is not read. The worker watches the home folder
 (`fs.watch`, 200 ms debounce, stopped in `deactivate`), so a save applies without a reload.
 
-## Notifications (since 0.5.3)
+## Notifications
 
 When an agent has waited `notify.afterMinutes` (10 by default), Orca shows a desktop notification
 (host `notifications.show`, capability `notifications:show`). The title names the agent and its
 state ("PROJ-1 is blocked"); the body says how long and where ("Waiting for you for 10 min in
-na-t03", or "in paired host DevServer"). It comes once per wait: a wait starts when a pane joins
+my-app", or "in paired host DevServer"). It comes once per wait: a wait starts when a pane joins
 the line and ends when it leaves, so a pane that changes from waiting to blocked keeps its wait,
 and one that leaves and comes back starts a new one. With `notify.onFirst` on, the plugin also
 notifies when the line goes from empty to one agent ("Now waiting for you in ..."); this can fire
@@ -980,7 +990,7 @@ at start when exactly one agent is already waiting. Done panes count only when `
 after every change to the line and keeps one timer for the next pane due, cleared in `deactivate`.
 Orca decides how the notification looks and whether the OS shows it; the worker logs `delivered`.
 
-## Stalled agents (since 0.5.8)
+## Stalled agents
 
 When the terminal of an agent in line disappears (closed tab, crash), the worker drops it from the
 line as before, and with `resume.enabled` on it keeps the agent in the panel's "Stalled" warning box at the top
@@ -1016,8 +1026,7 @@ already showed who is next, and the press would move past it. `idle` is a When i
 writes a line, `{ts, event: "toggle", feature: "auto-jump" | "idle-pickup" | "auto-form" | "pause-all", on, source}`, with `source`
 `key`, `palette` (the palette or the status bar item; Orca runs the same command for both and does
 not say which), `settings` (the switch in Orca Settings or the panel) or `auto-off` (turned off
-because auto jump was turned off). Since 0.9.19 idle pickup toggles, and pause all changed in Orca
-Settings or the panel, are logged too. The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
+because auto jump was turned off). The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
 `jump: <source> <from> -> <to>` line and a `Jumped to <title> (<state>) via <source>` line, but keeps
 only about 200 lines.
 
@@ -1029,6 +1038,20 @@ orca plugin test .
 orca plugin dev watch .    # loads this folder into Orca (asks for approval); Ctrl-C unloads it
 ```
 
-Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`, `shortcuts`. Everything else: `~/.orca-next-agent/config.json` (see Client config).
+Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`, `autoJumpWhenIdle`, `pauseAll`,
+`shortcuts`, `autoForm`. Everything else: `~/.orca-next-agent/config.json` (see Client config).
 
-Keep `.orca/` (typings from `orca plugin types`) out of this folder; see the top README.
+### Typings and the approval
+
+Keep `.orca/` (typings from `orca plugin types`) out of this folder. `orca plugin dev load` writes
+typings into `plugin/.orca/` after it hashes the folder for the approval. The worker then fails its
+integrity check ("content hash mismatch") and Orca marks it errored. To fix it, move `plugin/.orca/`
+out of the folder, then:
+
+```sh
+orca plugin enable local.next-agent --approve <fingerprint>
+orca plugin restart local.next-agent
+```
+
+Don't run `dev load` again while the plugin is loaded. To get typings for `tsc`, run
+`orca plugin types` and move them out again before Orca reloads.
