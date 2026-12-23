@@ -3,9 +3,42 @@
 Newest first. From 0.9.21 the version is `BUILD` in `plugin/src/build.ts`; before that it was the
 `version` in `plugin/orca-plugin.json`. How things work today is in [plugin/README.md](plugin/README.md).
 
-## 0.9.32 (unreleased)
+## 0.9.32 (2026-12-23)
 
-- To be filled in at release.
+Orca asks for approval again, because a command and settings were removed.
+
+### Added
+
+- Jump order: `jump.order` set to `quick` puts permission requests first, then forms, then free-text
+  questions. An agent that has waited `notify.afterMinutes` goes ahead of them. Oldest first stays the
+  default.
+- The auto-form dry run (`autoForm.dryRun`) also works with auto-form off. It checks and logs every form
+  and answers none, so you can see what auto-form would do before you turn it on.
+<!-- Stream D (answer from the row) and stream B (usage log, weekly wait report): add here. -->
+
+### Changed
+
+- Auto jump passes over an agent that started waiting under 5 seconds ago while an older one is in line.
+  When everyone is that new, it waits until the first has waited 5 seconds.
+<!-- Stream B (stats cap): add here. -->
+
+### Fixed
+
+- Turning the dry run on now also stops a form that auto-form was already waiting to answer.
+
+### Removed
+
+- **Pause all**: the `pauseAll` switch, the "Pause all" palette command and the amber "Paused" state. If
+  you had it on when you updated, that pause is gone: auto jump, auto-form and approve rules follow their
+  own switches again (`autoNext`, `autoForm`, `rules.enabled`). To stop them, turn auto jump off (that
+  also turns auto-form off), and set `rules.enabled` to `false` for approve rules.
+- **When idle** (idle pickup): the `autoJumpWhenIdle` switch, the panel's Idle switch,
+  `autoJump.idleQuietSeconds`, `autoJump.idleCooldownSeconds` and the session type control `idlePickup`.
+  Auto jump now moves on only from a pane you answered.
+- **`feed.defaultTab`**: it did nothing since 0.6.0.
+
+An older config.json that still holds these keys loads as before: they are ignored without a log line,
+and every other setting and session type stays. You can delete them.
 
 ## 0.9.31 (2026-12-23)
 

@@ -3,6 +3,7 @@
 One shortcut (`Ctrl+Shift+U`, or `Cmd+Shift+U` on macOS) jumps to the agent pane that has waited longest for you. Agents
 waiting on you (Orca's `blocked` or `waiting`) go first, oldest first; finished turns (`done`) come
 after them only when the `includeDone` setting is on (off by default). Press again to cycle.
+`jump.order` can put quick answers first instead (see Jump order).
 
 This file describes how the plugin works today. What changed in each version is in the
 [changelog](../CHANGELOG.md); a short overview and the install steps are in the [top README](../README.md).
@@ -16,7 +17,7 @@ icon with a short text and a short hover (the hovers name no panes; the panel do
 | activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1)` | shows the right sidebar at the Working section (`show-working`) |
 | check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1` | shows the right sidebar at the Idle section (`show-idle`) |
 | bot | how many bot sessions are running (hidden at 0; see Session types) | grey | `Bots 2 (claude 2)` | shows the right sidebar at the Working section |
-| Auto | chevron (next) when auto jump is on, pause when off; reads "Paused" while Pause all is on | green on, grey off, amber paused | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off; while paused, resumes |
+| Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off |
 | Form | form icon | green on, grey off | `Auto-form on. Click to stop (Cmd+Shift+Alt+F)` (`Ctrl+Shift+Alt+F` off macOS) | turns auto-form on or off |
 
 The keys in the hovers follow Orca Settings > Shortcuts. The Working hover splits the count by
@@ -50,10 +51,9 @@ Needs you header and waiting dots. The accent and, optionally, every grey come f
 list, top to bottom:
 
 - A bar in three rows: the brand ("ORCA NEXT AGENT") with the settings gear at the right;
-  a "N need you" badge and the Auto, Idle (When idle) and Form (auto-form) switches, Idle dimmed while
-  Auto is off; then two large buttons side by side, "Jump to next" (filled
+  a "N need you" badge and the Auto and Form (auto-form) switches; then two large buttons side by side, "Jump to next" (filled
   with the accent) and "Enter" (outlined). Enter presses Enter in the pane your last jump opened (Jump
-  to next, a card's Jump, the shortcut, auto or idle pickup); its tooltip names that pane. It
+  to next, a card's Jump, the shortcut or auto jump); its tooltip names that pane. It
   is on only while that pane is the focused terminal (see Arrow row and button grid). It is
   disabled before your first jump, when the pane is on a paired host, or once its terminal closed.
   `panel.show.enter` false hides it and Jump to next takes the whole row. Narrow sidebars drop the badge.
@@ -115,12 +115,14 @@ around with `column-reverse` and `order`. The settings view keeps its usual layo
 The Decisions tab lists the auto-form decision log (`autoForm.log.path`, by default
 `~/.orca-next-agent/auto-form.jsonl`), newest first. Chips filter it: All, Answered, Left (left for
 you, dry runs included) and Cancelled, each with its count. Each entry shows the time, the
-workspace (or the agent when the log has none) and the agent, the decision, a "dry run" mark when
-`autoForm.dryRun` was on, then one line per question (`header: pick`, or the header alone when
+workspace (or the agent when the log has none) and the agent, the decision, a "dry run" mark
+for a form a dry run would have answered and for every form that came in while auto-form was off, then one line per question (`header: pick`, or the header alone when
 nothing was picked) and, unless it was answered, why. Click an entry to see each question in full
 with its options, the pick marked, and the wait, terminal and path.
 
 A line above the list counts why the forms in it were left ("deny word 62 · type off 31").
+Lines a dry run writes always count as Left, never as Answered. In the count line, "dry run, would
+answer" is how many forms passed every check and were left only because of the dry run.
 
 When the log is empty or off, the tab says so and points at the Decision log setting (Settings >
 Auto-form). Turning the log off keeps showing the lines already written, with a note. The tab you
@@ -140,9 +142,9 @@ The worker keeps the last 200 things it did in memory (`src/events.ts`; gone whe
 | Kind | From | Text, for example | Auto |
 |---|---|---|---|
 | jump | a jump log line from the shortcut, the palette or status bar, Jump to next, a card's Jump; a Working or Idle list jump | `Jumped to lead (shortcut)` | no |
-| auto-jump, idle-jump | a jump log line from auto jump or idle pickup | `Auto jump to lead`, `Idle pickup: lead` | yes |
-| form-answered, form-left, form-cancelled | a decision log record (written or not: the event comes even with the log off) | `Auto-form left PROJ-1 for you: deny word: push`, with `Dry run: ` in front for dry runs | yes |
-| toggle | a jump log toggle line: auto jump, idle pickup, auto-form, pause all | `Idle pickup off (auto jump turned off)` | only the kill switch cascade |
+| auto-jump | a jump log line from auto jump | `Auto jump to lead` | yes |
+| form-answered, form-left, form-cancelled | a decision log record (written or not: the event comes even with the log off) | `Auto-form left PROJ-1 for you: deny word: push`, with `Dry run: ` in front for a dry run's picks and for every form that came in while auto-form was off | yes |
+| toggle | a jump log toggle line: auto jump, auto-form | `Auto-form off (auto jump turned off)` | only when auto jump going off turned auto-form off |
 | rule | an approve rule's press, a deny rule's refusal | ``Approve rule pressed Yes for lead: Bash `npm test` `` | yes |
 | resolved | a request leaving the feed (answered in the panel or the terminal, terminal closed, the agent went on) | `lead: answered in the terminal` | no |
 
@@ -191,7 +193,7 @@ so keep the built-in words in it.
 answered only when every question's header matches one (`*` globs, any case; `type` is a session type
 id). It only narrows: deny words, approval tags, the one-Recommended rule and each type's `autoForm`
 switch still apply. Empty is no allow list. A list whose entries are all bad allows nothing. To try
-one, set `autoForm.dryRun` and read what it would have answered on the Decisions tab.
+one, set `autoForm.dryRun` and read what it would have answered on the Decisions tab; auto-form can stay off.
 
 **Denied sessions**: `autoForm.denySessions` lists session names (`*` globs, any case)
 whose forms always go to you. It is checked first, so no session type, workspace or allow rule gets
@@ -201,7 +203,17 @@ for the terminal, forms are left for you. A pane's title, or any part of it spli
 but never clears a pane, since an agent can change its title. A list with a bad entry denies every
 session.
 
-Orca settings (`autoNext`, `autoJumpWhenIdle`, `includeDone`, `shortcuts`, `autoForm`, `pauseAll`)
+**Dry run** (`autoForm.dryRun`): every form is checked and logged, and none is answered. This works
+with the auto-form switch off too, so you can see what it would do before you turn it on. A form that
+passes every check gets a line with `dryRun: true` and its picks; any other form gets its usual line
+with the reason. Lines for forms that came in while the switch was off also have `switchOn: false`; no
+`switchOn` means it was on. Turning the dry run on also covers a form auto-form is already waiting to
+answer: when its delay ends, it is left for you. A dry run spends none of the hourly limits, so a real
+run could answer fewer forms than the log says. With `autoForm.denySessions` set, a dry run also runs
+`agentStats.command` while the switch is off, to get session names. With `dryRun` false and the switch
+off, forms are not checked or logged. The log lines need `autoForm.log.enabled` on.
+
+Orca settings (`autoNext`, `includeDone`, `shortcuts`, `autoForm`)
 are written with `orca.settings.set`; config.json options go through the worker's `config.set`,
 which keeps the rest of the file. Shortcuts lists the key each command uses
 now; Orca has no action a plugin can run to open its settings, so it names Orca Settings >
@@ -236,7 +248,8 @@ fixed height that scrolls.
 
 The panel groups the line: one section per workspace by default, with a header and
 its count, or one per project (repository or folder), or one flat list. Inside a section agents
-keep their jump order; sections come in the order of their oldest waiting agent. The Group by menu
+keep their jump order; sections come in the order of their oldest waiting agent,
+or, with `jump.order` set to `quick`, in the order of their first agent in line. The Group by menu
 in the panel's collapsed More section changes `panel.groupBy` in the config file: the panel sends the worker
 a `config.set` request with only that key, and the worker writes it into `config.json`, keeping
 the rest of the file as you wrote it. A value `parseConfig` rejects, or a file that is not valid
@@ -290,6 +303,7 @@ queue reads Orca's state, never the provider name. Agents on paired Orca hosts (
 server, any number of them) count in the same badge and are jump targets like local ones.
 
 - `src/queue.ts`: the waiting list and the pick order. Pure, unit-tested.
+- `src/order.ts`: the quick answers first order (`jump.order`). Pure, unit-tested.
 - `src/worker.ts`: listens to `agent.status.changed`, updates the status bar, runs the command.
   At start it reads the agents already waiting (`workspace.list` + `agents.list`). On each press it
   drops panes whose terminal is gone (`terminal.list`), then brings the pane's workspace, tab and
@@ -436,33 +450,46 @@ passed over, and with nothing left the row is gone.
   at most. Orca does not say this for a paired host, so there Back knows only panes a jump opened.
 - Pure parts in `src/back.ts`; the jump log gets `event: "back"`.
 
+## Jump order
+
+The `jump.order` option (gear > Jumping > Order) says who goes first. The panel, the shortcut and
+auto jump use the same order.
+
+- `oldest` (Oldest first, the default): pinned agents, then agents that ask before finished turns,
+  then the higher session type `priority`, then the longest wait.
+- `quick` (Quick answers first): pins, finished turns last and session type `priority` work the
+  same. Among equals, permission requests go first, then question forms, then free-text questions,
+  oldest first inside each.
+
+With `quick`, an agent that has waited `notify.afterMinutes` (10 by default) goes ahead of those
+three groups, so nobody is left behind. It does not pass a pin or a higher `priority`. This limit
+counts with notifications off too, and a session type's `notifyAfterMinutes` does not change it. Open
+panels move the agent up when it crosses the limit.
+
+The groups come from the tool call the agent announced: a pending `AskUserQuestion` is a form, any
+other pending call is a permission request. An agent with no known call counts as free text: every
+agent on a paired host, and an agent that was already asking when the plugin started. With
+`pendingTool.enabled` off no call is known, so the order is the same as oldest first.
+
 ## Auto jump
 
 Off by default. Turn it on or off with `Ctrl+Shift+Alt+U` (or `Cmd+Shift+Alt+U` on macOS), by clicking the "Auto" status
 bar item, or with the `autoNext` switch in Orca Settings. The choice is saved and changes at once,
-no reload. Turning auto jump off, from anywhere, also turns off When idle and auto-form; turning it
-back on leaves both off.
+no reload. Turning auto jump off, from anywhere, also turns off auto-form; turning it
+back on leaves auto-form off.
 
 When it is on, each jump (by key, click or auto) arms the pane it brought forward. When that pane
 goes from asking (`blocked` or `waiting`) to `working` and stays working for 1.5 s, the plugin
 jumps to the next agent in line. That switch is the sign you answered it: the plugin API has no
 keystroke or focused-pane event.
 
-### When idle
+Auto jump moves on only from a pane you answered. When nothing is armed, a new waiting agent only
+raises the badge.
 
-Off by default: the `autoJumpWhenIdle` switch ("When idle") in Orca Settings, under Auto jump. Without it, a
-new waiting agent only raises the badge when nothing is armed. With When idle on (and Auto jump on), an
-agent that starts asking is jumped to if, 2 s later, it still waits and you look idle: no workspace
-switch for 20 s, no pane in the focused workspace working or asking, and no jump in the last 60 s.
-The jump arms it like any other, so the normal chain goes on from there. It logs
-`auto: idle pickup <key> (...)` or `auto: no idle pickup for <key> (<reason>)`, and the jump log
-names it `source: "idle"`. Orca can't see typing or reading in a plain shell or editor tab, or a
-switch in a popped-out window, so it can jump while you do that.
-
-Paired panes count too: one that starts asking between two polls is picked up once per
-wait. Panes already asking at a host's first answer, or its first after it dropped out, are not, as
-for local panes found at start. A paired workspace in front of you holds the pickup back while a pane
-in it works or asks, if Orca's focus report names the host's worktree id (not confirmed live).
+Auto jump passes over an agent that started waiting under 5 seconds ago while an older one is in
+line: such an agent often carries on by itself. When everyone in line is that fresh, it waits until
+the first one has waited 5 seconds, then looks again. The shortcut, the panel button and a card's
+Jump do not wait. The 5 seconds are fixed.
 
 Auto jump does nothing when:
 
@@ -610,7 +637,7 @@ These are part of the one list: a card is a permission request when its agent ha
   "denied by a rule". The "auto-approved: ..." notes the worker sends for a minute after an
   approve rule pressed its button also show in Resolved, until the history has that request.
 - `feed.enabled: false` hides Approve, Deny and Resolved; permission cards get the answer buttons
-  instead. `feed.defaultTab` is still accepted but does nothing: the panel has no Feed or Line tab.
+  instead.
 - `src/feed.ts` builds the items, moves the ones that left into the history, and picks how each
   was resolved (pure, unit-tested); the worker keeps the feed and posts `feed.changed` when it
   changes.
@@ -619,7 +646,7 @@ These are part of the one list: a card is a permission request when its agent ha
 
 The open card has a Snooze button (pause icon) and a Pin button (star icon, filled in accent
 while pinned). A pinned card also shows a "★ pinned" badge. In the status bar, a pause
-icon on the "Auto" item means auto jump is off or paused.
+icon on the "Auto" item means auto jump is off.
 
 - Snooze hides the agent from the line for `snooze.minutes` (default 10). A snoozed agent does
   not count in the badge, and the shortcut and auto jump skip it. It shows in the panel's
@@ -702,7 +729,6 @@ by an orchestration task. A pane matches a row when any one list matches.
 | `queue` | `true` | In the jump line and the panel's list. |
 | `count` | `true` | Counted in the needs you, working and idle items. |
 | `autoJump` | `true` | Auto jump may jump to it. |
-| `idlePickup` | `true` | When idle may jump to it. |
 | `autoForm` | `false` | Auto-form may answer its forms. |
 | `notify` | `true` | Long-wait notifications. |
 | `approveRules` | `true` | Approve rules may answer it (deny rules always apply). |
@@ -719,11 +745,11 @@ type keeps out of the line.
 ### The grid in settings
 
 The Session types section draws the types as a grid: one row per type in match order, Everything
-else (the `other` row, `categoryDefaults`) pinned last, and the nine on/off controls as columns
-(Q in line, C counted, J auto jump, I idle pickup, F auto-form, N notify, R approve rules, S own
+else (the `other` row, `categoryDefaults`) pinned last, and the eight on/off controls as columns
+(Q in line, C counted, J auto jump, F auto-form, N notify, R approve rules, S own
 status item, A cold cache alert). A cell the same as Everything else is faded; one the type changes is drawn in full.
-A column whose global switch is off (auto jump, When idle, auto-form, notifications, approve rules)
-is hatched with a note that it has no effect now. Auto jump or idle pickup on with In line off gets
+A column whose global switch is off (auto jump, auto-form, notifications, approve rules)
+is hatched with a note that it has no effect now. Auto jump on with In line off gets
 a warning ring ("Needs In line").
 
 Click a type to edit it: label, id, Enabled, one chip list per match field with an example to type
@@ -757,7 +783,7 @@ Under Jump to next and Enter, top to bottom:
   focus. Arrows and dots hide with one page; the grid hides with no buttons.
 
 **The gate.** Enter, the arrows and every grid button are on only while the pane your last jump
-opened (any source: Jump to next, a card's Jump, the shortcut, auto jump, idle pickup) is the
+opened (any source: Jump to next, a card's Jump, the shortcut, auto jump) is the
 focused terminal. Before any jump they are off. Click into another terminal and they turn off; jump
 again, or click back into that pane, and they turn on. Presses always go to that pane. Clicking the
 panel itself does not count as a focus move. The worker checks the gate again at each press and
@@ -802,32 +828,23 @@ At most 63. Bad entries are left out, one problem each. A sample list:
 `panel.show` switches each piece (all on by default; also in the gear's Panel section): `enter`,
 `arrows`, `buttons` (the grid) and `target` (the line; it shows only with the arrows or the grid).
 
-## Pause all
-
-One switch stops everything automatic: auto jump, When idle, auto-form and approve rules. Manual
-jumps, answers you type and the panel keep working. Turn it on with the "Pause all" command or the
-`pauseAll` switch in Orca Settings. While it is on, the Auto item reads "Paused" in amber, and its
-click (or the auto jump key) resumes. Pausing lets go of the armed pane, stops idle checks, forgets
-pending approvals and leaves waiting delayed forms for you (logged `paused (pauseAll)`).
-
 ## Safety and timing knobs
 
 | Key | Type | Default | What it does |
 |---|---|---|---|
 | `allowTerminalSend` | boolean | `true` | Master switch for typing into panes: answer buttons, the reply box, Approve and Deny, approve rules, and auto-form's Esc and message. `false`: each is refused with a note, and a delayed form is left for you. |
-| `autoJump.idleQuietSeconds` | int, 5 to 600 | `20` | No workspace switch for this long before a When idle pickup. |
-| `autoJump.idleCooldownSeconds` | int, 0 to 3600 | `60` | No When idle pickup within this long of the last jump. |
 | `autoJump.debounceMs` | int, 200 to 10000 | `1500` | How long an answered pane must keep working before auto jump moves on. |
 | `autoJump.cooldownMs` | int, 0 to 60000 | `3000` | No auto jump within this long of the previous one. |
 | `autoJump.staleMinutes` | int, 1 to 240 | `10` | An armed pane no one answered for this long is let go. |
 | `jump.duplicatePressMs` | int, 0 to 2000 | `400` | A second jump press inside this window is ignored. |
+| `jump.order` | `"oldest"` or `"quick"` | `"oldest"` | `quick` puts permission requests first, then forms, then free-text questions (see Jump order). |
 | `notify.quietHours` | `{ from: "HH:MM", to: "HH:MM" }` or `null` | `null` | No notifications inside this local window (it may run past midnight); a wait that comes due inside it notifies when it ends. |
-| `autoForm.dryRun` | boolean | `false` | Auto-form logs what it would answer (`dryRun: true`, decision `left-for-mike`) and answers nothing. |
+| `autoForm.dryRun` | boolean | `false` | Auto-form checks and logs every form, even with its switch off, and answers nothing. A form it would answer is logged with `dryRun: true`, decision `left-for-mike`; forms that came in with the switch off have `switchOn: false` (see Dry run in Settings view). |
 | `autoForm.activeHours` | `{ from, to }` or `null` | `null` | Auto-form answers only inside this local window. |
 | `autoForm.perWorkspaceHour` | int 0 to 100, or `null` | `null` | A per-workspace hourly limit beside `autoForm.perHour`. |
 | `categories`, `categoryDefaults` | see Session types | `[]`, the `other` row | Session types. |
 
-The settings view lists the new keys, plus a read-only Permissions group: each capability the
+The settings view lists these keys, plus a read-only Permissions group: each capability the
 plugin holds and which switches gate it (`permissions.get`).
 
 ## Panel theme
@@ -941,7 +958,6 @@ default.
 | `rules.enabled` | boolean | `false` | Apply `rules.list` (see Approve and deny rules). |
 | `rules.list` | array of `{ action: "approve" \| "deny"; agent?: string; tool: string; match?: string; reason?: string; answer?: string }` | `[]` | Approve and deny rules; deny wins. A bad rule or invalid `match` regex is logged and skipped. |
 | `feed.enabled` | boolean | `true` | Show Approve and Deny on permission requests, and the Resolved section (see Approve, Deny and Resolved). `false`: neither, and the worker refuses those buttons. |
-| `feed.defaultTab` | `"feed"` or `"line"` | `"feed"` | Accepted but does nothing (the panel has no Feed or Line tab). Kept so older files still parse cleanly. |
 | `feed.historySize` | number, 0 to 200 | `30` | How many resolved requests the feed keeps, in worker memory. |
 | `feed.approveAnswer` | `{ text: string; enter: boolean }` | `1`, no Enter | What Approve types (Claude Code's Yes). |
 | `feed.denyAnswer` | `{ text: string; enter: boolean }` | Esc, no Enter | What Deny types (cancels any Claude Code menu). |
@@ -960,7 +976,7 @@ More keys are described above: Session types, Safety and timing knobs (it also h
 | `autoForm.log.enabled` | boolean | `true` | Write the decision log (see Decisions tab). |
 | `autoForm.log.path` | string | `~/.orca-next-agent/auto-form.jsonl` | Where the decision log goes. |
 
-`includeDone`, `autoNext`, `autoJumpWhenIdle`, `shortcuts`, `autoForm` and `pauseAll` stay in Orca Settings; the file holds the rest.
+`includeDone`, `autoNext`, `shortcuts` and `autoForm` stay in Orca Settings; the file holds the rest.
 
 The worker logs the path at start (`config: <path>`).
 `src/config.ts` holds the shape, the defaults and the parser (pure, unit-tested);
@@ -1020,13 +1036,14 @@ share), `panel-next` (the panel's Jump to next), `panel-jump` (a card's Jump) or
 `event: "back"`, with source `key`, `palette` or `panel-back`. A second
 "jump to next" press within 400 ms of the last one, from any source, is ignored and written as
 `event: "duplicate"` with `afterMs` and the `previous` source; a card's Jump and auto jumps never
-count as duplicates. A "jump to next" press less than 1 s after an auto or idle jump landed (or
-while that jump landed) is ignored the same way, with `previous` `auto` or `idle`: the auto jump
-already showed who is next, and the press would move past it. `idle` is a When idle pickup. Turning auto jump, idle pickup, auto-form or pause all on or off also
-writes a line, `{ts, event: "toggle", feature: "auto-jump" | "idle-pickup" | "auto-form" | "pause-all", on, source}`, with `source`
+count as duplicates. A "jump to next" press less than 1 s after an auto jump landed (or
+while that jump landed) is ignored the same way, with `previous` `auto`: the auto jump
+already showed who is next, and the press would move past it. Turning auto jump or auto-form on or off also
+writes a line, `{ts, event: "toggle", feature: "auto-jump" | "auto-form", on, source}`, with `source`
 `key`, `palette` (the palette or the status bar item; Orca runs the same command for both and does
 not say which), `settings` (the switch in Orca Settings or the panel) or `auto-off` (turned off
-because auto jump was turned off). The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
+because auto jump was turned off). Lines from 0.9.31 and older may also hold `source` or `previous`
+`idle`, and the toggle features `idle-pickup` and `pause-all`. The file rolls over to `jumps.jsonl.1` at 1 MB. `orca plugin logs` also gets a
 `jump: <source> <from> -> <to>` line and a `Jumped to <title> (<state>) via <source>` line, but keeps
 only about 200 lines.
 
@@ -1038,8 +1055,8 @@ orca plugin test .
 orca plugin dev watch .    # loads this folder into Orca (asks for approval); Ctrl-C unloads it
 ```
 
-Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`, `autoJumpWhenIdle`, `pauseAll`,
-`shortcuts`, `autoForm`. Everything else: `~/.orca-next-agent/config.json` (see Client config).
+Settings (Orca Settings, under the plugin): `includeDone`, `autoNext`, `shortcuts`,
+`autoForm`. Everything else: `~/.orca-next-agent/config.json` (see Client config).
 
 ### Typings and the approval
 

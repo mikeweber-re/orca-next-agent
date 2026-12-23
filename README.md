@@ -5,7 +5,8 @@ longest for you. Press it again for the next one.
 
 ## What it does
 
-- **Jump to the next agent.** Agents that ask you something come first, the longest wait first. Every
+- **Jump to the next agent.** Agents that ask you something come first, the longest wait first
+  (or quick answers first, if you choose that). Every
   agent Orca tracks counts (Claude, Codex, Gemini and others), and so do agents on paired Orca hosts.
 - **Status bar counts.** How many agents need you, are working, or sit idle, and switches for auto jump
   and auto-form.
