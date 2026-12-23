@@ -236,18 +236,21 @@ export const keepLive = (queue: Queue, workspaceId: string, live: ReadonlySet<st
     [...queue].filter(([, w]) => w.workspaceId !== workspaceId || w.terminalId === undefined || live.has(w.terminalId))
   )
 
-/** Jump order: pinned entries first (keys in `pinned`), then asking before done; oldest first within each. */
 /** A pane's session-type priority (src/categories.ts); higher goes first among equal ranks. */
 export type PriorityOf = (w: Waiting) => number
 
-export const ordered = (queue: Queue, pinned: ReadonlySet<string> = new Set(), priority: PriorityOf = () => 0): readonly Waiting[] => {
+/** A pane's place among equal priorities (src/order.ts); lower goes first. The same for all: oldest first. */
+export type PlaceOf = (w: Waiting) => number
+
+/** Jump order: pinned entries first (keys in `pinned`), then asking before done, priority, place; oldest first within each. */
+export const ordered = (queue: Queue, pinned: ReadonlySet<string> = new Set(), priority: PriorityOf = () => 0, place: PlaceOf = () => 0): readonly Waiting[] => {
   const rank = (w: Waiting): number => (pinned.has(entryKey(w)) ? -1 : RANK[w.state])
-  return [...queue.values()].sort((a, b) => rank(a) - rank(b) || priority(b) - priority(a) || a.since - b.since)
+  return [...queue.values()].sort((a, b) => rank(a) - rank(b) || priority(b) - priority(a) || place(a) - place(b) || a.since - b.since)
 }
 
 /** The first in line, or the one after the pane jumped to last, so repeated presses cycle. */
-export const pickNext = (queue: Queue, lastKey: string | null, pinned: ReadonlySet<string> = new Set(), priority: PriorityOf = () => 0): Waiting | null => {
-  const list = ordered(queue, pinned, priority)
+export const pickNext = (queue: Queue, lastKey: string | null, pinned: ReadonlySet<string> = new Set(), priority: PriorityOf = () => 0, place: PlaceOf = () => 0): Waiting | null => {
+  const list = ordered(queue, pinned, priority, place)
   if (list.length === 0) return null
   const at = lastKey === null ? -1 : list.findIndex((w) => entryKey(w) === lastKey)
   return list[(at + 1) % list.length] ?? null

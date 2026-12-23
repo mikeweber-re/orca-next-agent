@@ -1,5 +1,5 @@
 // Which workspace and project each waiting agent belongs to, and the panel's groups. Pure: no Orca calls.
-import type { GroupBy } from './config'
+import type { GroupBy, JumpOrder } from './config'
 import type { PanelRow } from './protocol'
 import { worktreePath, type RemoteLabels, type Waiting } from './queue'
 
@@ -73,16 +73,16 @@ const labelOf = (row: PanelRow, by: Exclude<GroupBy, 'none'>): string =>
 /**
  * Splits rows (already in jump order) into groups. Rows keep their order inside a group; groups come
  * in the order of their oldest waiting agent (smallest `since`), ties in the order they first
- * appear. `none` gives one group holding every row.
+ * appear. With `order` quick, groups come in the order of their first row instead, so the next agent
+ * to jump to is on top. `none` gives one group holding every row.
  */
-export const groupRows = (rows: readonly PanelRow[], by: GroupBy): readonly PanelGroup[] => {
+export const groupRows = (rows: readonly PanelRow[], by: GroupBy, order: JumpOrder = 'oldest'): readonly PanelGroup[] => {
   if (by === 'none') return rows.length === 0 ? [] : [{ key: 'all', label: 'All', rows }]
   const groups = rows.reduce((acc, row) => {
     const label = labelOf(row, by)
     return new Map([...acc, [label, [...(acc.get(label) ?? []), row]]])
   }, new Map<string, readonly PanelRow[]>())
   const oldest = (list: readonly PanelRow[]): number => Math.min(...list.map((r) => r.since))
-  return [...groups]
-    .map(([label, list]) => ({ key: label, label, rows: list }))
-    .sort((a, b) => oldest(a.rows) - oldest(b.rows))
+  const inJumpOrder = [...groups].map(([label, list]) => ({ key: label, label, rows: list }))
+  return order === 'quick' ? inJumpOrder : inJumpOrder.sort((a, b) => oldest(a.rows) - oldest(b.rows))
 }

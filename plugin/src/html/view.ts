@@ -441,7 +441,7 @@ const Line = ({ state, on }: { state: PanelState; on: On }): VNode => {
       ? html`<div class="na-skeleton" aria-label="Loading who is waiting"><span></span><span></span></div>`
       : rows.length === 0
         ? html`<p class="na-empty">${icon('check')}No agent needs you</p>`
-        : groupRows(rows, config.panel.groupBy).map(
+        : groupRows(rows, config.panel.groupBy, config.jump.order).map(
             (group) => html`<div key=${group.key} class="na-groupbox">
               ${config.panel.groupBy !== 'none' && GroupHead({ label: group.label, count: group.rows.length })}
               <ul class="na-list">${group.rows.map(rowOf)}</ul>

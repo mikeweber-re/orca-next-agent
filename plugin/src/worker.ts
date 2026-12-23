@@ -18,6 +18,7 @@ import {
   seed,
   summary,
   type AgentState,
+  type PlaceOf,
   type PriorityOf,
   type Queue,
   type RemoteLabels,
@@ -27,13 +28,14 @@ import { environmentOf, mergeHosts, preloadReveal, remoteHosts, revealTab, sameT
 import type { AutoApprovedRow, HoldAction, HostRow, PanelLine, PanelRow, PanelSection, StalledRow } from './protocol'
 import { dropSession, expire, orderedStalled, stallPruned, type StalledMap } from './stalled'
 import { asleep, awake, nextExpiry, NO_HOLDS, pin, prune, snooze, unpin, unsnooze, type Holds } from './holds'
-import { arm, decideFire, isArmedLocal, isAsking, isStale, onFocus, step, timingOf, type Armed } from './auto'
+import { arm, decideFire, isArmedLocal, isAsking, isStale, onFocus, settled, step, timingOf, type Armed } from './auto'
 import { classify, effectiveCategories, landings, type KnownPane, type PaneFacts, type Resolved } from './categories'
 import { hoursText, inHours, msUntilEnd } from './hours'
 import { permissionsView } from './settings-schema'
 import { DEFAULT_CONFIG, defaultConfigText, parseConfig, parseConfigText, patchConfigText, unsetConfigText, type Config } from './config'
 import { hasMiss, namesFor, needsProjectList, remotePlace, toNames, workspaceIdOf, type Names } from './grouping'
 import { noticeText, planNotify } from './notify'
+import { nextLateMs, placeIn } from './order'
 import { finishCall, forgetTerminal, formatToolCall, rememberCall, type PendingCalls } from './pending'
 import { memoryConfigFiles, nodeConfigFiles, type ConfigFiles } from './config-files'
 import { answerTarget } from './answer'
@@ -149,9 +151,10 @@ export const toLine = (
   names: Names = new Map(),
   priority?: PriorityOf,
   hostName: (id: string) => string = (id) => id,
-  kindOf?: KindOf
+  kindOf?: KindOf,
+  place?: PlaceOf
 ): PanelLine => ({
-  rows: ordered(awake(queue, holds, now), holds.pinned, priority).map((w) => toRow(w, holds.pinned, pending, names, hostName, previews, kindOf)),
+  rows: ordered(awake(queue, holds, now), holds.pinned, priority, place).map((w) => toRow(w, holds.pinned, pending, names, hostName, previews, kindOf)),
   snoozed: asleep(queue, holds, now).map((w) => ({ ...toRow(w, holds.pinned, pending, names, hostName, undefined, kindOf), until: w.until }))
 })
 
@@ -438,6 +441,9 @@ export const makeWorker = (deps: Deps): Worker => {
     }
 
     const priorityOf: PriorityOf = (w) => typeOf(w).controls.priority
+    /** `jump.order` as of now: the panel, the shortcut and auto jump all sort with it. */
+    const orderNow = () => ({ order: config.jump.order, afterMinutes: config.notify.afterMinutes, now: deps.now() })
+    const placeNow = (): PlaceOf => placeIn({ ...orderNow(), pending })
     const timing = () => timingOf(config.autoJump)
 
     const saveWaits = async (waits: readonly Wait[]): Promise<void> => {
@@ -604,7 +610,7 @@ export const makeWorker = (deps: Deps): Worker => {
     const panelLine = (): PanelLine => {
       const now = deps.now()
       const recent = approved.filter((a) => now - a.at < AUTO_APPROVED_SHOW_MS)
-      const all = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf, hostName, (id) => kinds.get(id))
+      const all = toLine(typed(), holds, now, pending, config.preview.enabled ? previews : undefined, names, priorityOf, hostName, (id) => kinds.get(id), placeNow())
       const base: PanelLine = { ...all, rows: all.rows.map(markAnswerable) }
       return recent.length > 0 ? { ...base, autoApproved: [...recent] } : base
     }
@@ -655,8 +661,17 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.panels.post('feed.changed', feed)
     }
 
+    /** Quick answers first: the next time a wait gets long enough to move up, the open panels need the new order. */
+    let cancelLate: (() => void) | null = null
+    const watchLate = (): void => {
+      cancelLate?.()
+      const ms = nextLateMs(line(), orderNow())
+      cancelLate = ms === null ? null : schedule(() => ((cancelLate = null), postRows()), ms)
+    }
+
     const postRows = (): void => {
       if (!config.panel.enabled) return
+      watchLate()
       refreshOnMiss()
       if (config.preview.enabled) readPreviews([...new Set([...keysToRead(panelLine().rows, previews, reading), ...staleAsks()])])
       const payload = panelLine()
@@ -1440,7 +1455,12 @@ export const makeWorker = (deps: Deps): Worker => {
       await prepareQueue()
       if (armed !== owner) return
       const others: Queue = new Map([...line()].filter(([k, w]) => k !== owner.key && typeOf(w).controls.autoJump))
-      const target = pickNext(others, null, holds.pinned, priorityOf)
+      const ready = settled(others, deps.now())
+      if (ready.kind === 'wait') {
+        orca.log(`auto: everyone else just started waiting; checking again in ${ready.ms} ms`)
+        return startTimer(owner, ready.ms)
+      }
+      const target = pickNext(ready.from, null, holds.pinned, priorityOf, placeNow())
       if (!target) {
         disarm('no one else is waiting')
         return
@@ -1550,9 +1570,9 @@ export const makeWorker = (deps: Deps): Worker => {
       if (during) return during
       const now = Date.now()
       orca.log(
-        `queue: ${ordered(line(), holds.pinned, priorityOf).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
+        `queue: ${ordered(line(), holds.pinned, priorityOf, placeNow()).map((w) => `${w.title ?? w.paneKey}=${w.state}/${Math.round((now - w.since) / 1000)}s`).join(', ') || 'empty'}`
       )
-      const target = pickNext(line(), lastKey, holds.pinned, priorityOf)
+      const target = pickNext(line(), lastKey, holds.pinned, priorityOf, placeNow())
       if (!target) return 'No agent needs you right now'
       return jumpTo(target, source)
     }
@@ -2821,6 +2841,8 @@ export const makeWorker = (deps: Deps): Worker => {
       cancelNotify?.()
       cancelNotify = null
       cancelExpiry?.()
+      cancelLate?.()
+      cancelLate = null
       for (const cancel of formTimers.values()) cancel()
       formTimers = new Map()
       cancelFirstCheck?.()
