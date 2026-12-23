@@ -408,7 +408,14 @@
 
   "jump": {
     // whole ms, 0 to 2000. Default: 400. A second "jump to next" press inside this long is ignored.
-    "duplicatePressMs": 400
+    "duplicatePressMs": 400,
+    // "oldest" or "quick". Default: "oldest" (the longest wait goes first).
+    // "quick" puts the quickest to answer first: permission requests, then question forms, then
+    // free-text questions, oldest first inside each. An agent that has waited notify.afterMinutes
+    // goes ahead of those groups (also with notifications off). Pins, session type priority and
+    // finished turns last stay as they are. Needs pendingTool.enabled. Agents on paired hosts
+    // count as free text.
+    "order": "oldest"
   },
 
   // Session types: an ordered list, first match wins. A row is

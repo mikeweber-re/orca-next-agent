@@ -14,6 +14,10 @@ export type GroupBy = (typeof GROUP_BY)[number]
 export const PANEL_LAYOUT = ['top', 'bottom'] as const
 export type PanelLayout = (typeof PANEL_LAYOUT)[number]
 
+/** Who goes first in line among equals: the longest wait, or the quickest to answer (src/order.ts). */
+export const JUMP_ORDER = ['oldest', 'quick'] as const
+export type JumpOrder = (typeof JUMP_ORDER)[number]
+
 import { ruleProblem, type Rule } from './rules'
 import { allowProblem, DEFAULT_AUTO_FORM, type AutoFormConfig } from './autoform'
 import { checkCategory, checkControls, DEFAULT_CONTROLS, migrateAutoFormScope, type Category, type Controls } from './categories'
@@ -242,6 +246,8 @@ export type Config = {
   readonly jump: {
     /** A second "jump to next" press inside this many ms is ignored. */
     readonly duplicatePressMs: number
+    /** `oldest`: longest wait first. `quick`: permission requests, forms, free-text questions; oldest first inside each. */
+    readonly order: JumpOrder
   }
   /** Session types, first match wins (src/categories.ts). The built-in `bot` row is always there. */
   readonly categories: readonly Category[]
@@ -298,7 +304,7 @@ export const DEFAULT_CONFIG: Config = {
   autoForm: DEFAULT_AUTO_FORM,
   allowTerminalSend: true,
   autoJump: { idleQuietSeconds: 20, idleCooldownSeconds: 60, debounceMs: 1500, cooldownMs: 3000, staleMinutes: 10 },
-  jump: { duplicatePressMs: 400 },
+  jump: { duplicatePressMs: 400, order: 'oldest' },
   categories: [],
   categoryDefaults: DEFAULT_CONTROLS
 }
@@ -372,7 +378,7 @@ const SPEC: Spec = {
     cooldownMs: { kind: 'int', min: 0, max: 60_000 },
     staleMinutes: { kind: 'int', min: 1, max: 240 }
   },
-  jump: { duplicatePressMs: { kind: 'int', min: 0, max: 2000 } },
+  jump: { duplicatePressMs: { kind: 'int', min: 0, max: 2000 }, order: { kind: 'oneOf', values: JUMP_ORDER } },
   categories: { kind: 'categories' },
   categoryDefaults: { kind: 'controls' }
 }

@@ -119,6 +119,17 @@ export const SETTINGS_SCHEMA: readonly SchemaGroup[] = [
       { id: 'autoNext', source: orca('autoNext'), kind: 'bool', default: false, label: 'Auto jump', help: 'After you answer, jump to the next agent that needs you.' },
       { id: 'autoJumpWhenIdle', source: orca('autoJumpWhenIdle'), kind: 'bool', default: false, dependsOn: 'autoNext', label: 'Pick up when idle', help: 'Auto jump also takes a new waiter when you look idle.' },
       { id: 'includeDone', source: orca('includeDone'), kind: 'bool', default: false, label: 'Count finished turns', help: 'Also jump to agents that finished a turn, not only ones that ask.' },
+      {
+        id: 'jump.order',
+        source: cfg('jump', 'order'),
+        kind: 'select',
+        default: 'oldest',
+        options: ['oldest', 'quick'],
+        optionLabels: { oldest: 'Oldest first', quick: 'Quick answers first' },
+        dependsOn: 'pendingTool.enabled',
+        label: 'Order',
+        help: 'Quick answers first: permission requests, then forms, then free-text questions. Long waits (Notifications, After) go ahead of those.'
+      },
       { id: 'autoJump.idleQuietSeconds', source: cfg('autoJump', 'idleQuietSeconds'), kind: 'int', default: 20, min: 5, max: 600, unit: 's', advanced: true, dependsOn: 'autoJumpWhenIdle', label: 'Idle after', help: 'No focus move for this long before an idle pickup.' },
       { id: 'autoJump.idleCooldownSeconds', source: cfg('autoJump', 'idleCooldownSeconds'), kind: 'int', default: 60, min: 0, max: 3600, unit: 's', advanced: true, dependsOn: 'autoJumpWhenIdle', label: 'Idle cooldown', help: 'No idle pickup within this long of the last jump.' },
       { id: 'autoJump.debounceMs', source: cfg('autoJump', 'debounceMs'), kind: 'int', default: 1500, min: 200, max: 10_000, unit: 'ms', advanced: true, dependsOn: 'autoNext', label: 'Answer settle', help: 'The answered pane must keep working this long before auto jump moves on.' },

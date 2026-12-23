@@ -62,7 +62,7 @@ test('the gear opens settings; groups start closed and stay open for the session
   const view = draw([settings])
   const heads = findAll(view.tree, hasClass('na-fold-head'))
   assert.deepEqual(heads.map((h) => h.props['aria-expanded']), SETTINGS_SCHEMA.map(() => 'false'))
-  assert.ok(textOf(heads[1] as El).startsWith('Jumping 3 + 6 advanced'))
+  assert.ok(textOf(heads[1] as El).startsWith('Jumping 4 + 6 advanced'))
   assert.equal(findAll(view.tree, hasClass('na-field')).length, 0)
   press(one(view.tree, byLabel('Back to the queue')))
   assert.deepEqual(view.sent, [{ type: 'view', view: 'queue' }])
