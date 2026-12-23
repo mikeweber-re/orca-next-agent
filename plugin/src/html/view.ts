@@ -14,6 +14,7 @@ import { formatDuration, type DayStats } from '../stats'
 import type { Action } from './actions'
 import {
   ago,
+  answerAction,
   answerChoices,
   GROUP_LABEL,
   holdIcons,
@@ -24,12 +25,14 @@ import {
   placeOf,
   promptView,
   resolvedEntries,
+  rowAnswer,
   rowPlace,
   statsProblem,
   statsView,
   summaryOf,
   type HoldIcon,
   type ResolvedEntry,
+  type RowAnswer,
   type StatsView
 } from './model'
 import { openKey, type Msg, type PanelState, type Section, type Tab } from './state'
@@ -335,7 +338,7 @@ const CardBody = ({ row, context }: { row: PanelRow; context: RowContext }): VNo
             key=${choice.id}
             class=${`na-btn na-btn--${choice.tone}`}
             title=${choice.tooltip}
-            onClick=${only(() => on.act({ kind: 'answer', key: row.key, answer: choice.answer, ...(choice.as ? { as: choice.as } : {}) }))}
+            onClick=${only(() => on.act(answerAction(row.key, choice)))}
           >${choice.label}</button>`
         )}
       </div>
@@ -369,15 +372,23 @@ const CardBody = ({ row, context }: { row: PanelRow; context: RowContext }): VNo
   </div>`
 }
 
+/** Approve or Take recommended on a closed row. Left of Jump, so Jump stays where it is. */
+const RowAnswerButton = ({ row, answer, on }: { row: PanelRow; answer: RowAnswer; on: On }): VNode =>
+  html`<button class=${`na-rowans na-rowans--${answer.tone}`} aria-label=${`${answer.label}: ${row.title}`} title=${answer.tooltip} onClick=${only(() => on.act(answer.action))}>
+    <span class="na-rowans-long">${answer.label}</span><span class="na-rowans-short">${answer.short}</span>
+  </button>`
+
 /**
- * One agent in line. Closed: one line (state dot, title, badge, wait, Jump, chevron) that never
- * wraps, a muted line with the place and the form's question or pending call, and a hover card.
+ * One agent in line. Closed: one line (state dot, title, badge, wait, its answer button when it has
+ * one, Jump, chevron) that never wraps, a muted line with the place and the form's question or pending call, and a hover card.
  * Open (one card at a time, all closed when the panel opens): the body under the line.
  */
 const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNode => {
   const { config, stats, isOpen, isTop, now, on } = context
   const place = rowPlace(row, config.panel.groupBy)
   const summary = isOpen ? null : summaryOf(row)
+  const answer = isOpen ? null : rowAnswer(row, config, context.item)
+  const picks = answer?.picks ? `→ ${answer.picks}` : null
   const late = isLate(row, config, now)
   const age = ago(now - row.since)
   const toggle = (): void => on.msg({ type: 'toggle-card', key: row.key })
@@ -385,7 +396,7 @@ const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNod
   const jumpTip = isTop ? withKey(`Jump to ${row.title}`, context.keys?.next) : `Jump to ${row.title}`
   return html`<li key=${row.key} class=${classes}>
     <div
-      class=${`na-row${stats ? ' has-stats' : ''}`}
+      class=${`na-row${stats ? ' has-stats' : ''}${answer ? ' has-answer' : ''}`}
       tabindex="0"
       data-nav="line"
       data-key=${row.key}
@@ -399,6 +410,7 @@ const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNod
       ${stats && StatsChip({ stats })}
       <span class="na-state">${row.state}</span>
       <span class=${`na-age${late ? ' is-late' : ''}`} title=${late ? `Waiting ${age}, past ${config.notify.afterMinutes} min` : `Waiting ${age}`}>${age}</span>
+      ${answer && RowAnswerButton({ row, answer, on })}
       <button class=${`na-jump${isTop ? ' na-jump--next' : ''}`} aria-label=${`Jump to ${row.title}`} title=${jumpTip} onClick=${only(() => on.act({ kind: 'jump-line', key: row.key }))}>Jump</button>
       <button
         class="na-chev"
@@ -409,9 +421,10 @@ const LineRow = ({ row, context }: { row: PanelRow; context: RowContext }): VNod
       >${icon('chevron')}</button>
     </div>
     ${(place || summary) &&
-    html`<div class="na-sub" title=${[place, summary].filter(Boolean).join(' · ')}>
+    html`<div class="na-sub" title=${[place, summary, picks].filter(Boolean).join(' · ')}>
       ${place && html`<span class="na-sub-place">${place}</span>`}
       ${summary && html`<span class="na-sub-call">${summary}</span>`}
+      ${picks && html`<span class="na-sub-pick">${picks}</span>`}
     </div>`}
     ${!isOpen && HoverCard({ row, stats })}
     ${isOpen && CardBody({ row, context })}

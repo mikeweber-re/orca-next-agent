@@ -10,6 +10,7 @@ import { applyEvent, keepCounted, keepLive, pickNext, seed, type Queue, type Sta
 import type { PanelLine } from './protocol'
 import { memoryJumpLog } from './jumplog'
 import { cancelMessage } from './formdelay'
+import { takenMessage } from './rowanswer'
 import { FIRST_ENABLE_KEY, memoryFormLog } from './formlog'
 import { memoryOrcaCli, type CliResult, type RunResult } from './orcacli'
 import type { FileLinker } from './filelink'
@@ -2254,4 +2255,155 @@ test('back: lets go of auto jump, so the pane left behind cannot pull you away',
   await b.worker.request('back.go')
   assert.ok(b.worker.logs.includes('auto: let go of term_live (you went back)'), b.worker.logs.join(' | '))
   await b.worker.deactivate()
+})
+
+// Answering from the closed row (src/rowanswer.ts).
+type Delayed = Awaited<ReturnType<typeof delayWorker>>
+const offerOf = async (d: Delayed) => (await d.worker.request('queue.get')).rows.find((r) => r.key === 'term_ticket')?.offer
+const take = (d: Delayed, callId = 'call-1') => d.worker.request('queue.take', { key: 'term_ticket', callId })
+const bashCall = (callId: string) => ({ agent: 'claude', workspaceId: 'ev-ticket', terminalId: 'term_ticket', tool: 'Bash', input: { command: 'make' }, callId })
+const approveCall = (d: Delayed, callId: string) => d.worker.request('queue.answer', { key: 'term_ticket', text: '1', enter: false, as: 'approved', callId })
+const PICKS = [{ header: 'Model', question: 'Which model?', label: 'Opus (Recommended)' }]
+
+test('take recommended: with auto-form off, Esc then one message that says a person clicked; a second click types nothing', async () => {
+  const d = await delayWorker({ config: { perHour: 0 } })
+  await d.worker.command('toggle-auto-form')
+  await d.askForm()
+  assert.deepEqual(await offerOf(d), { kind: 'take', callId: 'call-1', picks: PICKS })
+  const [first, second] = await Promise.all([take(d), take(d)])
+  assert.equal(first.ok, true)
+  assert.equal(second.ok, false)
+  assert.deepEqual(d.sent(), [{ terminalId: 'term_ticket', text: '\u001b', enter: false }])
+  assert.equal(await offerOf(d), undefined)
+  d.screen.lines = EMPTY_BOX
+  await d.status('done')
+  await d.advance(300)
+  assert.deepEqual(d.sent().slice(1), [{ terminalId: 'term_ticket', text: takenMessage(PICKS), enter: true }])
+  await d.advance(10_000)
+  assert.equal((await take(d)).ok, false)
+  assert.equal(d.sent().length, 2)
+  // Not auto-form's answer: nothing in its log or audit.
+  assert.deepEqual(d.records(), [])
+  assert.equal(d.worker.host.data().storage[AUTO_FORM_LOG_KEY], undefined)
+  assert.ok((await d.worker.request('feed.get')).history.some((h) => h.key === 'term_ticket' && h.how === 'replied'))
+  await d.worker.deactivate()
+})
+
+test('take recommended: a click takes over from a waiting auto-form, which then types nothing and spends no answer', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  assert.equal((await take(d)).ok, true)
+  assert.deepEqual(d.records().map((r) => [r.decision, r.why]), [['cancelled-pending', 'Take recommended was clicked in the panel']])
+  d.screen.lines = EMPTY_BOX
+  await d.status('done')
+  await d.advance(300)
+  await d.advance(10 * 60_000)
+  assert.deepEqual(d.sent().map((s) => s.text), ['\u001b', takenMessage(PICKS)])
+  await d.worker.deactivate()
+})
+
+test('take recommended: auto-form turned off between the Esc and the message still types the message', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  assert.equal((await take(d)).ok, true)
+  await d.worker.command('toggle-auto-form')
+  d.screen.lines = EMPTY_BOX
+  await d.status('done')
+  await d.advance(300)
+  assert.equal(d.sent().length, 2)
+  await d.worker.deactivate()
+})
+
+test('take recommended: a stale click types nothing: the next form, an answered form, text in the input box, a call that came during the check', async () => {
+  const next = await delayWorker()
+  const call = await next.askForm()
+  await next.worker.hooks.fire('agent.tool.after', call)
+  await next.askForm('call-2')
+  const refused = await take(next)
+  assert.deepEqual([refused.ok, refused.message], [false, 'Not answered, PROJ-1234 agent: it no longer waits on that request'])
+  assert.equal((await offerOf(next))?.callId, 'call-2')
+  await next.status('working')
+  assert.equal((await take(next, 'call-2')).message, 'That agent no longer needs you')
+  assert.deepEqual(next.sent(), [])
+  await next.worker.deactivate()
+
+  const typed = await delayWorker()
+  await typed.askForm()
+  typed.screen.lines = TYPED_BOX
+  assert.equal((await take(typed)).message, 'Not answered, PROJ-1234 agent: the input box holds text')
+  assert.deepEqual(typed.sent(), [])
+  await typed.worker.deactivate()
+
+  const raced = await delayWorker()
+  await raced.askForm()
+  const pressed = take(raced)
+  await raced.worker.hooks.fire('agent.tool.before', bashCall('sub-1'))
+  assert.equal((await pressed).ok, false)
+  assert.deepEqual(raced.sent(), [])
+  await raced.worker.deactivate()
+})
+
+test('take recommended: a form that does not close says so and types no message', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  assert.equal((await take(d)).ok, true)
+  for (let i = 0; i < 3; i++) await d.advance(1_500)
+  assert.equal(d.sent().length, 1)
+  assert.ok((d.worker.host.callsOf('notifications.show') as { title: string }[]).some((n) => n.title === 'Take recommended stopped halfway'))
+  await d.worker.deactivate()
+})
+
+test('row offers: none with allowTerminalSend, answers or pendingTool off, nor for a deny word; dryRun keeps Take recommended; the worker refuses too', async () => {
+  const cases: readonly DelayOptions[] = [{ top: { allowTerminalSend: false } }, { top: { answers: { enabled: false } } }, { top: { pendingTool: { enabled: false } } }, { config: { denyWords: ['model'] } }]
+  for (const options of cases) {
+    const d = await delayWorker(options)
+    await d.askForm()
+    assert.equal(await offerOf(d), undefined, JSON.stringify(options))
+    assert.equal((await take(d)).ok, false)
+    assert.deepEqual(d.sent(), [])
+    await d.worker.deactivate()
+  }
+  const dry = await delayWorker({ config: { dryRun: true } })
+  await dry.askForm()
+  assert.equal((await offerOf(dry))?.kind, 'take')
+  await dry.worker.deactivate()
+})
+
+test('row approve: types once for the call it was shown for; a double or stale press never reaches the next request', async () => {
+  const d = await delayWorker()
+  await d.worker.hooks.fire('agent.tool.before', bashCall('b1'))
+  await d.status('blocked')
+  assert.deepEqual(await offerOf(d), { kind: 'approve', callId: 'b1' })
+  assert.deepEqual(await approveCall(d, 'b1'), { ok: true, message: 'Answered PROJ-1234 agent' })
+  assert.equal((await approveCall(d, 'b1')).ok, false)
+  // The next request shows at once, under the same pointer.
+  await d.status('working')
+  await d.worker.hooks.fire('agent.tool.after', bashCall('b1'))
+  await d.worker.hooks.fire('agent.tool.before', bashCall('b2'))
+  await d.status('blocked')
+  assert.equal((await approveCall(d, 'b1')).ok, false)
+  assert.ok((await approveCall(d, 'b2')).message.includes('right after another answer'))
+  assert.equal(d.sent().length, 1)
+  await d.advance(1_000)
+  assert.equal((await approveCall(d, 'b2')).ok, true)
+  assert.equal(d.sent().length, 2)
+  await d.worker.deactivate()
+})
+
+test('row approve: no offer while a form or a second call is open in that terminal; a send Orca refused can be pressed again', async () => {
+  const d = await delayWorker()
+  await d.askForm()
+  await d.worker.hooks.fire('agent.tool.before', bashCall('sub-1'))
+  assert.equal(await offerOf(d), undefined)
+  assert.equal((await approveCall(d, 'sub-1')).ok, false)
+  assert.deepEqual(d.sent(), [])
+  await d.worker.deactivate()
+
+  const far = await delayWorker({ sendThrows: true })
+  await far.worker.hooks.fire('agent.tool.before', bashCall('b1'))
+  await far.status('blocked')
+  assert.ok((await approveCall(far, 'b1')).message.startsWith('Could not type into'))
+  await far.advance(1_000)
+  assert.ok((await approveCall(far, 'b1')).message.startsWith('Could not type into'))
+  await far.worker.deactivate()
 })
