@@ -16,6 +16,7 @@ export const STALE_MS = 10 * 60_000
 
 /** States that mean the pane is asking you something. Only these arm a pane: a done pane woken by a message is not an answer. */
 const ASKING: ReadonlySet<AgentState> = new Set<AgentState>(['blocked', 'waiting'])
+export const isAsking = (state: AgentState): boolean => ASKING.has(state)
 
 /** The pane the plugin last put in front of you. */
 export type Armed = {
@@ -53,31 +54,23 @@ export type Timing = {
   readonly debounceMs: number
   readonly cooldownMs: number
   readonly staleMs: number
-  readonly idleQuietMs: number
-  readonly idleCooldownMs: number
 }
 
 export const DEFAULT_TIMING: Timing = {
   debounceMs: DEBOUNCE_MS,
   cooldownMs: COOLDOWN_MS,
-  staleMs: STALE_MS,
-  idleQuietMs: 20_000,
-  idleCooldownMs: 60_000
+  staleMs: STALE_MS
 }
 
 /** `autoJump` in config.json as the ms values these functions take. */
 export const timingOf = (c: {
-  readonly idleQuietSeconds: number
-  readonly idleCooldownSeconds: number
   readonly debounceMs: number
   readonly cooldownMs: number
   readonly staleMinutes: number
 }): Timing => ({
   debounceMs: c.debounceMs,
   cooldownMs: c.cooldownMs,
-  staleMs: c.staleMinutes * 60_000,
-  idleQuietMs: c.idleQuietSeconds * 1000,
-  idleCooldownMs: c.idleCooldownSeconds * 1000
+  staleMs: c.staleMinutes * 60_000
 })
 
 export const isStale = (armed: Armed, now: number, staleMs: number = STALE_MS): boolean => now - armed.at > staleMs
@@ -141,59 +134,4 @@ export const onFocus = (
     return { kind: 'disarm', reason: 'its terminal closed' }
   }
   return { kind: 'keep' }
-}
-
-// Idle pickup (setting `autoJumpWhenIdle`, off by default). Auto jump only moves on from the armed
-// pane, so with nothing armed a new waiting agent just raised the badge. Idle pickup jumps to it when
-// you look idle. Orca has no keystroke or mouse signal, so "idle" is a guess from what it does report:
-// no focus move (`workspace.changed`) for a while, and nothing in the focused workspace working or
-// asking. It can still jump while you read or type in a plain shell or editor tab; Orca can't see that.
-
-/** No `workspace.changed` for this long before an idle pickup (default of autoJump.idleQuietSeconds). */
-export const IDLE_QUIET_MS = DEFAULT_TIMING.idleQuietMs
-/** No idle pickup within this long of the last jump (default of autoJump.idleCooldownSeconds). */
-export const IDLE_COOLDOWN_MS = DEFAULT_TIMING.idleCooldownMs
-/** The new pane must still wait this long after it started: skips flickers and forms auto-form answers. */
-export const IDLE_DEBOUNCE_MS = 2_000
-
-export const isAsking = (state: AgentState): boolean => ASKING.has(state)
-
-export type IdleInput = {
-  readonly on: boolean
-  readonly whenIdle: boolean
-  readonly armed: Armed | null
-  readonly now: number
-  readonly lastJumpAt: number
-  /** The last `workspace.changed`. */
-  readonly lastFocusAt: number
-  /** Each pane's state in the workspace you have in front of you (the main window's). */
-  readonly focusedStates: readonly AgentState[]
-  /** The new pane is still in line, asking and not snoozed. */
-  readonly stillWaiting: boolean
-  readonly timing?: Timing
-  /** The new pane's session type allows idle pickup (src/categories.ts); absent counts as yes. */
-  readonly typeAllows?: boolean
-}
-
-export type IdlePickup = { kind: 'go'; quietMs: number } | { kind: 'skip'; reason: string }
-
-const seconds = (ms: number): number => Math.round(ms / 1000)
-
-export const decideIdlePickup = (input: IdleInput): IdlePickup => {
-  const { now } = input
-  const timing = input.timing ?? DEFAULT_TIMING
-  const skip = (reason: string): IdlePickup => ({ kind: 'skip', reason })
-  if (!input.on) return skip('auto jump is off')
-  if (!input.whenIdle) return skip('idle pickup is off')
-  if (input.typeAllows === false) return skip('its session type has idlePickup off')
-  // A stale armed pane is as good as let go; the jump arms the new one.
-  if (input.armed !== null && !isStale(input.armed, now, timing.staleMs)) return skip(`${input.armed.key} is armed`)
-  if (!input.stillWaiting) return skip('it no longer waits')
-  const quietMs = now - input.lastFocusAt
-  if (quietMs < timing.idleQuietMs) return skip(`you moved ${seconds(quietMs)} s ago`)
-  const sinceJump = now - input.lastJumpAt
-  if (sinceJump < timing.idleCooldownMs) return skip(`last jump ${seconds(sinceJump)} s ago`)
-  if (input.focusedStates.includes('working')) return skip('a pane in front of you is working')
-  if (input.focusedStates.some(isAsking)) return skip('a pane in front of you is asking')
-  return { kind: 'go', quietMs }
 }

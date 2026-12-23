@@ -87,6 +87,6 @@ test('matchSummary and the Needs In line warning', () => {
   const row = { id: 'x', label: 'X', enabled: true, match: {}, controls: { queue: false } }
   assert.equal(cellWarning(row, 'autoJump', DEFAULT_CONTROLS), 'Needs In line')
   assert.equal(cellWarning(row, 'notify', DEFAULT_CONTROLS), null)
-  assert.equal(cellWarning({ ...row, controls: { queue: false, autoJump: false, idlePickup: false } }, 'autoJump', DEFAULT_CONTROLS), null)
+  assert.equal(cellWarning({ ...row, controls: { queue: false, autoJump: false } }, 'autoJump', DEFAULT_CONTROLS), null)
   assert.equal(cellWarning(null, 'autoJump', DEFAULT_CONFIG.categoryDefaults), null)
 })

@@ -224,13 +224,6 @@
         "default": false
       },
       {
-        "key": "autoJumpWhenIdle",
-        "title": "When idle",
-        "description": "Auto jump also picks up a new waiter when you look idle (no focus move for autoJump.idleQuietSeconds in config.json, 20 s by default). Needs Auto jump on.",
-        "type": "boolean",
-        "default": false
-      },
-      {
         "key": "shortcuts",
         "title": "Keyboard shortcuts",
         "description": "Next agent: Cmd+Shift+U (Mac) / Ctrl+Shift+U. Jump back: Cmd+Shift+Y (Mac) / Ctrl+Shift+K. Auto jump: Cmd+Shift+Alt+U (Mac) / Ctrl+Shift+Alt+U. Auto-form: Cmd+Shift+Alt+F (Mac) / Ctrl+Shift+Alt+F. To change or clear a key, use Orca Settings > Shortcuts (search Next Agent). Off: the keys do nothing.",

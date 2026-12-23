@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
-import { arm, COOLDOWN_MS, decideFire, decideIdlePickup, DEBOUNCE_MS, DEFAULT_TIMING, timingOf, IDLE_COOLDOWN_MS, IDLE_DEBOUNCE_MS, IDLE_QUIET_MS, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
+import { arm, COOLDOWN_MS, decideFire, DEBOUNCE_MS, DEFAULT_TIMING, timingOf, isArmedLocal, onFocus, STALE_MS, step, type Armed } from './auto'
 import { DEFAULT_CONFIG } from './config'
 import { AUTO_PRESS_GUARD_MS, memoryJumpLog } from './jumplog'
 import type { Waiting, RuntimeAgent } from './queue'
@@ -98,7 +98,7 @@ const noPairedHosts: RemoteHosts = {
   readTail: async () => null
 }
 
-const localSetup = (opts: { autoNext?: boolean; focused?: string; whenIdle?: boolean; autoForm?: boolean } = {}) => {
+const localSetup = (opts: { autoNext?: boolean; focused?: string; autoForm?: boolean } = {}) => {
   const clock = { now: 1_000_000 }
   const timers = manualTimers()
   const reveals: string[] = []
@@ -113,7 +113,7 @@ const localSetup = (opts: { autoNext?: boolean; focused?: string; whenIdle?: boo
     schedule: timers.schedule
   })
   const host = mockHost({
-    settings: { autoNext: opts.autoNext ?? true, autoJumpWhenIdle: opts.whenIdle ?? false, ...(opts.autoForm ? { autoForm: true } : {}) },
+    settings: { autoNext: opts.autoNext ?? true, ...(opts.autoForm ? { autoForm: true } : {}) },
     results: {
       'workspace.list': { workspaces: [], truncated: false },
       'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }, { id: 'term_c' }], truncated: false },
@@ -280,145 +280,6 @@ test('turning auto jump off while armed drops the pending jump', async () => {
   await worker.deactivate()
 })
 
-// Idle pickup
-
-test('idle pickup: off, auto jump off, armed, a flicker, a recent move or jump, and a busy pane in front of you all skip; else go', () => {
-  const now = 1_000_000
-  const base = { on: true, whenIdle: true, armed: null, now, lastJumpAt: 0, lastFocusAt: 0, focusedStates: ['done'] as const, stillWaiting: true }
-  assert.deepEqual(decideIdlePickup(base), { kind: 'go', quietMs: now })
-  assert.deepEqual(decideIdlePickup({ ...base, focusedStates: [] }), { kind: 'go', quietMs: now })
-  assert.deepEqual(decideIdlePickup({ ...base, on: false }), { kind: 'skip', reason: 'auto jump is off' })
-  assert.deepEqual(decideIdlePickup({ ...base, whenIdle: false }), { kind: 'skip', reason: 'idle pickup is off' })
-  assert.deepEqual(decideIdlePickup({ ...base, armed: armedAt({ at: now - 1_000 }) }), { kind: 'skip', reason: 'term_a is armed' })
-  // An armed pane no one answered for 10 min no longer counts.
-  assert.equal(decideIdlePickup({ ...base, armed: armedAt({ at: now - STALE_MS - 1 }) }).kind, 'go')
-  assert.deepEqual(decideIdlePickup({ ...base, stillWaiting: false }), { kind: 'skip', reason: 'it no longer waits' })
-  assert.deepEqual(decideIdlePickup({ ...base, lastFocusAt: now - 5_000 }), { kind: 'skip', reason: 'you moved 5 s ago' })
-  assert.equal(decideIdlePickup({ ...base, lastFocusAt: now - IDLE_QUIET_MS }).kind, 'go')
-  assert.deepEqual(decideIdlePickup({ ...base, lastJumpAt: now - 30_000 }), { kind: 'skip', reason: 'last jump 30 s ago' })
-  assert.equal(decideIdlePickup({ ...base, lastJumpAt: now - IDLE_COOLDOWN_MS }).kind, 'go')
-  assert.deepEqual(decideIdlePickup({ ...base, focusedStates: ['done', 'working'] }), { kind: 'skip', reason: 'a pane in front of you is working' })
-  assert.deepEqual(decideIdlePickup({ ...base, focusedStates: ['waiting'] }), { kind: 'skip', reason: 'a pane in front of you is asking' })
-  assert.deepEqual(decideIdlePickup({ ...base, focusedStates: ['blocked'] }), { kind: 'skip', reason: 'a pane in front of you is asking' })
-})
-
-const focus = (worker: Mounted, workspaceId: string, terminals: readonly string[] = []) =>
-  worker.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: workspaceId, terminals: terminals.map((id) => ({ id })) } })
-
-/** Mounted with auto jump and idle pickup on; you sit in workspace `home` whose pane `h` is done, quiet for 30 s. */
-const idleSetup = async (opts: { autoNext?: boolean; whenIdle?: boolean; homeState?: 'working' | 'waiting' | 'done' } = {}) => {
-  const setup = localSetup({ autoNext: opts.autoNext ?? true, whenIdle: opts.whenIdle ?? true, focused: 'home' })
-  const worker = await mountWorker(setup.main, { host: setup.host })
-  await settle()
-  await status(worker, 'h', opts.homeState ?? 'done', 1, 'home')
-  await focus(worker, 'home', ['term_h'])
-  setup.clock.now += 30_000
-  return { setup, worker }
-}
-
-const idleTimers = (setup: ReturnType<typeof localSetup>) => setup.timers.live().filter((t) => t.ms === IDLE_DEBOUNCE_MS)
-
-test('idle pickup: a new waiting agent, you idle for 20 s, nothing armed: jumps after 2 s, logs source idle, and arms it', async () => {
-  const { setup, worker } = await idleSetup()
-  await status(worker, 'a', 'waiting', 10)
-  assert.equal(idleTimers(setup).length, 1)
-  setup.clock.now += IDLE_DEBOUNCE_MS
-  await setup.timers.fire()
-  assert.deepEqual(setup.reveals, ['term_a'])
-  assert.ok(worker.logs.includes('auto: idle pickup term_a (focused idle, quiet 32 s)'), worker.logs.join('\n'))
-  assert.ok(worker.logs.includes('jump: idle - -> term_a'))
-  assert.deepEqual(
-    setup.jumps.records.flatMap((r) => (r.event === 'jump' ? [[r.source, r.to]] : [])),
-    [['idle', 'term_a']]
-  )
-  // Armed like a normal jump: answering it moves on to the next agent.
-  await status(worker, 'b', 'waiting', 20)
-  await status(worker, 'a', 'working', 30)
-  setup.clock.now += 5_000
-  await setup.timers.fire()
-  assert.deepEqual(setup.reveals, ['term_a', 'term_b'])
-  assert.ok(worker.logs.includes('auto: jump from term_a to term_b'))
-  // b joined while a was armed: no idle pickup for it.
-  assert.ok(worker.logs.includes('auto: no idle pickup for term_b (term_a is armed)'))
-  assert.deepEqual(worker.host.refusals, [])
-  await worker.deactivate()
-})
-
-test('idle pickup: off by default and off with auto jump off; no check is even scheduled', async () => {
-  for (const opts of [{ whenIdle: false }, { autoNext: false }]) {
-    const { setup, worker } = await idleSetup(opts)
-    await status(worker, 'a', 'waiting', 10)
-    assert.equal(idleTimers(setup).length, 0)
-    setup.clock.now += 5_000
-    await setup.timers.fire()
-    assert.deepEqual(setup.reveals, [])
-    await worker.deactivate()
-  }
-})
-
-test('idle pickup: skips while a pane in front of you works or asks', async () => {
-  for (const [homeState, reason] of [
-    ['working', 'a pane in front of you is working'],
-    ['waiting', 'a pane in front of you is asking']
-  ] as const) {
-    const { setup, worker } = await idleSetup({ homeState })
-    await status(worker, 'a', 'waiting', 10)
-    setup.clock.now += IDLE_DEBOUNCE_MS
-    await setup.timers.fire()
-    assert.deepEqual(setup.reveals, [])
-    assert.ok(worker.logs.includes(`auto: no idle pickup for term_a (${reason})`), worker.logs.join('\n'))
-    await worker.deactivate()
-  }
-})
-
-test('idle pickup: skips inside 20 s of a workspace switch and inside 60 s of a jump', async () => {
-  const moved = await idleSetup()
-  await focus(moved.worker, 'home', ['term_h'])
-  moved.setup.clock.now += 3_000
-  await status(moved.worker, 'a', 'waiting', 10)
-  moved.setup.clock.now += IDLE_DEBOUNCE_MS
-  await moved.setup.timers.fire()
-  assert.deepEqual(moved.setup.reveals, [])
-  assert.ok(moved.worker.logs.includes('auto: no idle pickup for term_a (you moved 5 s ago)'))
-  await moved.worker.deactivate()
-
-  // A manual jump 25 s ago, its pane let go when you moved on, and quiet since then.
-  const jumped = await idleSetup()
-  await status(jumped.worker, 'a', 'waiting', 10)
-  await jumped.setup.timers.fire()
-  assert.deepEqual(jumped.setup.reveals, ['term_a'])
-  jumped.setup.clock.now += 1_000
-  assert.equal(await jumped.worker.command('next'), 'Jumped to a (waiting)')
-  await focus(jumped.worker, 'home', ['term_h'])
-  assert.ok(jumped.worker.logs.includes('auto: let go of term_a (you moved to another workspace)'))
-  jumped.setup.clock.now += 25_000
-  await status(jumped.worker, 'b', 'waiting', 20)
-  jumped.setup.clock.now += IDLE_DEBOUNCE_MS
-  await jumped.setup.timers.fire()
-  assert.deepEqual(jumped.setup.reveals, ['term_a', 'term_a'])
-  assert.ok(jumped.worker.logs.includes('auto: no idle pickup for term_b (last jump 27 s ago)'), jumped.worker.logs.join('\n'))
-  await jumped.worker.deactivate()
-})
-
-test('idle pickup: a pane that stops waiting within 2 s is not picked up; at most one pickup per 60 s', async () => {
-  const { setup, worker } = await idleSetup()
-  await status(worker, 'a', 'waiting', 10)
-  await status(worker, 'a', 'working', 11)
-  setup.clock.now += IDLE_DEBOUNCE_MS
-  await setup.timers.fire()
-  assert.deepEqual(setup.reveals, [])
-  assert.ok(worker.logs.includes('auto: no idle pickup for term_a (it no longer waits)'))
-
-  // Two agents start waiting together: the first check jumps, the second is inside the cooldown.
-  await status(worker, 'b', 'waiting', 20)
-  await status(worker, 'c', 'waiting', 21)
-  setup.clock.now += IDLE_DEBOUNCE_MS
-  await setup.timers.fire()
-  assert.deepEqual(setup.reveals, ['term_b'])
-  assert.ok(worker.logs.includes('auto: no idle pickup for term_c (term_b is armed)'))
-  await worker.deactivate()
-})
-
 test('toggles: each logs its source once and lands in the jump log; a status bar click runs the command once', async () => {
   const setup = localSetup({ autoNext: false })
   const worker = await mountWorker(setup.main, { host: setup.host })
@@ -503,23 +364,14 @@ test('a paired-host pane arms like a local one: its poll showing working jumps t
   await mounted.deactivate()
 })
 
-test('timing knobs: defaults equal the old constants; config values change cooldown, stale, quiet and idle cooldown', () => {
+test('timing knobs: defaults equal the old constants; config values change cooldown and stale', () => {
   assert.deepEqual(timingOf(DEFAULT_CONFIG.autoJump), DEFAULT_TIMING)
-  assert.deepEqual(DEFAULT_TIMING, { debounceMs: DEBOUNCE_MS, cooldownMs: COOLDOWN_MS, staleMs: STALE_MS, idleQuietMs: IDLE_QUIET_MS, idleCooldownMs: IDLE_COOLDOWN_MS })
-  const timing = timingOf({ idleQuietSeconds: 60, idleCooldownSeconds: 5, debounceMs: 500, cooldownMs: 10_000, staleMinutes: 1 })
+  assert.deepEqual(DEFAULT_TIMING, { debounceMs: DEBOUNCE_MS, cooldownMs: COOLDOWN_MS, staleMs: STALE_MS })
+  const timing = timingOf({ debounceMs: 500, cooldownMs: 10_000, staleMinutes: 1 })
   const fire = { on: true, armed: armedAt(), now: 30_000, lastJumpAt: 25_000 }
   assert.deepEqual(decideFire(fire), { kind: 'go' })
   assert.deepEqual(decideFire({ ...fire, timing }), { kind: 'wait', ms: 5_000 })
   assert.equal(decideFire({ ...fire, now: 61_000, lastJumpAt: 0, timing }).kind, 'skip')
-  const idle = { on: true, whenIdle: true, armed: null, now: 40_000, lastJumpAt: -100_000, lastFocusAt: 0, focusedStates: [] as const, stillWaiting: true }
-  assert.equal(decideIdlePickup(idle).kind, 'go')
-  assert.deepEqual(decideIdlePickup({ ...idle, timing }), { kind: 'skip', reason: 'you moved 40 s ago' })
-  assert.equal(decideIdlePickup({ ...idle, now: 61_000, lastJumpAt: 55_000, timing }).kind, 'go')
-})
-
-test('session types: a type with idlePickup off skips idle pickup', () => {
-  const idle = { on: true, whenIdle: true, armed: null, now: 40_000, lastJumpAt: -100_000, lastFocusAt: 0, focusedStates: [] as const, stillWaiting: true }
-  assert.deepEqual(decideIdlePickup({ ...idle, typeAllows: false }), { kind: 'skip', reason: 'its session type has idlePickup off' })
 })
 
 // T236: the 12-14 log showed "auto: jump from A to B", "Jumped to B", then 195-680 ms later "Jumped to C"
@@ -608,7 +460,7 @@ test('an auto jump moves the Enter and grid gate: on for the pane it opened whil
   })
   const context = { workspaceId: 'w', branch: 'b', displayName: 'w', terminals: [{ id: 'term_a' }, { id: 'term_b' }] }
   const host = mockHost({
-    settings: { autoNext: true, autoJumpWhenIdle: false },
+    settings: { autoNext: true },
     results: {
       'workspace.list': { workspaces: [], truncated: false },
       'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }], truncated: false },
@@ -636,24 +488,23 @@ test('an auto jump moves the Enter and grid gate: on for the pane it opened whil
   await mounted.deactivate()
 })
 
-test('kill switch: auto jump off also turns idle pickup and auto-form off; back on leaves them off', async () => {
-  const setup = localSetup({ autoNext: true, whenIdle: true, autoForm: true })
+test('kill switch: auto jump off also turns auto-form off; back on leaves it off', async () => {
+  const setup = localSetup({ autoNext: true, autoForm: true })
   const worker = await mountWorker(setup.main, { host: setup.host })
   await settle()
   assert.equal(await worker.command('toggle-auto'), 'Auto jump off')
   await settle()
-  const read = () => { const s = worker.host.data().settings; return [s.autoNext, s.autoJumpWhenIdle, s.autoForm] }
-  assert.deepEqual(read(), [false, false, false])
-  assert.ok(worker.logs.includes('idle pickup: turned off (auto jump turned off)'))
+  const read = () => { const s = worker.host.data().settings; return [s.autoNext, s.autoForm] }
+  assert.deepEqual(read(), [false, false])
   assert.ok(worker.logs.includes('auto-form: turned off (auto jump turned off)'))
   assert.match(String(await worker.command('toggle-auto')), /^Auto jump on/)
   await settle()
-  assert.deepEqual(read(), [true, false, false])
+  assert.deepEqual(read(), [true, false])
   await worker.deactivate()
 })
 
 test('events: toggles, the kill switch cascade and jumps land in the live feed, newest first, and each is posted', async () => {
-  const setup = localSetup({ autoNext: true, whenIdle: true, autoForm: true })
+  const setup = localSetup({ autoNext: true, autoForm: true })
   const worker = await mountWorker(setup.main, { host: setup.host })
   await settle()
   assert.equal(await worker.command('toggle-auto'), 'Auto jump off')
@@ -663,119 +514,23 @@ test('events: toggles, the kill switch cascade and jumps land in the live feed, 
     events.map((e) => [e.kind, e.text, e.auto]),
     [
       ['toggle', 'Auto-form off (auto jump turned off)', true],
-      ['toggle', 'Idle pickup off (auto jump turned off)', true],
       ['toggle', 'Auto jump off (palette or status bar)', false]
     ]
   )
-  assert.deepEqual(events.map((e) => e.id), [3, 2, 1])
+  assert.deepEqual(events.map((e) => e.id), [2, 1])
   const posted = worker.posts.filter((p) => p.event === 'events.added').map((p) => (p.payload as { event: { id: number } }).event.id)
-  assert.deepEqual(posted, [1, 2, 3])
+  assert.deepEqual(posted, [1, 2])
   assert.deepEqual(
     setup.jumps.records.filter((r) => r.event === 'toggle').map((r) => r.event === 'toggle' && [r.feature, r.on, r.source]),
-    [['auto-jump', false, 'palette'], ['idle-pickup', false, 'auto-off'], ['auto-form', false, 'auto-off']]
+    [['auto-jump', false, 'palette'], ['auto-form', false, 'auto-off']]
   )
   await worker.deactivate()
 })
 
 test('kill switch: auto jump already off at start turns nothing else off', async () => {
-  const setup = localSetup({ autoNext: false, whenIdle: true, autoForm: true })
+  const setup = localSetup({ autoNext: false, autoForm: true })
   const worker = await mountWorker(setup.main, { host: setup.host })
   await settle()
-  const settings = worker.host.data().settings
-  assert.deepEqual([settings.autoJumpWhenIdle, settings.autoForm], [true, true])
+  assert.equal(worker.host.data().settings.autoForm, true)
   await worker.deactivate()
-})
-
-const FAR = 'runtime:far'
-const farRow = (paneKey: string, state: RuntimeAgent['state'], updatedAt: number): RuntimeAgent => ({ paneKey, worktreeId: `wt-${paneKey}`, title: paneKey, state, updatedAt })
-
-/** Idle pickup on, quiet for 30 s, one paired host polled every 5 ms with rows the test sets; `focus` is the workspace in front. */
-const farIdle = async (first: readonly RuntimeAgent[], focus = 'home') => {
-  const clock = { now: 1_000_000 }
-  const timers = manualTimers()
-  const host = { rows: first as readonly RuntimeAgent[] | Error }
-  const reveals: string[] = []
-  const worker = makeWorker({
-    revealTab: async () => ({ ok: true }),
-    preloadReveal: async () => null,
-    remote: {
-      listHosts: async () => [FAR],
-      listSavedHosts: async () => [],
-      listAgents: async () => {
-        if (host.rows instanceof Error) throw host.rows
-        return host.rows
-      },
-      reveal: async (pane) => (reveals.push(pane.tabId), { ok: true }),
-      readTail: async () => null
-    },
-    pollMs: 5,
-    now: () => clock.now,
-    schedule: timers.schedule
-  })
-  const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, {
-    host: mockHost({
-      settings: { autoNext: true, autoJumpWhenIdle: true },
-      results: { 'workspace.list': { workspaces: [], truncated: false }, 'terminal.list': { terminals: [], truncated: false } }
-    })
-  })
-  await mounted.emit('workspace.changed', { context: { workspaceId: focus, branch: 'b', displayName: 'f', terminals: [] } })
-  await settle()
-  clock.now += 30_000
-  await settle()
-  /** The host answers `rows` from now on; the clock moves past any backoff of the polls between. */
-  const answer = async (rows: readonly RuntimeAgent[] | Error, ms = 20): Promise<void> => {
-    host.rows = rows
-    clock.now += ms
-    await settle()
-  }
-  const checks = () => timers.live().filter((t) => t.ms === IDLE_DEBOUNCE_MS).length
-  const fire = async (): Promise<void> => {
-    clock.now += 2_000
-    await timers.fire()
-  }
-  return { mounted, answer, checks, fire, reveals }
-}
-
-test('idle pickup: a paired pane that starts asking is picked up, once per wait', async () => {
-  const far = await farIdle([farRow('p', 'working', 1)])
-  assert.equal(far.checks(), 0)
-  await far.answer([farRow('p', 'waiting', 2)])
-  assert.equal(far.checks(), 1)
-  await far.answer([farRow('p', 'waiting', 3)])
-  assert.equal(far.checks(), 1)
-  await far.fire()
-  assert.deepEqual(far.reveals, ['p'])
-  await far.answer([farRow('p', 'waiting', 4)])
-  assert.equal(far.checks(), 0)
-  await far.mounted.deactivate()
-})
-
-test('idle pickup: paired panes already asking at start, or when a dropped host answers again, are not new', async () => {
-  const far = await farIdle([farRow('p', 'waiting', 1)])
-  assert.equal(far.checks(), 0)
-  await far.answer(new Error('asleep'))
-  await far.answer(new Error('asleep'), 200_000)
-  assert.deepEqual((await far.mounted.request('queue.get')).rows, [])
-  await far.answer([farRow('p', 'waiting', 1)], 200_000)
-  assert.equal((await far.mounted.request('queue.get')).rows.length, 1)
-  assert.equal(far.checks(), 0)
-  // One that joins after that is.
-  await far.answer([farRow('p', 'waiting', 1), farRow('q', 'blocked', 9)])
-  assert.equal(far.checks(), 1)
-  await far.mounted.deactivate()
-})
-
-test('idle pickup: skips while the paired pane in front of you works; another focused id does not block it', async () => {
-  const busy = await farIdle([farRow('front', 'working', 1)], 'wt-front')
-  await busy.answer([farRow('front', 'working', 1), farRow('p', 'waiting', 2)])
-  await busy.fire()
-  assert.deepEqual(busy.reveals, [])
-  assert.ok(busy.mounted.logs.includes(`auto: no idle pickup for ${FAR}|p (a pane in front of you is working)`), busy.mounted.logs.join('\n'))
-  await busy.mounted.deactivate()
-
-  const unmatched = await farIdle([farRow('front', 'working', 1)], 'some-other-id')
-  await unmatched.answer([farRow('front', 'working', 1), farRow('p', 'waiting', 2)])
-  await unmatched.fire()
-  assert.deepEqual(unmatched.reveals, ['p'])
-  await unmatched.mounted.deactivate()
 })

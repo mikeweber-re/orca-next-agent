@@ -369,22 +369,12 @@ test('focus-section: the asked section is open and lit (is-flash); needs, workin
   assert.ok(PANEL_CSS.includes('.na-section.is-flash'))
 })
 
-test('top bar: Idle and Form switches beside Auto set their Orca settings; Idle dims while Auto is off', () => {
-  const { tree, acts } = draw([{ type: 'settings', values: { autoNext: false, autoJumpWhenIdle: true, autoForm: false } }])
-  const controls = one(tree, hasClass('na-bar-controls'))
-  const idle = one(controls.children, byLabel('Idle pickup'))
-  const form = one(controls.children, byLabel('Auto-form'))
-  assert.deepEqual([idle.props.role, idle.props['aria-checked'], form.props['aria-checked']], ['switch', 'true', 'false'])
-  assert.ok(hasClass('is-dim')(idle))
-  assert.match(String(idle.props.title), /only while Auto is on/)
-  press(idle)
+test('top bar: the Form switch beside Auto sets its Orca setting', () => {
+  const { tree, acts } = draw([{ type: 'settings', values: { autoNext: false, autoForm: false } }])
+  const form = one(one(tree, hasClass('na-bar-controls')).children, byLabel('Auto-form'))
+  assert.deepEqual([form.props.role, form.props['aria-checked']], ['switch', 'false'])
   press(form)
-  assert.deepEqual(acts, [
-    { kind: 'setting', key: 'autoJumpWhenIdle', value: false },
-    { kind: 'setting', key: 'autoForm', value: true }
-  ])
-  const live = draw([{ type: 'settings', values: { autoNext: true, autoJumpWhenIdle: true } }]).tree
-  assert.ok(!hasClass('is-dim')(one(live, byLabel('Idle pickup'))))
+  assert.deepEqual(acts, [{ kind: 'setting', key: 'autoForm', value: true }])
 })
 
 test('layout: top by default draws the bar first with no mirror class; bottom keeps the DOM order and mirrors it with CSS', () => {

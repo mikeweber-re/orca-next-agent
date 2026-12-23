@@ -20,7 +20,7 @@ const form = (decision: FormLogRecord['decision'], extra: Partial<FormLogRecord>
 
 const resolved = (how: ResolvedItem['how'], at = 1): ResolvedItem => ({ key: 'term_1', title: 'lead', since: 0, kind: 'permission', wants: 'Bash `git push`', local: true, how, at })
 
-test('jump log lines: manual jumps name the source; auto and idle jumps are auto; ignored presses are no event', () => {
+test('jump log lines: manual jumps name the source; auto jumps are auto; ignored presses are no event', () => {
   assert.deepEqual(fromJumpLog({ ts: 1, source: 'key', event: 'jump', from: null, to: 'term_a', title: 'alpha', state: 'waiting', queue: 2 }), {
     ts: 1,
     kind: 'jump',
@@ -29,14 +29,13 @@ test('jump log lines: manual jumps name the source; auto and idle jumps are auto
     key: 'term_a'
   })
   assert.deepEqual(fromJumpLog({ ts: 1, source: 'auto', event: 'jump', from: 'term_a', to: 'term_b', title: 'beta', queue: 1 })?.text, 'Auto jump to beta')
-  assert.deepEqual(fromJumpLog({ ts: 1, source: 'idle', event: 'jump', from: null, to: 'term_b', title: 'beta', queue: 1 })?.kind, 'idle-jump')
-  assert.equal(fromJumpLog({ ts: 1, source: 'idle', event: 'jump', from: null, to: 'term_b', queue: 1 })?.auto, true)
+  assert.equal(fromJumpLog({ ts: 1, source: 'auto', event: 'jump', from: null, to: 'term_b', queue: 1 })?.auto, true)
   assert.equal(fromJumpLog({ ts: 1, source: 'key', event: 'duplicate', from: null, to: null, queue: 1, afterMs: 10, previous: 'key' }), null)
 })
 
 test('toggles: the switch, on or off, and the source; the kill switch cascade is auto', () => {
   assert.deepEqual(fromJumpLog({ ts: 2, event: 'toggle', feature: 'auto-jump', on: true, source: 'key' }), { ts: 2, kind: 'toggle', text: 'Auto jump on (shortcut)', auto: false })
-  assert.deepEqual(fromJumpLog({ ts: 2, event: 'toggle', feature: 'idle-pickup', on: false, source: 'auto-off' }), { ts: 2, kind: 'toggle', text: 'Idle pickup off (auto jump turned off)', auto: true })
+  assert.deepEqual(fromJumpLog({ ts: 2, event: 'toggle', feature: 'auto-form', on: false, source: 'auto-off' }), { ts: 2, kind: 'toggle', text: 'Auto-form off (auto jump turned off)', auto: true })
 })
 
 test('decision log lines: answered with the picks, left with why, cancelled; dry runs say so', () => {

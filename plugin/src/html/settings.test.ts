@@ -62,7 +62,7 @@ test('the gear opens settings; groups start closed and stay open for the session
   const view = draw([settings])
   const heads = findAll(view.tree, hasClass('na-fold-head'))
   assert.deepEqual(heads.map((h) => h.props['aria-expanded']), SETTINGS_SCHEMA.map(() => 'false'))
-  assert.ok(textOf(heads[1] as El).startsWith('Jumping 3 + 6 advanced'))
+  assert.ok(textOf(heads[1] as El).startsWith('Jumping 2 + 4 advanced'))
   assert.equal(findAll(view.tree, hasClass('na-field')).length, 0)
   press(one(view.tree, byLabel('Back to the queue')))
   assert.deepEqual(view.sent, [{ type: 'view', view: 'queue' }])
@@ -76,13 +76,13 @@ test('a turned-off panel still has the gear, so it can be turned back on', () =>
 })
 
 test('each row has label, help with the default and range, and the intro shows under the head', () => {
-  const { tree } = draw([settings, { type: 'settings', values: { autoNext: true, autoJumpWhenIdle: true } }, open('jumping'), open('jumping:advanced')])
+  const { tree } = draw([settings, { type: 'settings', values: { autoNext: true } }, open('jumping'), open('jumping:advanced')])
   assert.ok(textOf(tree).includes('When and where Next Agent moves your focus.'))
-  const idle = row(tree, 'autoJump.idleQuietSeconds')
-  assert.equal(textOf(one(idle, hasClass('na-field-label'))), 'Idle after')
-  assert.ok(textOf(one(idle, hasClass('na-field-help'))).includes('Default 20 s, 5 to 600.'))
-  assert.equal(textOf(one(idle, hasClass('na-unit'))), 's')
-  assert.equal(one(idle, byLabel('Idle after')).props.value, '20')
+  const stale = row(tree, 'autoJump.staleMinutes')
+  assert.equal(textOf(one(stale, hasClass('na-field-label'))), 'Let go after')
+  assert.ok(textOf(one(stale, hasClass('na-field-help'))).includes('Default 10 min, 1 to 240.'))
+  assert.equal(textOf(one(stale, hasClass('na-unit'))), 'min')
+  assert.equal(one(stale, byLabel('Let go after')).props.value, '10')
 })
 
 test('switches write Orca settings or config.json, tagged with their row', () => {
@@ -117,19 +117,19 @@ test('a bad number shows its error under its own row, red, and nothing is writte
 
 test('a good number saves on change; - and + step and save; "Saved" shows until saved-done', () => {
   const { tree, acts } = draw([settings, open('jumping'), open('jumping:advanced')])
-  const r = row(tree, 'autoJump.idleQuietSeconds')
-  fire(one(r, byLabel('Idle after')), 'onChange', { currentTarget: { value: '45' } })
-  fire(one(r, byLabel('Idle after')), 'onChange', { currentTarget: { value: '20' } })
-  press(one(r, byLabel('Idle after: more')))
-  press(one(r, byLabel('Idle after: less')))
+  const r = row(tree, 'autoJump.staleMinutes')
+  fire(one(r, byLabel('Let go after')), 'onChange', { currentTarget: { value: '45' } })
+  fire(one(r, byLabel('Let go after')), 'onChange', { currentTarget: { value: '10' } })
+  press(one(r, byLabel('Let go after: more')))
+  press(one(r, byLabel('Let go after: less')))
   assert.deepEqual(acts, [
-    { kind: 'config', patch: { autoJump: { idleQuietSeconds: 45 } }, field: 'autoJump.idleQuietSeconds' },
-    { kind: 'config', patch: { autoJump: { idleQuietSeconds: 21 } }, field: 'autoJump.idleQuietSeconds' },
-    { kind: 'config', patch: { autoJump: { idleQuietSeconds: 19 } }, field: 'autoJump.idleQuietSeconds' }
+    { kind: 'config', patch: { autoJump: { staleMinutes: 45 } }, field: 'autoJump.staleMinutes' },
+    { kind: 'config', patch: { autoJump: { staleMinutes: 11 } }, field: 'autoJump.staleMinutes' },
+    { kind: 'config', patch: { autoJump: { staleMinutes: 9 } }, field: 'autoJump.staleMinutes' }
   ])
-  const saved = draw([settings, open('jumping'), open('jumping:advanced'), { type: 'field-saved', id: 'autoJump.idleQuietSeconds' }])
-  assert.equal(textOf(one(row(saved.tree, 'autoJump.idleQuietSeconds'), hasClass('na-field-ok'))), 'Saved')
-  const gone = draw([settings, open('jumping'), open('jumping:advanced'), { type: 'field-saved', id: 'autoJump.idleQuietSeconds' }, { type: 'saved-done', id: 'autoJump.idleQuietSeconds' }])
+  const saved = draw([settings, open('jumping'), open('jumping:advanced'), { type: 'field-saved', id: 'autoJump.staleMinutes' }])
+  assert.equal(textOf(one(row(saved.tree, 'autoJump.staleMinutes'), hasClass('na-field-ok'))), 'Saved')
+  const gone = draw([settings, open('jumping'), open('jumping:advanced'), { type: 'field-saved', id: 'autoJump.staleMinutes' }, { type: 'saved-done', id: 'autoJump.staleMinutes' }])
   assert.equal(findAll(gone.tree, hasClass('na-field-ok')).length, 0)
 })
 
@@ -156,14 +156,13 @@ test('reset shows only off the default, marks the row changed, and removes the k
 
 test('rows under a master that is off are dimmed, disabled, and say which switch to turn on', () => {
   const off = draw([settings, open('jumping'), open('jumping:advanced')])
-  const idle = row(off.tree, 'autoJumpWhenIdle')
-  assert.ok(classes(idle).includes('is-off'))
-  assert.equal(one(idle, byLabel('Pick up when idle')).props.disabled, true)
-  assert.ok(textOf(one(idle, hasClass('na-field-help'))).includes('Off: turn on Auto jump first.'))
-  assert.ok(classes(row(off.tree, 'autoJump.idleQuietSeconds')).includes('is-off'))
+  const settle = row(off.tree, 'autoJump.debounceMs')
+  assert.ok(classes(settle).includes('is-off'))
+  assert.equal(one(settle, byLabel('Answer settle')).props.disabled, true)
+  assert.ok(textOf(one(settle, hasClass('na-field-help'))).includes('Off: turn on Auto jump first.'))
   assert.ok(!classes(row(off.tree, 'jump.duplicatePressMs')).includes('is-off'))
-  const on = draw([settings, { type: 'settings', values: { autoNext: true } }, open('jumping')])
-  assert.ok(!classes(row(on.tree, 'autoJumpWhenIdle')).includes('is-off'))
+  const on = draw([settings, { type: 'settings', values: { autoNext: true } }, open('jumping'), open('jumping:advanced')])
+  assert.ok(!classes(row(on.tree, 'autoJump.debounceMs')).includes('is-off'))
 })
 
 test('search filters rows by label, help and key, opens matching sections, and says when nothing matches', () => {

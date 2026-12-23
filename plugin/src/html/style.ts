@@ -77,7 +77,6 @@ p { margin: 0; }
 .na-switch.is-on .na-switch-knob { background: var(--na-accent); }
 .na-switch--small { padding: 1px 7px 1px 2px; font-size: 10.5px; gap: 4px; }
 .na-switch--small .na-switch-knob { width: 12px; height: 12px; }
-.na-switch.is-dim { opacity: 0.5; }
 /* Queue bar: title row (brand, gear floats right), the controls row (badge, Auto), then the actions row:
    Jump to next and Enter, half the width each. Enter is the outlined twin of the filled Jump to next. */
 .na-bar--stack { flex-direction: column; align-items: stretch; gap: 6px; }
@@ -425,7 +424,7 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-legend { display: flex; flex-wrap: wrap; gap: 2px 9px; color: var(--na-muted); font-size: 10px; }
 .na-legend b { color: var(--na-text); font: 500 10px var(--na-mono); }
 .na-tgrid { display: flex; flex-direction: column; gap: 3px; }
-.na-trow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(9, 22px); align-items: stretch; border-radius: var(--na-radius); background: var(--na-surface); overflow: hidden; }
+.na-trow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(8, 22px); align-items: stretch; border-radius: var(--na-radius); background: var(--na-surface); overflow: hidden; }
 .na-trow.is-open { background: var(--na-raise); border-radius: var(--na-radius) var(--na-radius) 0 0; }
 .na-trow.is-other { margin-top: 3px; }
 .na-trow--head { background: none; }

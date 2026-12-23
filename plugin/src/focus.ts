@@ -30,7 +30,7 @@ export const targetLine = (state: ButtonTarget): string =>
 
 /**
  * The gate for Enter and the grid. On only while the last jump's pane (any source: Jump to next, a
- * card's Jump, the key, auto jump, idle pickup) is the focused terminal; the target is then that pane.
+ * card's Jump, the key, auto jump) is the focused terminal; the target is then that pane.
  * `focus` is the focused terminal as last read (null: none known yet), `focusWhy` why it is unknown.
  * Before any jump, or with focus on another terminal, it is off and says why.
  */

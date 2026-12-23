@@ -8,7 +8,7 @@ import type { JumpSource, LogRecord, ToggleRecord, ToggleSource } from './jumplo
 /** How many events the worker keeps (newest first); older ones drop off. */
 export const EVENTS_CAP = 200
 
-export const EVENT_KINDS = ['jump', 'auto-jump', 'idle-jump', 'form-answered', 'form-left', 'form-cancelled', 'toggle', 'rule', 'resolved'] as const
+export const EVENT_KINDS = ['jump', 'auto-jump', 'form-answered', 'form-left', 'form-cancelled', 'toggle', 'rule', 'resolved'] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 
 /** An event before the worker numbers it. */
@@ -16,7 +16,7 @@ export type EventDraft = {
   readonly ts: number
   readonly kind: EventKind
   readonly text: string
-  /** The plugin did it by itself (auto jump, idle pickup, auto-form, rules, the kill switch). */
+  /** The plugin did it by itself (auto jump, auto-form, rules, the kill switch). */
   readonly auto: boolean
   /** The queue key it is about, when there is one. */
   readonly key?: string
@@ -34,13 +34,11 @@ const JUMP_SOURCE_TEXT: Readonly<Record<JumpSource, string>> = {
   'panel-next': 'panel Jump to next',
   'panel-jump': "a card's Jump",
   'panel-back': 'panel Back',
-  auto: 'auto jump',
-  idle: 'idle pickup'
+  auto: 'auto jump'
 }
 
 const FEATURE_TEXT: Readonly<Record<ToggleRecord['feature'], string>> = {
   'auto-jump': 'Auto jump',
-  'idle-pickup': 'Idle pickup',
   'auto-form': 'Auto-form'
 }
 
@@ -66,7 +64,6 @@ export const fromJumpLog = (record: LogRecord): EventDraft | null => {
   const key = record.to !== null ? { key: record.to } : {}
   if (record.event === 'back') return { ts: record.ts, kind: 'jump', text: `Back to ${title} (${JUMP_SOURCE_TEXT[record.source]})`, auto: false, ...key }
   if (record.source === 'auto') return { ts: record.ts, kind: 'auto-jump', text: `Auto jump to ${title}`, auto: true, ...key }
-  if (record.source === 'idle') return { ts: record.ts, kind: 'idle-jump', text: `Idle pickup: ${title}`, auto: true, ...key }
   return { ts: record.ts, kind: 'jump', text: `Jumped to ${title} (${JUMP_SOURCE_TEXT[record.source]})`, auto: false, ...key }
 }
 

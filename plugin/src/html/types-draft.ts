@@ -123,10 +123,10 @@ export const effective = (row: TypeRow | null, defaults: Controls): Controls => 
 /** Drawn faded: the row's value is the same as Everything else. */
 export const inherited = (row: TypeRow, key: BoolControl, defaults: Controls): boolean => effective(row, defaults)[key] === defaults[key]
 
-/** A cell that cannot do anything: auto jump and idle pickup only reach panes that are in line. */
+/** A cell that cannot do anything: auto jump only reaches panes that are in line. */
 export const cellWarning = (row: TypeRow | null, key: BoolControl, defaults: Controls): string | null => {
   const c = effective(row, defaults)
-  return (key === 'autoJump' || key === 'idlePickup') && c[key] && !c.queue ? 'Needs In line' : null
+  return key === 'autoJump' && c[key] && !c.queue ? 'Needs In line' : null
 }
 
 /** "titles *-review +1": the first match field with its first glob, and how many more there are. */

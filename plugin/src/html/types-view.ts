@@ -33,7 +33,6 @@ export const COLUMNS: readonly (readonly [BoolControl, string, string])[] = [
   ['queue', 'Q', 'In line'],
   ['count', 'C', 'Counted'],
   ['autoJump', 'J', 'Auto jump'],
-  ['idlePickup', 'I', 'Idle pickup'],
   ['autoForm', 'F', 'Auto-form'],
   ['notify', 'N', 'Notify'],
   ['approveRules', 'R', 'Approve rules'],

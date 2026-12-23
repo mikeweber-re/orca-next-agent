@@ -87,8 +87,7 @@ type TopBarProps = {
   readonly update: UpdateState | null
   readonly count: number | null
   readonly auto: boolean
-  /** Idle pickup (`autoJumpWhenIdle`) and auto-form (`autoForm`), the Orca settings beside Auto. */
-  readonly idle: boolean
+  /** Auto-form (`autoForm`), the Orca setting beside Auto. */
   readonly form: boolean
   readonly enter: EnterState
   readonly back: BackState
@@ -105,7 +104,7 @@ type TopBarProps = {
  * alone, full width, when `panel.show.enter` is off), with the Back row above them once a jump left a pane. Under
  * them the arrow row, the target line and the grid, each switched by `panel.show`.
  */
-const TopBar = ({ update, count, auto, idle, form, enter, back, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
+const TopBar = ({ update, count, auto, form, enter, back, keys, buttons, target, page, show, on }: TopBarProps): VNode => {
   const grid = show.buttons && buttons.length > 0
   return html`
   <header class="na-bar na-bar--stack">
@@ -126,19 +125,10 @@ const TopBar = ({ update, count, auto, idle, form, enter, back, keys, buttons, t
         onClick=${() => on.act({ kind: 'auto', on: !auto })}
       ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
       ${Switch({
-        on: idle,
-        label: 'Idle',
-        name: 'Idle pickup',
-        tip: auto ? 'Idle pickup: auto jump also takes a new waiter when you look idle' : 'Idle pickup: works only while Auto is on',
-        dim: !auto,
-        press: () => on.act({ kind: 'setting', key: 'autoJumpWhenIdle', value: !idle })
-      })}
-      ${Switch({
         on: form,
         label: 'Form',
         name: 'Auto-form',
         tip: withKey('Auto-form: answers forms with their recommended option', keys?.toggleAutoForm),
-        dim: false,
         press: () => on.act({ kind: 'setting', key: 'autoForm', value: !form })
       })}
     </div>
@@ -165,12 +155,12 @@ const BackRow = ({ back, keys, on }: { back: BackState; keys: KeyHints | null; o
   </button>`
 }
 
-type SwitchProps = { readonly on: boolean; readonly label: string; readonly name: string; readonly tip: string; readonly dim: boolean; readonly press: () => void }
+type SwitchProps = { readonly on: boolean; readonly label: string; readonly name: string; readonly tip: string; readonly press: () => void }
 
-/** A small switch beside Auto. `dim`: on but with no effect right now (idle pickup while Auto is off). */
-const Switch = ({ on, label, name, tip, dim, press }: SwitchProps): VNode =>
+/** A small switch beside Auto. */
+const Switch = ({ on, label, name, tip, press }: SwitchProps): VNode =>
   html`<button
-    class=${`na-switch na-switch--small${on ? ' is-on' : ''}${dim ? ' is-dim' : ''}`}
+    class=${`na-switch na-switch--small${on ? ' is-on' : ''}`}
     role="switch"
     aria-checked=${on ? 'true' : 'false'}
     aria-label=${name}
@@ -724,7 +714,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
     Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   // The bottom layout keeps this DOM order and mirrors it with CSS (src/html/style.ts, `.na-root--bottom`).
   return html`<div class=${config.panel.layout === 'bottom' ? 'na-root na-root--bottom' : 'na-root'}>
-    ${TopBar({ update: state.update, count: line === null ? null : line.rows.length, auto: state.auto, idle: state.orcaSettings.autoJumpWhenIdle === true, form: state.orcaSettings.autoForm === true, enter: state.enter, back: state.back, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
+    ${TopBar({ update: state.update, count: line === null ? null : line.rows.length, auto: state.auto, form: state.orcaSettings.autoForm === true, enter: state.enter, back: state.back, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
     ${Tabs({ tab: state.tab, on })}
     ${state.tab === 'queue' && config.panel.show.ticker && Ticker({ state, on })}
     ${Note({ note: state.note, on })}

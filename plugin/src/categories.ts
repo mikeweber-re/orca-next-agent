@@ -1,8 +1,8 @@
 // Session types: one ordered list of categories, first match wins. Each category narrows what Next
-// Agent does for the panes in it (queue, counts, auto jump, idle pickup, auto-form, notifications,
+// Agent does for the panes in it (queue, counts, auto jump, auto-form, notifications,
 // approve rules). Pure: no Orca calls; src/worker.ts gathers each pane's facts and asks `classify`.
 //
-// Global switches stay the masters (Orca autoNext, autoJumpWhenIdle, autoForm, rules.enabled,
+// Global switches stay the masters (Orca autoNext, autoForm, rules.enabled,
 // notify.enabled, allowTerminalSend): a category can only turn things off for its panes.
 
 /** What a category may match on. Any listed field may match (fields are OR'd); globs are case-insensitive, `*` is any run. */
@@ -25,8 +25,6 @@ export type Controls = {
   readonly count: boolean
   /** Auto jump may jump to it. */
   readonly autoJump: boolean
-  /** Idle pickup may jump to it. */
-  readonly idlePickup: boolean
   /** Auto-form may answer its forms. */
   readonly autoForm: boolean
   /** Long-wait notifications. */
@@ -44,7 +42,9 @@ export type Controls = {
 }
 
 export type ControlKey = keyof Controls
-export const BOOL_CONTROLS = ['queue', 'count', 'autoJump', 'idlePickup', 'autoForm', 'notify', 'approveRules', 'statusItem', 'coldAlert'] as const
+export const BOOL_CONTROLS = ['queue', 'count', 'autoJump', 'autoForm', 'notify', 'approveRules', 'statusItem', 'coldAlert'] as const
+/** Controls that no longer exist; older files still hold them, so they are ignored without a problem. */
+const RETIRED_CONTROLS: readonly string[] = ['idlePickup']
 export const MATCH_LISTS = ['titles', 'workspaces', 'paths', 'projects', 'agents', 'hosts'] as const
 
 /** One row of `categories` in config.json. Omitted controls fall back to `categoryDefaults`. */
@@ -62,7 +62,6 @@ export const DEFAULT_CONTROLS: Controls = {
   queue: true,
   count: true,
   autoJump: true,
-  idlePickup: true,
   autoForm: false,
   notify: true,
   approveRules: true,
@@ -83,7 +82,7 @@ export const BUILTIN_BOT: Category = {
   id: BOT_ID,
   label: 'Bots',
   match: { titles: ['structured-agent-session-*'], dispatched: true },
-  controls: { queue: false, count: false, autoJump: false, idlePickup: false, autoForm: false, notify: false, statusItem: true, coldAlert: false }
+  controls: { queue: false, count: false, autoJump: false, autoForm: false, notify: false, statusItem: true, coldAlert: false }
 }
 
 /** What the worker knows about one pane. Unknown fields are null. */
@@ -244,6 +243,7 @@ export const checkControls = (raw: unknown, path: string): { value: Partial<Cont
   const value: Record<string, unknown> = {}
   const problems: string[] = []
   for (const [key, v] of Object.entries(raw)) {
+    if (RETIRED_CONTROLS.includes(key)) continue
     if ((BOOL_CONTROLS as readonly string[]).includes(key)) {
       if (typeof v === 'boolean') value[key] = v
       else problems.push(`${path}.${key}: expected a boolean`)

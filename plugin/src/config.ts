@@ -226,12 +226,8 @@ export type Config = {
   readonly autoForm: AutoFormConfig
   /** Master switch for typing into terminals: answers, feed buttons, approve rules, auto-form's Esc and message. */
   readonly allowTerminalSend: boolean
-  /** Auto jump and idle pickup timings (src/auto.ts). */
+  /** Auto jump timings (src/auto.ts). */
   readonly autoJump: {
-    /** No focus move for this long before an idle pickup (seconds). */
-    readonly idleQuietSeconds: number
-    /** No idle pickup within this long of the last jump (seconds). */
-    readonly idleCooldownSeconds: number
     /** How long the answered pane must keep working before auto jump moves on (ms). */
     readonly debounceMs: number
     /** No auto jump within this long of the previous jump (ms). */
@@ -297,7 +293,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   autoForm: DEFAULT_AUTO_FORM,
   allowTerminalSend: true,
-  autoJump: { idleQuietSeconds: 20, idleCooldownSeconds: 60, debounceMs: 1500, cooldownMs: 3000, staleMinutes: 10 },
+  autoJump: { debounceMs: 1500, cooldownMs: 3000, staleMinutes: 10 },
   jump: { duplicatePressMs: 400 },
   categories: [],
   categoryDefaults: DEFAULT_CONTROLS
@@ -366,8 +362,6 @@ const SPEC: Spec = {
   },
   allowTerminalSend: bool,
   autoJump: {
-    idleQuietSeconds: { kind: 'int', min: 5, max: 600 },
-    idleCooldownSeconds: { kind: 'int', min: 0, max: 3600 },
     debounceMs: { kind: 'int', min: 200, max: 10_000 },
     cooldownMs: { kind: 'int', min: 0, max: 60_000 },
     staleMinutes: { kind: 'int', min: 1, max: 240 }
@@ -524,6 +518,12 @@ const checkLeaf = (leaf: Leaf, value: unknown, path: string): LeafResult => {
     : { problem: `${path}: expected one of ${leaf.values.map((v) => JSON.stringify(v)).join(', ')}, got ${JSON.stringify(value)}` }
 }
 
+/**
+ * Keys that no longer exist. The file written on first run held every default, so most older files
+ * have them: they are ignored without a problem, and the rest of the file loads as before.
+ */
+const RETIRED_KEYS: ReadonlySet<string> = new Set(['autoJump.idleQuietSeconds', 'autoJump.idleCooldownSeconds'])
+
 /** Lays `raw` over `defaults` key by key, following `spec`. Bad or missing values keep the default. */
 const merge = (spec: Spec, defaults: Readonly<Record<string, unknown>>, raw: unknown, prefix: string): ParsedConfigLoose => {
   const at = (key: string): string => (prefix ? `${prefix}.${key}` : key)
@@ -531,7 +531,7 @@ const merge = (spec: Spec, defaults: Readonly<Record<string, unknown>>, raw: unk
     return { value: defaults, problems: [`${prefix || 'config'}: expected an object, got ${typeName(raw)}`] }
   }
   const unknown = Object.keys(raw)
-    .filter((key) => !(key in spec))
+    .filter((key) => !(key in spec) && !RETIRED_KEYS.has(at(key)))
     .map((key) => `${at(key)}: unknown key`)
   const parts = Object.entries(spec).map(([key, child]): [string, ParsedConfigLoose] => {
     if (!(key in raw)) return [key, { value: defaults[key], problems: [] }]

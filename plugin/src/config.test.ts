@@ -156,21 +156,47 @@ test('new knobs: defaults keep old behavior', () => {
     [c.allowTerminalSend, c.autoForm.dryRun, c.autoForm.activeHours, c.autoForm.perWorkspaceHour, c.notify.quietHours, c.categories, c.jump.duplicatePressMs],
     [true, false, null, null, null, [], 400]
   )
-  assert.deepEqual(c.autoJump, { idleQuietSeconds: 20, idleCooldownSeconds: 60, debounceMs: 1500, cooldownMs: 3000, staleMinutes: 10 })
+  assert.deepEqual(c.autoJump, { debounceMs: 1500, cooldownMs: 3000, staleMinutes: 10 })
   assert.equal(c.categoryDefaults.autoForm, false)
   assert.equal(c.panel.theme.accentUsage, 'sparse')
 })
 
+test('a file with retired keys loads quietly: every other setting and session type stays', () => {
+  const { config, problems } = parseConfig({
+    ...DEFAULT_CONFIG,
+    autoJump: { idleQuietSeconds: 45, idleCooldownSeconds: 90, debounceMs: 2000, cooldownMs: 5000, staleMinutes: 20 },
+    snooze: { enabled: true, minutes: 7 },
+    categories: [
+      { id: 'reviews', match: { titles: ['*-review'] }, controls: { autoJump: false, idlePickup: false, priority: 3 } },
+      { id: 'quiet', match: { workspaces: ['home'] }, controls: { idlePickup: false } }
+    ],
+    categoryDefaults: { ...DEFAULT_CONFIG.categoryDefaults, idlePickup: true, autoForm: true }
+  })
+  assert.deepEqual(problems, [])
+  assert.deepEqual(config, {
+    ...DEFAULT_CONFIG,
+    autoJump: { debounceMs: 2000, cooldownMs: 5000, staleMinutes: 20 },
+    snooze: { enabled: true, minutes: 7 },
+    categories: [
+      { id: 'reviews', match: { titles: ['*-review'] }, controls: { autoJump: false, priority: 3 } },
+      { id: 'quiet', match: { workspaces: ['home'] } }
+    ],
+    categoryDefaults: { ...DEFAULT_CONFIG.categoryDefaults, autoForm: true }
+  })
+  // Retired names count only where they were: elsewhere, and for typos beside them, the key is still reported.
+  assert.deepEqual(parseConfig({ idleQuietSeconds: 5, autoJump: { idleQuiet: 5 } }).problems, ['idleQuietSeconds: unknown key', 'autoJump.idleQuiet: unknown key'])
+})
+
 test('new knobs: ranges clamp with a problem; bad hours, colors and categories keep the default', () => {
   const { config, problems } = parseConfig({
-    autoJump: { idleQuietSeconds: 1, staleMinutes: 9999 },
+    autoJump: { debounceMs: 1, staleMinutes: 9999 },
     jump: { duplicatePressMs: -5 },
     autoForm: { perWorkspaceHour: 3.6, activeHours: { from: '9', to: '17:00' } },
     notify: { quietHours: { from: '22:00', to: '07:00' } },
     panel: { theme: { dark: { accent: 'red; } body { x', bg: '#0a0a0a' } } },
     categories: [{ id: 'a', match: { titles: [''] } }, { id: 'a' }]
   })
-  assert.deepEqual([config.autoJump.idleQuietSeconds, config.autoJump.staleMinutes, config.jump.duplicatePressMs, config.autoForm.perWorkspaceHour], [5, 240, 0, 4])
+  assert.deepEqual([config.autoJump.debounceMs, config.autoJump.staleMinutes, config.jump.duplicatePressMs, config.autoForm.perWorkspaceHour], [200, 240, 0, 4])
   assert.equal(config.autoForm.activeHours, null)
   assert.deepEqual(config.notify.quietHours, { from: '22:00', to: '07:00' })
   assert.deepEqual([config.panel.theme.dark.accent, config.panel.theme.dark.bg], [null, '#0a0a0a'])
@@ -179,7 +205,7 @@ test('new knobs: ranges clamp with a problem; bad hours, colors and categories k
     'panel.theme.dark.accent: expected "#rgb" or "#rrggbb", or null, got "red; } body { x"',
     'autoForm.perWorkspaceHour: 3.6 is outside 0..100 or not whole; using 4',
     'autoForm.activeHours: from: expected "HH:MM" (00:00 to 23:59), got "9"',
-    'autoJump.idleQuietSeconds: 1 is outside 5..600 or not whole; using 5',
+    'autoJump.debounceMs: 1 is outside 200..10000 or not whole; using 200',
     'autoJump.staleMinutes: 9999 is outside 1..240 or not whole; using 240',
     'jump.duplicatePressMs: -5 is outside 0..2000 or not whole; using 0',
     'categories[0].match.titles[0]: empty glob; glob ignored',

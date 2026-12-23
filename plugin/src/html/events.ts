@@ -11,7 +11,6 @@ export const TICKER_LINES = 2
 export const EVENT_ICON: Readonly<Record<EventKind, IconName>> = {
   jump: 'next',
   'auto-jump': 'zap',
-  'idle-jump': 'clock',
   'form-answered': 'file',
   'form-left': 'warning',
   'form-cancelled': 'close',
