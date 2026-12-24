@@ -3,7 +3,56 @@
   "id": "next-agent",
   "name": "Next Agent",
   "version": "0.9.32",
-  "description": "Jump to the agent that has waited longest for you.",
+  "description": "Jump to the agent that has waited longest for you. One panel lists every agent that needs an answer, and you can approve, deny or reply from it.",
+  "author": {
+    "name": "Mike Weber",
+    "url": "https://github.com/mikeweber-re"
+  },
+  "repository": "https://github.com/mikeweber-re/orca-next-agent",
+  "homepage": "https://github.com/mikeweber-re/orca-next-agent#readme",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Next Agent: jump to the agent that waits on you. Two views of the panel with agents in line."
+  },
+  "screenshots": [
+    {
+      "path": "images/screenshot-01-queue.png",
+      "alt": "The Next Agent panel: four agents wait in line under Needs you, with a Jump to next button; a second view lists working and idle agents.",
+      "caption": "One line of every agent that waits on you, oldest first. Jump to next takes you there.",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-02-answer.png",
+      "alt": "Two open cards in the panel: a Bash permission prompt with Approve and Deny buttons, and a question form with a reply field.",
+      "caption": "Open a card to read the prompt. Approve, deny or reply without leaving your pane.",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-03-decisions.png",
+      "alt": "A question form with a recommended option, next to the Decisions tab that lists forms auto-form answered and one it left.",
+      "caption": "Auto-form takes the recommended option. Decisions shows what it answered, what it left and why.",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-04-hosts.png",
+      "alt": "The panel with the Working, Idle and Snoozed lists open, with agents on this computer and on a paired host named build-server.",
+      "caption": "Working, idle and snoozed agents, on this computer and on paired Orca servers.",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-05-stats.png",
+      "alt": "The More section of the panel: today's waits, average and longest wait, and a 7-day table by session type.",
+      "caption": "Today's wait times and the last 7 days by session type.",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-06-settings.png",
+      "alt": "The settings view in the light theme with the theme editor open, next to the panel drawn in the Ember theme.",
+      "caption": "Search every setting and set your own panel colors for light and dark.",
+      "theme": "light"
+    }
+  ],
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.301"

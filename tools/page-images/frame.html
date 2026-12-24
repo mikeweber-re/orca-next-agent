@@ -1,0 +1,108 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --orca-font-sans: -apple-system, 'SF Pro Text', system-ui, sans-serif; }
+  html, body { margin: 0; }
+  ::-webkit-scrollbar { display: none; }
+</style>
+</head>
+<body>
+<script>
+// Demo data for the Next Agent panel: a stand-in `orca` with invented sessions, so the real panel
+// code draws without Orca and without anyone's real workspaces.
+const q = new URLSearchParams(location.search)
+const scene = q.get('scene') || 'queue'
+if (q.get('theme') === 'light') document.documentElement.classList.add('light')
+const now = Date.now()
+const min = (n) => now - n * 60_000
+const DAY = 86_400_000
+
+const config = {"version": 1, "statusBar": {"needsYou": true, "autoJump": true, "working": false, "idle": false}, "panel": {"enabled": true, "groupBy": "workspace", "theme": {"accentUsage": "sparse", "dark": {"accent": "#ff4f00", "bg": null, "surface": null, "raise": null, "line": null, "lineStrong": null, "text": null, "muted": "#a1a1a1"}, "light": {"accent": "#ff4f00", "bg": null, "surface": null, "raise": "#ffede5", "line": null, "lineStrong": null, "text": null, "muted": "#6a7282"}}, "themes": [], "themeName": "Ember", "buttons": [], "show": {"enter": true, "arrows": true, "buttons": true, "target": true, "ticker": true}, "layout": "top"}, "pendingTool": {"enabled": true}, "notify": {"enabled": true, "afterMinutes": 10, "onFirst": false, "quietHours": null}, "snooze": {"enabled": true, "minutes": 10}, "pin": {"enabled": true}, "preview": {"enabled": true, "lines": 12, "cleanup": true}, "stats": {"enabled": true, "days": 7}, "agentStats": {"command": [], "pollSeconds": 15, "timeoutSeconds": 20, "coldAlertMinutes": 10}, "resume": {"enabled": true, "keepMinutes": 60}, "answers": {"enabled": true, "buttons": [{"label": "Yes", "text": "1", "enter": false}, {"label": "Yes, always", "text": "2", "enter": false}, {"label": "No", "text": "\u001b", "enter": false}], "reply": true}, "rules": {"enabled": false, "list": []}, "feed": {"enabled": true, "historySize": 30, "approveAnswer": {"text": "1", "enter": false}, "denyAnswer": {"text": "\u001b", "enter": false}}, "autoForm": {"agents": ["claude"], "denyWords": ["merge", "push", "post", "publish", "approve", "approval", "deploy", "release", "ship", "delete", "remove", "drop", "send", "reply", "comment", "email", "pay", "prod", "secret", "token", "bypass", "plugin", "install", "enable", "grant", "permission"], "allow": [], "denySessions": [], "perHour": 10, "perWorkspaceHour": null, "dryRun": false, "activeHours": null, "delayMinutes": 5, "log": {"enabled": true, "path": "~/.orca-next-agent/auto-form.jsonl"}}, "allowTerminalSend": true, "autoJump": {"debounceMs": 1500, "cooldownMs": 3000, "staleMinutes": 10}, "jump": {"duplicatePressMs": 400, "order": "oldest"}, "categories": [], "categoryDefaults": {"queue": true, "count": true, "autoJump": true, "autoForm": false, "notify": true, "approveRules": true, "statusItem": false, "coldAlert": false, "priority": 0, "notifyAfterMinutes": null}}
+config.panel.theme = { accentUsage: 'sparse', dark: { accent: '#ff4f00', bg: null, surface: null, raise: null, line: null, lineStrong: null, text: null, muted: '#a1a1a1' }, light: { accent: '#ff4f00', bg: null, surface: null, raise: '#ffede5', line: null, lineStrong: null, text: null, muted: '#6a7282' } }
+config.panel.themeName = 'Ember'
+for (const k of (q.get('hide') || '').split(',').filter(Boolean)) config.panel.show[k] = false
+config.statusBar = { needsYou: true, autoJump: true, working: true, idle: true }
+
+const rows = [
+  { key: 'term_api', title: 'api-migration', state: 'blocked', since: min(14), agent: 'claude', workspace: 'payments-db', project: 'storefront',
+    pending: 'Bash `pnpm db:migrate --env staging`', offer: { kind: 'approve', callId: 'call_1' },
+    preview: 'Bash command\n\n  pnpm db:migrate --env staging\n  Apply 3 pending migrations to the staging database\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don\'t ask again for pnpm db:migrate\n  3. No, and tell Claude what to do differently (esc)' },
+  { key: 'term_checkout', title: 'checkout-redesign', state: 'waiting', since: min(9), agent: 'claude', workspace: 'checkout-ui', project: 'storefront',
+    offer: { kind: 'take', callId: 'call_2', picks: [] },
+    preview: 'Which layout should the order summary use?\n\n❯ 1. Sticky sidebar (Recommended)\n     Stays in view while the form scrolls.\n  2. Inline above the pay button\n  3. Collapsible drawer\n  4. Type something else' },
+  { key: 'term_flaky', title: 'flaky-test-hunt', state: 'waiting', since: min(6), agent: 'codex', workspace: 'ci-stability', project: 'storefront',
+    preview: 'The cart total test fails 1 run in 12. The cause is a shared clock between two tests.\n\nShould I fix the clock in the test helper, or isolate the two tests?' },
+  { key: 'runtime:1|docs', title: 'docs-search', state: 'waiting', since: min(3), agent: 'gemini', host: 'build-server', workspace: 'docs', project: 'handbook', answerable: true,
+    preview: 'I can index the API reference too. It adds 40 seconds to each build.\n\nIndex the API reference as well?' }
+]
+const line = { rows, snoozed: [{ key: 'term_seo', title: 'seo-audit', state: 'waiting', since: min(41), agent: 'claude', workspace: 'marketing-site', project: 'storefront', until: now + 7 * 60_000, preview: 'The audit is done. Open the report?' }],
+  autoApproved: [{ title: 'release-notes', summary: 'Bash `npm test`', answer: 'Yes', at: now - 20_000 }] }
+const panes = {
+  working: [
+    { key: 'term_w1', title: 'inventory-sync', state: 'working', since: min(2), agent: 'claude', workspace: 'inventory' },
+    { key: 'term_w2', title: 'image-pipeline', state: 'working', since: min(11), agent: 'codex', workspace: 'media' },
+    { key: 'term_w3', title: 'release-notes', state: 'working', since: min(1), agent: 'claude', workspace: 'release' },
+    { key: 'runtime:1|w4', title: 'load-test', state: 'working', since: min(23), agent: 'claude', workspace: 'perf', host: 'build-server' }
+  ],
+  idle: [
+    { key: 'term_i1', title: 'auth-refactor', state: 'idle', since: min(35), agent: 'claude', workspace: 'auth' },
+    { key: 'term_i2', title: 'email-templates', state: 'idle', since: min(72), agent: 'gemini', workspace: 'notifications' }
+  ]
+}
+const feedItem = (r) => ({ key: r.key, title: r.title, agent: r.agent, place: r.host || r.workspace, since: r.since, kind: r.pending || r.state === 'blocked' ? 'permission' : 'question', wants: r.pending || r.preview, prompt: r.preview, local: !r.host })
+const answers = {
+  'queue.get': line,
+  'panes.get': panes,
+  'hosts.get': { hosts: [{ id: 'runtime:1', name: 'build-server', answeredAt: now - 4000, failing: false }] },
+  'agentStats.get': { byKey: { term_api: { contextLeftPct: 62 }, term_checkout: { contextLeftPct: 31 }, term_w1: { contextLeftPct: 84 } }, readAt: now, error: null },
+  'stalled.get': { stalled: [] },
+  'config.get': config,
+  'feed.get': { items: rows.map(feedItem), history: [] },
+  'keys.get': { keys: { next: 'Cmd+Shift+U', back: 'Cmd+Shift+Y', toggleAuto: 'Cmd+Shift+Alt+U', toggleAutoForm: 'Cmd+Shift+Alt+F' } },
+  'enter.get': { ok: true, title: 'auth-refactor', terminalId: 'term_i1' },
+  'back.get': { title: 'auth-refactor', workspace: 'auth' },
+  'buttons.get': { ok: true, target: { title: 'auth-refactor', terminalId: 'term_i1' } },
+  'decisions.get': { enabled: true, path: '~/.orca-next-agent/auto-form.jsonl', entries: [
+    { ts: min(4), workspace: 'checkout-ui', agent: 'claude', terminal: 'term_checkout', tool_use_id: 'a', questions: [{ header: 'Layout', text: 'Which layout should the order summary use?', options: ['Sticky sidebar (Recommended)', 'Inline above the pay button', 'Collapsible drawer'], pick: 'Sticky sidebar (Recommended)' }], decision: 'answered', why: 'one recommended option per question', waitedMs: 300000, path: 'cancel-message' },
+    { ts: min(38), workspace: 'release', agent: 'claude', terminal: 'term_w3', tool_use_id: 'b', questions: [{ header: 'Publish', text: 'Publish the release notes now?', options: ['Publish (Recommended)', 'Keep as draft'], pick: null }], decision: 'left-for-mike', why: 'deny word: publish', waitedMs: 0, path: null },
+    { ts: min(95), workspace: 'inventory', agent: 'claude', terminal: 'term_w1', tool_use_id: 'c', questions: [{ header: 'Batch size', text: 'How many rows per sync batch?', options: ['500 (Recommended)', '100', '2000'], pick: '500 (Recommended)' }, { header: 'Retries', text: 'Retry failed batches?', options: ['Yes, 3 times (Recommended)', 'No'], pick: 'Yes, 3 times (Recommended)' }], decision: 'answered', why: 'one recommended option per question', waitedMs: 300000, path: 'cancel-message' }
+  ] },
+  'events.get': { events: [{ ts: now - 5000, kind: 'jump', text: 'Jumped to auth-refactor (shortcut)', auto: false, key: 'term_i1', id: 3 }, { ts: now - 20000, kind: 'form-answered', text: 'Answered a form for checkout-redesign', auto: true, key: 'term_w3', id: 2 }, { ts: now - 64000, kind: 'auto-jump', text: 'Jumped to inventory-sync (auto)', auto: true, key: 'term_w1', id: 1 }] },
+  'update.get': { kind: 'current', version: '0.9.32' },
+  'categories.preview': { panes: [] }
+}
+const wait = (title, type, mins, agoMin) => ({ title, type, workspace: 'w', state: 'waiting', start: now - (agoMin + mins) * 60_000, end: now - agoMin * 60_000, duration: mins * 60_000 })
+const day = (i) => `stats.${new Date(now - i * DAY).toLocaleDateString('sv')}`
+const storage = {
+  [day(0)]: [wait('api-migration', 'other', 12, 200), wait('checkout-redesign', 'other', 4, 150), wait('flaky-test-hunt', 'other', 7, 100), wait('docs-search', 'other', 2, 90), wait('api-migration', 'other', 3, 60), wait('inventory-sync', 'other', 1, 30)],
+  [day(1)]: [wait('auth-refactor', 'other', 9, 10), wait('checkout-redesign', 'other', 5, 20), wait('release-notes', 'other', 2, 30)],
+  [day(2)]: [wait('image-pipeline', 'other', 16, 10), wait('load-test', 'other', 3, 30)]
+}
+const sub = () => ({ dispose() {} })
+window.orca = {
+  plugin: { request: async (name) => (name in answers ? answers[name] : {}), on: sub },
+  settings: { get: async () => ({ includeDone: false, autoNext: scene !== 'queue-off', shortcuts: true, autoForm: true }), set: async () => undefined, onDidChange: sub },
+  storage: { get: async (key) => storage[key], onDidChange: sub }
+}
+// After the panel drew: clicks that put it in the scene's state.
+const click = (sel, n = 0) => { const el = [...document.querySelectorAll(sel)][n]; if (el) el.click(); return !!el }
+const byText = (sel, text) => [...document.querySelectorAll(sel)].find((el) => el.textContent.trim().startsWith(text))
+const steps = (q.get('do') || '').split('|').filter(Boolean)
+addEventListener('load', () => setTimeout(async () => {
+  for (const step of steps) {
+    const [how, ...rest] = step.split('=')
+    const arg = rest.join('=')
+    if (how === 'click') { const [sel, n] = arg.split('@'); click(sel, Number(n || 0)) }
+    else if (how === 'text') { const [sel, text] = arg.split('~'); byText(sel, text)?.click() }
+    else if (how === 'bottom') scrollTo(0, document.body.scrollHeight)
+    else if (how === 'top') { const [sel, text] = arg.split('~'); byText(sel, text)?.scrollIntoView({ block: 'start' }) }
+    await new Promise((r) => setTimeout(r, 120))
+  }
+  document.title = 'ready'
+}, 250))
+</script>
+<script src="panel.js"></script>
+</body>
+</html>

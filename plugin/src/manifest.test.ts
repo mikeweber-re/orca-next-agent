@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 
 import { DEFAULT_KEYS, KEY_COMMANDS } from './keys'
@@ -13,6 +13,9 @@ const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.m
     readonly commands: readonly { readonly id: string }[]
     readonly settings: readonly Setting[]
   }
+  readonly icon: string
+  readonly cover: { readonly path: string }
+  readonly screenshots: readonly { readonly path: string; readonly alt: string }[]
 }
 const bindings = manifest.contributes.keybindings
 
@@ -90,4 +93,11 @@ test('every key command has a key, and the hint defaults in src/keys.ts are its 
 test('the settings text says where to change the keys', () => {
   const setting = manifest.contributes.settings.find((s) => s.key === 'shortcuts')
   assert.ok(setting?.description.includes('Orca Settings > Shortcuts'))
+})
+
+test('every image the plugin page names is a file in the plugin folder', () => {
+  const paths = [manifest.icon, manifest.cover.path, ...manifest.screenshots.map((shot) => shot.path)]
+  const missing = paths.filter((path) => !existsSync(new URL(`../${path}`, import.meta.url)))
+  assert.deepEqual(missing, [])
+  assert.equal(manifest.screenshots.every((shot) => shot.alt.length > 0), true)
 })

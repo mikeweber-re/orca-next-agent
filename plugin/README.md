@@ -1176,3 +1176,36 @@ orca plugin restart local.next-agent
 
 Don't run `dev load` again while the plugin is loaded. To get typings for `tsc`, run
 `orca plugin types` and move them out again before Orca reloads.
+
+### Plugin page images
+
+`images/` holds what the plugin page in Orca shows (Settings > Plugins > Next Agent). The manifest
+names each file: `icon`, `cover` and `screenshots` in `orca-plugin.json`, each screenshot with
+`alt`, `caption` and `theme`. A test in `src/manifest.test.ts` fails when a named file is missing.
+
+| File | Size | Orca's limit |
+|---|---|---|
+| `icon.png` | 256×256 | square, at least 128 px, at most 256 KB |
+| `cover.png` | 1600×1000 | at least 800×500, at most 1 MB |
+| `screenshot-01-queue.png` … `screenshot-06-settings.png` | 2560×1600 | at most 6, each at least 1280×800 and at most 1.5 MB, 8 MB together |
+
+The images use demo data only: no real workspace or session names, because the repo is public.
+Screenshots 01 to 05 use the dark theme, 06 the light theme.
+
+They are drawn from the real panel code, not from a live Orca (`orca plugin shot` would show your
+own sessions). To render them again after the panel changes:
+
+1. Bundle the panel, from this folder:
+   `bun build src/html/panel.ts --format=iife --outfile=../tools/page-images/panel.js`. It must be
+   an IIFE, because module scripts do not load from `file://`.
+2. Render: `python3 ../tools/page-images/gen.py <out dir>` for all images, or name some:
+   `python3 ../tools/page-images/gen.py <out dir> cover 03-decisions`. It needs Google Chrome and
+   macOS `sips`. `frame.html` supplies the demo sessions and a stand-in `window.orca`; `gen.py`
+   holds the headlines and draws 400 px wide panels on a 1280×800 page at
+   `--force-device-scale-factor=2`.
+3. Copy the PNG files to `images/`, then run `orca plugin validate .` and `orca plugin test .`.
+
+The harness lives in `tools/page-images/`, outside the plugin folder, so it stays out of the
+plugin's content hash.
+
+Image files count toward the folder's content hash, like every file here.

@@ -3,6 +3,8 @@
 An [Orca](https://github.com/stablyai/orca) plugin. One key jumps you to the agent pane that has waited
 longest for you. Press it again for the next one.
 
+![The Next Agent panel with agents in line](plugin/images/cover.png)
+
 ## What it does
 
 - **Jump to the next agent.** Agents that ask you something come first, the longest wait first
