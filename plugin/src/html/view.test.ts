@@ -448,7 +448,7 @@ test('top bar: Auto and Form say on or off in words, a line says what Auto does,
   assert.match(textOf(one(on, hasClass('na-auto-line'))), /^Auto is on: after you answer the agent a jump brought you to/)
   const idle = findAll(on, hasClass('na-fold-head')).find((h) => textOf(h).startsWith('Idle'))
   assert.match(String(idle?.props.title), /Auto never jumps to them/)
-  assert.doesNotMatch(textOf(on), /idle pickup|Pause all/i)
+  assert.ok(!/idle pickup|Pause all/i.test(textOf(on)))
 })
 
 test('top bar: the Form switch beside Auto sets its Orca setting', () => {
@@ -539,7 +539,7 @@ test('Decisions: a new line names the tab with repo, workspace and type and says
   assert.equal(textOf(one(old, hasClass('na-title'))), 'main')
   assert.equal(textOf(one(old, hasClass('na-dec-place'))), 'claude')
   assert.equal(one(old, hasClass('na-dec-result')).props.title, 'Left for you: auto-form is off for this session type (other)')
-  assert.doesNotMatch(textOf(tree), /left for Mike/i)
+  assert.ok(!/left for Mike/i.test(textOf(tree)))
   press(one(fresh, hasClass('na-dec-head')))
   const key = sent[0]?.type === 'toggle-decision' ? sent[0].key : ''
   const opened = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries), { type: 'toggle-decision', key }]).tree
