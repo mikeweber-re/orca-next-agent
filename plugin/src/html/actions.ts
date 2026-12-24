@@ -13,12 +13,12 @@ export type Action =
   | { readonly kind: 'next' }
   /** Back to the pane the last jump left. */
   | { readonly kind: 'back' }
-  /** Enter in the pane the last jump opened. */
-  | { readonly kind: 'enter' }
+  /** Enter in the pane the last jump opened. `shown` (here, `button` and `arrow`): the target terminal the panel showed when pressed. */
+  | { readonly kind: 'enter'; readonly shown: string | null }
   /** A grid button: `panel.buttons[index]`, typed into the focused pane; `label` guards a press that raced an edit. */
-  | { readonly kind: 'button'; readonly index: number; readonly label: string }
+  | { readonly kind: 'button'; readonly index: number; readonly label: string; readonly shown: string | null }
   /** An arrow row key, sent to the gated pane. */
-  | { readonly kind: 'arrow'; readonly key: ArrowKey }
+  | { readonly kind: 'arrow'; readonly key: ArrowKey; readonly shown: string | null }
   | { readonly kind: 'jump-line'; readonly key: string }
   | { readonly kind: 'jump-pane'; readonly key: string }
   | { readonly kind: 'answer'; readonly key: string; readonly answer: TypedAnswer; readonly as?: PanelAnswerKind; readonly callId?: string }
@@ -80,11 +80,11 @@ const ask = async (action: Action, { request, setSetting }: Bridge): Promise<rea
     case 'back':
       return [noteOf((await request('back.go')).message)]
     case 'enter':
-      return [okNote(await request('enter.send'))]
+      return [okNote(await request('enter.send', { shown: action.shown }))]
     case 'button':
-      return [okNote(await request('buttons.press', { index: action.index, label: action.label }))]
+      return [okNote(await request('buttons.press', { index: action.index, label: action.label, shown: action.shown }))]
     case 'arrow':
-      return [okNote(await request('arrows.press', { key: action.key }))]
+      return [okNote(await request('arrows.press', { key: action.key, shown: action.shown }))]
     case 'jump-line':
       return [noteOf((await request('queue.jump', { key: action.key })).message)]
     case 'jump-pane':

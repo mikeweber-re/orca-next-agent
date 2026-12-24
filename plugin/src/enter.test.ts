@@ -9,7 +9,7 @@ test('enter target: none before a jump; paired, nameless and closed panes say wh
   assert.deepEqual(enterState({ terminalId: null, title: 'x', remote: false }, live([])), { ok: false, why: 'Orca named no terminal for x' })
   assert.deepEqual(enterState({ terminalId: 't1', title: 'api', remote: false }, live([])), { ok: false, why: 'api is gone (its terminal closed)' })
   const ok = enterState({ terminalId: 't1', title: 'api', remote: false }, live(['t1']))
-  assert.deepEqual(ok, { ok: true, title: 'api' })
+  assert.deepEqual(ok, { ok: true, title: 'api', terminalId: 't1' })
   assert.equal(enterTitle(ok), 'Press Enter in api')
   assert.equal(enterTitle(NO_TARGET), NO_TARGET.why)
   assert.equal(ENTER, '\r')

@@ -94,12 +94,12 @@ test('top bar: Enter is disabled until a jump, then names the pane and asks the 
   const gone = one(draw([{ type: 'enter', enter: { ok: false, why: 'api is gone (its terminal closed)' } }]).tree, hasClass('na-enter'))
   assert.equal(gone.props.disabled, true)
   assert.equal(gone.props.title, 'api is gone (its terminal closed)')
-  const { tree, acts } = draw([{ type: 'enter', enter: { ok: true, title: 'api' } }])
+  const { tree, acts } = draw([{ type: 'enter', enter: { ok: true, title: 'api', terminalId: 't1' } }])
   const on = one(tree, hasClass('na-enter'))
   assert.equal(on.props.disabled, false)
   assert.equal(on.props.title, 'Press Enter in api')
   press(on)
-  assert.deepEqual(acts, [{ kind: 'enter' }])
+  assert.deepEqual(acts, [{ kind: 'enter', shown: 't1' }])
 })
 
 test('empty line: "No agent needs you" and a disabled Jump to next', () => {

@@ -27,7 +27,7 @@ export const ArrowRow = ({ target, on }: { target: ButtonTarget; on: GridOn }): 
       disabled=${!target.ok}
       title=${target.ok ? `${key} → ${target.target.title}` : target.why}
       aria-label=${`${key} arrow`}
-      onClick=${() => on.act({ kind: 'arrow', key })}
+      onClick=${() => on.act({ kind: 'arrow', key, shown: target.ok ? target.target.terminalId : null })}
     >${glyph}</button>`
   )}
 </div>`
@@ -61,7 +61,7 @@ export const ButtonGrid = ({ buttons, target, page, on }: { buttons: readonly Pa
             disabled=${!target.ok}
             title=${buttonTitle(button, target)}
             aria-label=${buttonTitle(button, target)}
-            onClick=${() => on.act({ kind: 'button', index, label: button.label })}
+            onClick=${() => on.act({ kind: 'button', index, label: button.label, shown: target.ok ? target.target.terminalId : null })}
           >${button.label}</button>`
         )}
       </div>

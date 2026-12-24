@@ -140,10 +140,10 @@ const TopBar = ({ update, count, auto, form, enter, back, keys, buttons, target,
     ${BackRow({ back, keys, on })}
     <div class=${`na-bar-row na-bar-actions${show.enter ? '' : ' is-solo'}`}>
       <button class="na-next na-big" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
-      ${show.enter && html`<button class="na-enter na-big" disabled=${!enter.ok} title=${enterTitle(enter)} aria-label=${enterTitle(enter)} onClick=${() => on.act({ kind: 'enter' })}>${icon('enter')}Enter</button>`}
+      ${show.enter && html`<button class="na-enter na-big" disabled=${!enter.ok} title=${enterTitle(enter)} aria-label=${enterTitle(enter)} onClick=${() => on.act({ kind: 'enter', shown: enter.ok ? enter.terminalId : null })}>${icon('enter')}Enter</button>`}
     </div>
     ${show.arrows && ArrowRow({ target, on })}
-    ${show.target && (show.arrows || grid) && TargetLine({ target })}
+    ${show.target && (show.enter || show.arrows || grid) && TargetLine({ target })}
     ${grid && ButtonGrid({ buttons, target, page, on })}
   </header>
 `

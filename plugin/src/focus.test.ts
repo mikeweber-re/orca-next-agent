@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { activePane, allTerminals, enterFromGate, gateState, layoutsOf, NO_FOCUS, targetLine } from './focus'
+import { activePane, allTerminals, enterFromGate, gateState, layoutsOf, NO_FOCUS, shownMismatch, targetLine } from './focus'
 
 /** The CLI's shape: one layout per workspace, a group of tabs, a tab holding a pane-split of terminals. */
 const layout = (worktree: string, activeTabId: string, tabs: unknown[]): unknown => ({ worktreeId: worktree, root: { type: 'group', activeTabId, tabs } })
@@ -45,8 +45,9 @@ test('allTerminals lists every handle; layoutsOf reads the CLI answer or says wh
 })
 
 test('the target line: arrow, title and workspace; else the reason', () => {
-  assert.equal(targetLine({ ok: true, target: { terminalId: 't', title: 'susan', workspace: 'REN-1234' } }), '→ susan · REN-1234')
-  assert.equal(targetLine({ ok: true, target: { terminalId: 't', title: 'susan', workspace: '' } }), '→ susan')
+  assert.equal(targetLine({ ok: true, target: { terminalId: 't', title: 'susan', workspace: 'REN-1234' } }), 'Keys go to susan · REN-1234')
+  assert.equal(targetLine({ ok: true, target: { terminalId: 't', title: 'susan', workspace: '' } }), 'Keys go to susan')
+  assert.equal(targetLine({ ok: true, target: { terminalId: 't', title: 'susan', workspace: 'REN-1234', auto: true } }), 'Keys go to susan · REN-1234 (auto jump)')
   assert.equal(targetLine(NO_FOCUS), NO_FOCUS.why)
 })
 
@@ -61,6 +62,24 @@ test('gateState: off before a jump; on while the jump’s pane has focus; off wi
   assert.deepEqual(gateState(jump, live, null, null), { ok: false, why: 'Click into beth to enable' })
   assert.match((gateState(jump, () => false, focusOn('t3', 'beth'), null) as { why: string }).why, /beth is gone/)
   assert.match((gateState({ terminalId: null, title: 'far', remote: true }, live, focusOn('t3', 'x'), null) as { why: string }).why, /paired host/)
-  assert.deepEqual(enterFromGate(gateState(jump, live, focusOn('t3', 'beth'), null)), { ok: true, title: 'beth' })
+  assert.deepEqual(enterFromGate(gateState(jump, live, focusOn('t3', 'beth'), null)), { ok: true, title: 'beth', terminalId: 't3' })
   assert.deepEqual(enterFromGate({ ok: false, why: 'nope' }), { ok: false, why: 'nope' })
+})
+
+test('gateState while a jump settles: focus still on the old pane reads as checking, not as focus moved; an auto jump is named', () => {
+  const live = () => true
+  const focusOn = (terminalId: string, title: string) => ({ terminalId, title, workspace: 'REN-1' })
+  const jump = { terminalId: 't3', title: 'beth', remote: false }
+  assert.deepEqual(gateState(jump, live, focusOn('t2', 'susan'), null, true), { ok: false, why: 'Jump to beth: checking that it has focus…' })
+  assert.deepEqual(gateState({ ...jump, auto: true }, live, null, null, true), { ok: false, why: 'Auto jump to beth: checking that it has focus…' })
+  // Focus already followed: on at once, and the target says auto jump opened it.
+  assert.deepEqual(gateState({ ...jump, auto: true }, live, focusOn('t3', 'beth'), null, true), { ok: true, target: { terminalId: 't3', title: 'beth', workspace: 'REN-1', auto: true } })
+})
+
+test('shownMismatch: a press names the terminal the panel showed; another target now refuses it', () => {
+  const gate = { ok: true as const, target: { terminalId: 't3', title: 'beth', workspace: 'REN-1' } }
+  assert.equal(shownMismatch(gate, 't3'), null)
+  assert.equal(shownMismatch(gate, undefined), null)
+  assert.equal(shownMismatch(gate, 't2'), 'The target changed to beth; check it and press again')
+  assert.equal(shownMismatch({ ok: false, why: 'x' }, 't2'), null)
 })

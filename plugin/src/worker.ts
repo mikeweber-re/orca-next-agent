@@ -61,7 +61,7 @@ import { judge, nodeUpdater, PENDING_KEY, UPDATE_CHECK_MS, UPDATE_FIRST_MS, upda
 import { isArrowKey, pressPayload } from './buttons'
 import { keyBytes } from './keybytes'
 import { backState, leave, stepBack, type BackEntry, type BackState } from './back'
-import { activePane, allTerminals, enterFromGate, gateState, type ButtonTarget, type FocusTarget } from './focus'
+import { activePane, allTerminals, enterFromGate, gateState, shownMismatch, type ButtonTarget, type FocusTarget } from './focus'
 import { nodeFileLinker, noFileLinker, type FileLinker } from './filelink'
 import { NO_AGENT_STATS, parseStatsText, toByKey, type AgentStatsPayload } from './agentstats'
 import { DECISIONS_LIMIT, decisionsLimit, readDecisions, type DecisionsPayload } from './decisions'
@@ -749,6 +749,8 @@ export const makeWorker = (deps: Deps): Worker => {
     const focusNow = (): { readonly focus: FocusTarget | null; readonly why: string | null } => {
       if (!focusTarget) return { focus: null, why: focusWhy }
       const id = focusTarget.terminalId
+      // The last read failed: the pane it kept may no longer have focus.
+      if (loggedFocusFail !== null) return { focus: null, why: focusWhy }
       const open = layoutTerminals.has(id) || (focusContext?.terminals.some((t) => t.id === id) ?? false)
       return open ? { focus: focusTarget, why: null } : { focus: null, why: `${focusTarget.title} is gone (its terminal closed); click into another pane` }
     }
@@ -756,7 +758,7 @@ export const makeWorker = (deps: Deps): Worker => {
     /** The gate for Enter and the grid: on while the last jump's pane is the focused terminal. */
     const gateNow = (): ButtonTarget => {
       const { focus, why } = focusNow()
-      return gateState(lastTarget, terminalLive, focus, why)
+      return gateState(lastTarget, terminalLive, focus, why, focusSettling)
     }
 
     /** The focused pane, while the last read worked and it is in the focused workspace; else null. */
@@ -807,15 +809,34 @@ export const makeWorker = (deps: Deps): Worker => {
     /** A jump moved focus: read it now and once more shortly after, when Orca has drawn the pane. */
     // A plain timer, not deps.schedule: the auto jump tests count that one's timers.
     let settleTimer: ReturnType<typeof setTimeout> | null = null
+    /** A jump is moving Orca: until the read `FOCUS_SETTLE_MS` later, focus on another pane reads as "checking", not "focus moved". */
+    let focusSettling = false
+    const settle = (): void => {
+      if (settleTimer) clearTimeout(settleTimer)
+      focusSettling = true
+      const timer = (settleTimer = setTimeout(() => {
+        void (needsFocus() ? readFocus() : Promise.resolve()).finally(() => {
+          // A newer jump started its own wait.
+          if (settleTimer !== timer) return
+          settleTimer = null
+          focusSettling = false
+          postButtons()
+          postEnter()
+        })
+      }, FOCUS_SETTLE_MS))
+      ;(timer as unknown as { unref?: () => void }).unref?.()
+    }
+    /** Every jump names its pane here: the target, then the gate's wait for focus to follow. */
+    const setTarget = (target: JumpTarget): void => {
+      lastTarget = target
+      settle()
+      postButtons()
+      postEnter()
+    }
     const afterJump = (): void => {
       if (!needsFocus()) return
       void readFocus()
-      if (settleTimer) clearTimeout(settleTimer)
-      settleTimer = setTimeout(() => {
-        settleTimer = null
-        void readFocus()
-      }, FOCUS_SETTLE_MS)
-      ;(settleTimer as unknown as { unref?: () => void }).unref?.()
+      settle()
     }
 
     /** Posts the Enter button's state to open panels when it changed (a new jump, or its terminal closed). */
@@ -1451,8 +1472,7 @@ export const makeWorker = (deps: Deps): Worker => {
       orca.log(`jump: ${source} ${from ?? '-'} -> ${key}`)
       writeJump({ ts: deps.now(), source, event: 'jump', from, to: key, title: target.title ?? target.paneKey, state: target.state, ...waitedFacts(target), queue: line().size })
       lastKey = key
-      lastTarget = { terminalId: target.remote ? null : (target.terminalId ?? null), title: target.title ?? target.paneKey, remote: Boolean(target.remote) }
-      postEnter()
+      setTarget({ terminalId: target.remote ? null : (target.terminalId ?? null), title: target.title ?? target.paneKey, remote: Boolean(target.remote), ...(source === 'auto' ? { auto: true } : {}) })
       lastJumpAt = deps.now()
       if (source === 'auto') lastAuto = { at: lastJumpAt, source, key, label: target.title ?? target.paneKey }
       stopTimer()
@@ -1687,10 +1707,9 @@ export const makeWorker = (deps: Deps): Worker => {
         writeJump({ ts: pressedAt, source, event: 'back', from: lastKey, to: entry.key, title: entry.title, ...waitedFacts(queue.get(entry.key)), queue: line().size })
         lastKey = entry.key
         placed = entry
-        lastTarget = { terminalId: entry.remote ? null : entry.key, title: entry.title, remote: entry.remote !== null }
         // Orca reports no agent status for a plain terminal, so Enter needs it named here.
         if (!entry.remote && !terminalLive(entry.key) && entry.workspaceId) fallbackTerminal = { terminalId: entry.key, workspaceId: entry.workspaceId }
-        postEnter()
+        setTarget({ terminalId: entry.remote ? null : entry.key, title: entry.title, remote: entry.remote !== null })
         postBack()
         afterJump()
         const message = moved === 'front' ? `Back to ${entry.title}` : `Moved toward ${entry.title}; its tab may not be in front`
@@ -2066,8 +2085,7 @@ export const makeWorker = (deps: Deps): Worker => {
       lastJumpAt = deps.now()
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
       addEvent(fromPaneJump(deps.now(), title, key))
-      lastTarget = { terminalId: null, title, remote: true }
-      postEnter()
+      setTarget({ terminalId: null, title, remote: true })
       await noteOrigin({ key, title, workspace: '', workspaceId: null, remote: pane.remote })
       const revealed = await deps.remote.reveal(pane.remote)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
@@ -2094,8 +2112,7 @@ export const makeWorker = (deps: Deps): Worker => {
       lastJumpAt = deps.now()
       orca.log(`jump: panel-pane ${lastKey ?? '-'} -> ${key}`)
       addEvent(fromPaneJump(deps.now(), label, key))
-      lastTarget = { terminalId: key, title: label, remote: false }
-      postEnter()
+      setTarget({ terminalId: key, title: label, remote: false })
       await noteOrigin({ key, title: label, workspace: '', workspaceId: pane.workspaceId, remote: null })
       const revealed = await deps.revealTab(key)
       orca.log(`activate tab ${key} ${revealed.ok ? 'ok' : `failed (${revealed.reason})`}`)
@@ -2474,14 +2491,17 @@ export const makeWorker = (deps: Deps): Worker => {
       postedEnter = JSON.stringify(state)
       return state
     })
-    orca.panels.handle('enter.send', async () => {
+    orca.panels.handle('enter.send', async (input) => {
       noteAction('enter')
       // Read focus again: Enter is on only while the last jump's pane is the focused terminal (re-checked here, not only in the view).
       if (needsFocus()) await readFocus()
-      const state = enterNow()
+      const gate = gateNow()
+      const state = enterFromGate(gate)
       const terminalId = lastTarget?.terminalId
-      if (!state.ok || !terminalId) {
-        const why = state.ok ? 'Orca named no terminal for that pane' : state.why
+      // The panel showed another pane when it was pressed (a jump came between): Enter must not go to one the user did not see named.
+      const changed = shownMismatch(gate, input?.shown)
+      if (!state.ok || !terminalId || changed) {
+        const why = changed ?? (state.ok ? 'Orca named no terminal for that pane' : state.why)
         orca.log(`enter: refused (${why})`)
         postEnter()
         return { ok: false, message: why }
@@ -2554,6 +2574,8 @@ export const makeWorker = (deps: Deps): Worker => {
         }
       })().finally(() => {
         focusReading = null
+        // Focus reached the jump's pane: the wait is over, and a later move away is a real "focus moved".
+        if (focusSettling && loggedFocusFail === null && focusTarget !== null && focusTarget.terminalId === lastTarget?.terminalId) focusSettling = false
         postButtons()
         postEnter()
         postBack()
@@ -2570,10 +2592,10 @@ export const makeWorker = (deps: Deps): Worker => {
      * (not where the last poll saw it), then types into the gated pane. Logs `<tag>: <label> -> <title>`
      * or the refusal.
      */
-    const pressGated = async (tag: string, label: string, payload: { ok: true; text: string; enter: boolean } | { ok: false; why: string }): Promise<{ ok: boolean; message: string }> => {
+    const pressGated = async (tag: string, label: string, payload: { ok: true; text: string; enter: boolean } | { ok: false; why: string }, shown?: string | null): Promise<{ ok: boolean; message: string }> => {
       if (needsFocus()) await readFocus()
       const state = gateNow()
-      const why = !state.ok ? state.why : sendBlocked() ?? (payload.ok ? null : payload.why)
+      const why = !state.ok ? state.why : shownMismatch(state, shown) ?? sendBlocked() ?? (payload.ok ? null : payload.why)
       if (why !== null || !state.ok || !payload.ok) {
         orca.log(`${tag}: ${label} refused (${why})`)
         return { ok: false, message: why ?? 'refused' }
@@ -2588,23 +2610,23 @@ export const makeWorker = (deps: Deps): Worker => {
       return { ok: true, message: `${label} -> ${title}` }
     }
 
-    orca.panels.handle('buttons.press', async ({ index, label }) => {
+    orca.panels.handle('buttons.press', async ({ index, label, shown }) => {
       noteAction('button')
       const button = config.panel.buttons[index]
       if (!button || button.label !== label) {
         orca.log(`button: ${label} refused (the buttons changed; press again)`)
         return { ok: false, message: 'The buttons changed; press again' }
       }
-      return pressGated('button', button.label, pressPayload(button))
+      return pressGated('button', button.label, pressPayload(button), shown)
     })
-    orca.panels.handle('arrows.press', async ({ key }) => {
+    orca.panels.handle('arrows.press', async ({ key, shown }) => {
       noteAction('arrow')
       if (!isArrowKey(key)) {
         orca.log(`arrow: ${String(key)} refused (not an arrow key)`)
         return { ok: false, message: 'Not an arrow key' }
       }
       const bytes = keyBytes(key)
-      return pressGated('arrow', key, bytes.ok ? { ok: true, text: bytes.bytes, enter: false } : bytes)
+      return pressGated('arrow', key, bytes.ok ? { ok: true, text: bytes.bytes, enter: false } : bytes, shown)
     })
 
     const readScreen = async (terminalId: string): Promise<InputBox | null> => {

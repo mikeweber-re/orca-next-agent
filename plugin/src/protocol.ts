@@ -133,17 +133,20 @@ declare module 'orca' {
     'back.go': { output: { message: string } }
     /** Where the Enter button presses Enter: the pane the last jump opened (src/enter.ts). */
     'enter.get': { output: EnterState }
-    /** Presses Enter in the pane the last jump opened; answers what happened. */
-    'enter.send': { output: { ok: boolean; message: string } }
+    /**
+     * Presses Enter in the pane the last jump opened; answers what happened. `shown` (here and in the two
+     * presses below): the terminal the panel showed as the target; a press is refused when the target is another one now.
+     */
+    'enter.send': { input: { shown?: string | null }; output: { ok: boolean; message: string } }
     /** Where the button grid types: the terminal pane that has focus in Orca (src/focus.ts), or why the grid is off. */
     'buttons.get': { output: ButtonTarget }
     /**
      * Presses `panel.buttons[index]` in the focused pane; `label` must still match, so a press that
      * raced an edit is refused. Answers what happened.
      */
-    'buttons.press': { input: { index: number; label: string }; output: { ok: boolean; message: string } }
+    'buttons.press': { input: { index: number; label: string; shown?: string | null }; output: { ok: boolean; message: string } }
     /** Sends one arrow key to the gated pane (the last jump's, while it has focus). */
-    'arrows.press': { input: { key: ArrowKey }; output: { ok: boolean; message: string } }
+    'arrows.press': { input: { key: ArrowKey; shown?: string | null }; output: { ok: boolean; message: string } }
     /** Snoozes, unsnoozes, pins or unpins the agent with this key; answers what happened. */
     'queue.hold': { input: { key: string; action: HoldAction }; output: { ok: boolean; message: string } }
     /**

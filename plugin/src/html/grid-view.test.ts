@@ -26,7 +26,7 @@ test('no buttons: no grid at all', () => {
 test('one page: up to 9 buttons, no arrows or dots; a press sends index and label', () => {
   const { tree, acts } = grid(list(5))
   assert.equal(findAll(tree, hasClass('na-target')).length, 0)
-  assert.equal(textOf(one(expand(TargetLine({ target: on })), hasClass('na-target'))), '→ susan · REN-1234')
+  assert.equal(textOf(one(expand(TargetLine({ target: on })), hasClass('na-target'))), 'Keys go to susan · REN-1234')
   assert.equal(findAll(tree, hasClass('na-gbtn')).length, 5)
   assert.equal(findAll(tree, hasClass('na-grid-side')).length, 0)
   assert.equal(findAll(tree, hasClass('na-dots')).length, 0)
@@ -34,7 +34,7 @@ test('one page: up to 9 buttons, no arrows or dots; a press sends index and labe
   assert.equal(b1?.props.disabled, false)
   assert.equal(b1?.props.title, '"say 1" then Enter (prompt) → susan')
   press(b1 as never)
-  assert.deepEqual(acts, [{ kind: 'button', index: 1, label: 'B1' }])
+  assert.deepEqual(acts, [{ kind: 'button', index: 1, label: 'B1', shown: on.target.terminalId }])
 })
 
 test('past 9: 3x3 pages with side arrows and one dot per page; the second page keeps whole-list indexes', () => {
@@ -52,7 +52,7 @@ test('past 9: 3x3 pages with side arrows and one dot per page; the second page k
   const second = grid(list(11), on, 1)
   assert.deepEqual(findAll(second.tree, hasClass('na-gbtn')).map((b) => textOf(b)), ['B9', 'B10'])
   press(findAll(second.tree, hasClass('na-gbtn'))[0] as never)
-  assert.deepEqual(second.acts, [{ kind: 'button', index: 9, label: 'B9' }])
+  assert.deepEqual(second.acts, [{ kind: 'button', index: 9, label: 'B9', shown: on.target.terminalId }])
 })
 
 test('Left/Right flip pages while the grid has focus; other keys, or one page, do nothing', () => {
@@ -101,7 +101,7 @@ test('the arrow row: ← ↑ ↓ → in one row, each sends its key; all off wit
   const arrows = findAll(row, hasClass('na-arrow'))
   assert.deepEqual(arrows.map((a) => textOf(a)), ['←', '↑', '↓', '→'])
   arrows.forEach((a) => press(a))
-  assert.deepEqual(acts, ['Left', 'Up', 'Down', 'Right'].map((key) => ({ kind: 'arrow', key })))
+  assert.deepEqual(acts, ['Left', 'Up', 'Down', 'Right'].map((key) => ({ kind: 'arrow', key, shown: on.target.terminalId })))
   assert.equal(arrows[0]?.props.title, 'Left → susan')
   const off = findAll(expand(ArrowRow({ target: NO_FOCUS, on: { msg: () => undefined, act: () => undefined } })), hasClass('na-arrow'))
   assert.ok(off.every((a) => a.props.disabled === true && a.props.title === 'Jump to a pane first'))
@@ -122,8 +122,9 @@ test('panel.show: each toggle hides its piece; without Enter, Jump to next has t
   assert.equal(count(panel({ arrows: false }), 'na-arrows'), 0)
   assert.equal(count(panel({ buttons: false }), 'na-grid'), 0)
   assert.equal(count(panel({ target: false }), 'na-target'), 0)
-  // No arrows and no grid: nothing for a target line to describe.
-  assert.equal(count(panel({ arrows: false }, []), 'na-target'), 0)
+  // Enter alone still names where it goes; with no Enter, arrows or grid there is nothing for a target line to describe.
+  assert.equal(count(panel({ arrows: false }, []), 'na-target'), 1)
+  assert.equal(count(panel({ arrows: false, enter: false }, []), 'na-target'), 0)
   const solo = panel({ enter: false })
   assert.equal(count(solo, 'na-enter'), 0)
   const actions = one(solo, hasClass('na-bar-actions'))

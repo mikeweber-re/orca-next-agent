@@ -17,6 +17,8 @@ export type FocusTarget = {
   readonly title: string
   /** The workspace's name. */
   readonly workspace: string
+  /** Auto jump opened this pane. */
+  readonly auto?: boolean
 }
 
 /** What the grid shows: on, with where presses go, or off and why. */
@@ -26,29 +28,36 @@ export const NO_FOCUS: ButtonTarget = { ok: false, why: 'Jump to a pane first' }
 
 /** The line above the grid. */
 export const targetLine = (state: ButtonTarget): string =>
-  state.ok ? `→ ${state.target.title}${state.target.workspace ? ` · ${state.target.workspace}` : ''}` : state.why
+  state.ok ? `Keys go to ${state.target.title}${state.target.workspace ? ` · ${state.target.workspace}` : ''}${state.target.auto ? ' (auto jump)' : ''}` : state.why
+
+/** Why a press is refused when the panel showed another target than the gate has now (`shown`: the terminal it showed). */
+export const shownMismatch = (state: ButtonTarget, shown: string | null | undefined): string | null =>
+  state.ok && shown != null && shown !== state.target.terminalId ? `The target changed to ${state.target.title}; check it and press again` : null
 
 /**
  * The gate for Enter and the grid. On only while the last jump's pane (any source: Jump to next, a
  * card's Jump, the key, auto jump) is the focused terminal; the target is then that pane.
  * `focus` is the focused terminal as last read (null: none known yet), `focusWhy` why it is unknown.
- * Before any jump, or with focus on another terminal, it is off and says why.
+ * Before any jump, or with focus on another terminal, it is off and says why. `settling`: a jump is
+ * still moving Orca, so a focus read that names another pane (or none yet) is not yet a "focus moved".
  */
 export const gateState = (
   jump: JumpTarget | null,
   live: (terminalId: string) => boolean,
   focus: FocusTarget | null,
-  focusWhy: string | null
+  focusWhy: string | null,
+  settling = false
 ): ButtonTarget => {
   const enter = enterState(jump, live)
   if (!enter.ok || !jump?.terminalId) return { ok: false, why: enter.ok ? `Orca named no terminal for ${enter.title}` : enter.why }
+  if (settling && (focus ? focus.terminalId !== jump.terminalId : focusWhy === null)) return { ok: false, why: `${jump.auto ? 'Auto jump' : 'Jump'} to ${jump.title}: checking that it has focus…` }
   if (!focus) return { ok: false, why: focusWhy ?? `Click into ${jump.title} to enable` }
   if (focus.terminalId !== jump.terminalId) return { ok: false, why: `Focus moved to ${focus.title}; jump or click back to enable` }
-  return { ok: true, target: { terminalId: jump.terminalId, title: jump.title, workspace: focus.workspace } }
+  return { ok: true, target: { terminalId: jump.terminalId, title: jump.title, workspace: focus.workspace, ...(jump.auto ? { auto: true } : {}) } }
 }
 
 /** The Enter button's state from the gate. */
-export const enterFromGate = (gate: ButtonTarget): EnterState => (gate.ok ? { ok: true, title: gate.target.title } : { ok: false, why: gate.why })
+export const enterFromGate = (gate: ButtonTarget): EnterState => (gate.ok ? { ok: true, title: gate.target.title, terminalId: gate.target.terminalId } : { ok: false, why: gate.why })
 
 /** One terminal pane in a tab's tree, as the CLI's layout names it. */
 type LayoutPane = { readonly handle: string; readonly leafId: string | null; readonly title: string | null; readonly active: boolean }

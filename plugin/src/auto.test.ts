@@ -562,14 +562,18 @@ test('an auto jump moves the Enter and grid gate: on for the pane it opened whil
   await status(mounted, 'b', 'waiting', 20)
   assert.equal(await mounted.command('next'), 'Jumped to a (waiting)')
   await settle()
-  assert.deepEqual(await mounted.request('enter.get'), { ok: true, title: 'a' })
+  assert.deepEqual(await mounted.request('enter.get'), { ok: true, title: 'a', terminalId: 'term_a' })
   // a answers; after the debounce the auto jump opens b, and the gate follows it.
   await status(mounted, 'a', 'working', 30)
   clock.now += 5_000
   await timers.fire()
   assert.ok(mounted.logs.includes('jump: auto term_a -> term_b'))
-  assert.deepEqual(await mounted.request('enter.get'), { ok: true, title: 'b' })
-  assert.deepEqual(await mounted.request('buttons.get'), { ok: true, target: { terminalId: 'term_b', title: 'b', workspace: 'w' } })
+  assert.deepEqual(await mounted.request('enter.get'), { ok: true, title: 'b', terminalId: 'term_b' })
+  assert.deepEqual(await mounted.request('buttons.get'), { ok: true, target: { terminalId: 'term_b', title: 'b', workspace: 'w', auto: true } })
+  // A panel that still showed a when Enter was pressed: refused, so Enter never goes to a pane the user did not see named.
+  assert.deepEqual(await mounted.request('enter.send', { shown: 'term_a' }), { ok: false, message: 'The target changed to b; check it and press again' })
+  assert.deepEqual(await mounted.request('buttons.press', { index: 0, label: 'Esc', shown: 'term_a' }), { ok: false, message: 'The target changed to b; check it and press again' })
+  assert.deepEqual(await mounted.request('enter.send', { shown: 'term_b' }), { ok: true, message: 'Pressed Enter in b' })
   assert.deepEqual(await mounted.request('buttons.press', { index: 0, label: 'Esc' }), { ok: true, message: 'Esc -> b' })
   assert.deepEqual(mounted.host.callsOf('terminal.sendText').at(-1), { terminalId: 'term_b', text: '\u001b', enter: false })
   await mounted.deactivate()
