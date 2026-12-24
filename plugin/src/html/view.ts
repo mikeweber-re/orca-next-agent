@@ -126,9 +126,9 @@ const TopBar = ({ update, count, auto, form, enter, back, keys, buttons, target,
         role="switch"
         aria-checked=${auto ? 'true' : 'false'}
         aria-label="Auto jump"
-        title=${withKey('Auto jump', keys?.toggleAuto)}
+        title=${withKey(autoLine(auto), keys?.toggleAuto)}
         onClick=${() => on.act({ kind: 'auto', on: !auto })}
-      ><span class="na-switch-knob" aria-hidden="true"></span>Auto</button>
+      ><span class="na-switch-knob" aria-hidden="true"></span>Auto ${onOff(auto)}</button>
       ${Switch({
         on: form,
         label: 'Form',
@@ -137,6 +137,7 @@ const TopBar = ({ update, count, auto, form, enter, back, keys, buttons, target,
         press: () => on.act({ kind: 'setting', key: 'autoForm', value: !form })
       })}
     </div>
+    <p class=${`na-auto-line${auto ? ' is-on' : ''}`}>${autoLine(auto)}</p>
     ${BackRow({ back, keys, on })}
     <div class=${`na-bar-row na-bar-actions${show.enter ? '' : ' is-solo'}`}>
       <button class="na-next na-big" disabled=${!count} title=${withKey('Jump to next', keys?.next)} onClick=${() => on.act({ kind: 'next' })}>${icon('next')}Jump to next</button>
@@ -148,6 +149,14 @@ const TopBar = ({ update, count, auto, form, enter, back, keys, buttons, target,
   </header>
 `
 }
+
+const onOff = (on: boolean): string => (on ? 'on' : 'off')
+
+/** What Auto does now, in words: the switch's color is not the only sign. */
+export const autoLine = (on: boolean): string =>
+  on
+    ? 'Auto is on: after you answer the agent a jump brought you to, it moves you to the next one that waits.'
+    : 'Auto is off: nothing moves you. Use Jump to next.'
 
 /** Returns to the pane the last jump left, by name. Not there until a jump left one. */
 const BackRow = ({ back, keys, on }: { back: BackState; keys: KeyHints | null; on: On }): VNode | null => {
@@ -171,7 +180,7 @@ const Switch = ({ on, label, name, tip, press }: SwitchProps): VNode =>
     aria-label=${name}
     title=${tip}
     onClick=${press}
-  ><span class="na-switch-knob" aria-hidden="true"></span>${label}</button>`
+  ><span class="na-switch-knob" aria-hidden="true"></span>${label} ${onOff(on)}</button>`
 
 /**
  * Shown only when origin/main is newer (or an update is under way or failed). `available`: pressing
@@ -469,9 +478,15 @@ const Line = ({ state, on }: { state: PanelState; on: On }): VNode => {
 
 // --- Folding sections: Working, Idle, Snoozed, Resolved, More ---
 
+/** Idle is a list, not a switch: nothing jumps to these panes by itself. */
+export const IDLE_TIP = 'Idle: agents that finished and ask nothing. Auto never jumps to them.'
+
+
 type FoldProps = {
   readonly id: Section
   readonly label: string
+  /** Says what the section holds, as its head's tooltip. */
+  readonly tip?: string
   readonly count?: number
   readonly open: boolean
   /** Lit orange for a moment after a status bar click asked for it. */
@@ -481,9 +496,9 @@ type FoldProps = {
 }
 
 /** A section that folds; its body is only built while open. */
-const Fold = ({ id, label, count, open, flash, on, body }: FoldProps): VNode => html`
+const Fold = ({ id, label, tip, count, open, flash, on, body }: FoldProps): VNode => html`
   <section class=${`na-section na-fold${open ? ' is-open' : ''}${flash ? ' is-flash' : ''}`} data-section=${id}>
-    <button class="na-head na-fold-head" aria-expanded=${open ? 'true' : 'false'} onClick=${() => on.msg({ type: 'toggle-section', section: id })}>
+    <button class="na-head na-fold-head" aria-expanded=${open ? 'true' : 'false'} title=${tip} onClick=${() => on.msg({ type: 'toggle-section', section: id })}>
       ${icon('chevron', 'na-icon na-fold-chev')}<span class="na-head-label">${label}</span>${count !== undefined && html`<span class="na-count">${count}</span>`}
     </button>
     ${open && html`<div class="na-fold-body">${body()}</div>`}
@@ -772,8 +787,8 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
   const problem = statsProblem(state.agentStats, now)
   const snoozed = config.snooze.enabled ? (line?.snoozed ?? []) : []
   const resolved = resolvedEntries(config.feed.enabled ? (state.feed?.history ?? []) : [], line?.autoApproved ?? [])
-  const fold = (id: Section, label: string, count: number | undefined, body: () => VNode): VNode =>
-    Fold({ id, label, ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
+  const fold = (id: Section, label: string, count: number | undefined, body: () => VNode, tip?: string): VNode =>
+    Fold({ id, label, ...(tip !== undefined ? { tip } : {}), ...(count !== undefined ? { count } : {}), open: isOpen(id), flash: state.flash?.section === id, on, body })
   // The bottom layout keeps this DOM order and mirrors it with CSS (src/html/style.ts, `.na-root--bottom`).
   return html`<div class=${config.panel.layout === 'bottom' ? 'na-root na-root--bottom' : 'na-root'}>
     ${TopBar({ update: state.update, count: line === null ? null : line.rows.length, auto: state.auto, form: state.orcaSettings.autoForm === true, enter: state.enter, back: state.back, keys: state.keys, buttons: config.panel.buttons, target: state.buttons, page: state.gridPage, show: config.panel.show, on })}
@@ -788,7 +803,7 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
           Stalled({ lost: state.stalled, now, on }),
           Line({ state, on }),
           fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, stats: state.agentStats.byKey, hosts: state.hosts, now, on, empty: 'Nobody working' })),
-          fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, stats: state.agentStats.byKey, hosts: state.hosts, now, on, empty: 'Nobody idle' })),
+          fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, stats: state.agentStats.byKey, hosts: state.hosts, now, on, empty: 'Nobody idle' }), IDLE_TIP),
           snoozed.length > 0 && fold('snoozed', 'Snoozed', snoozed.length, () => SnoozedList({ rows: snoozed, now, on })),
           resolved.length > 0 && fold('resolved', 'Resolved', resolved.length, () => ResolvedList({ entries: resolved, now })),
           fold('more', 'More', undefined, () => More({ state, on })),

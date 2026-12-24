@@ -56,7 +56,7 @@ test('top bar: Jump to next with the shortcut hint, "N need you" badge, Auto swi
   const auto = one(tree, byLabel('Auto jump'))
   assert.equal(auto.props.role, 'switch')
   assert.equal(auto.props['aria-checked'], 'false')
-  assert.equal(auto.props.title, 'Auto jump (Cmd+Shift+Alt+U)')
+  assert.equal(auto.props.title, 'Auto is off: nothing moves you. Use Jump to next. (Cmd+Shift+Alt+U)')
   press(auto)
   assert.deepEqual(acts, [{ kind: 'next' }, { kind: 'auto', on: true }])
   const other = draw([{ type: 'keys', keys: keyHints('other') }, { type: 'auto', on: true }]).tree
@@ -437,6 +437,18 @@ test('focus-section: the asked section is open and lit (is-flash); needs, workin
   const done = draw([{ type: 'focus-section', section: 'idle' }, { type: 'flash-done' }]).tree
   assert.equal(findAll(done, hasClass('is-flash')).length, 0)
   assert.ok(PANEL_CSS.includes('.na-section.is-flash'))
+})
+
+test('top bar: Auto and Form say on or off in words, a line says what Auto does, and Idle says it is a list', () => {
+  const off = draw([{ type: 'settings', values: { autoNext: false, autoForm: false } }]).tree
+  assert.deepEqual([textOf(one(off, byLabel('Auto jump'))), textOf(one(off, byLabel('Auto-form')))], ['Auto off', 'Form off'])
+  assert.equal(textOf(one(off, hasClass('na-auto-line'))), 'Auto is off: nothing moves you. Use Jump to next.')
+  const on = draw([{ type: 'settings', values: { autoNext: true, autoForm: true } }, { type: 'auto', on: true }]).tree
+  assert.deepEqual([textOf(one(on, byLabel('Auto jump'))), textOf(one(on, byLabel('Auto-form')))], ['Auto on', 'Form on'])
+  assert.match(textOf(one(on, hasClass('na-auto-line'))), /^Auto is on: after you answer the agent a jump brought you to/)
+  const idle = findAll(on, hasClass('na-fold-head')).find((h) => textOf(h).startsWith('Idle'))
+  assert.match(String(idle?.props.title), /Auto never jumps to them/)
+  assert.doesNotMatch(textOf(on), /idle pickup|Pause all/i)
 })
 
 test('top bar: the Form switch beside Auto sets its Orca setting', () => {

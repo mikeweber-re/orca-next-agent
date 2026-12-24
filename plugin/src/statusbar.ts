@@ -93,7 +93,7 @@ export const statusItems = ({ counts, autoOn, keys, show, bots = null, hidden = 
       text: String(counts.idle.length),
       icon: 'check',
       tone: 'neutral',
-      tooltip: `Idle ${counts.idle.length}`,
+      tooltip: `Idle ${counts.idle.length}: finished, nothing to answer`,
       visible: show.idle && counts.idle.length > 0
     },
     {
