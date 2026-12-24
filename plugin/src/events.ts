@@ -74,7 +74,7 @@ export const fromPaneJump = (ts: number, title: string, key: string): EventDraft
 
 /** The event for a decision log line. */
 export const fromFormLog = (record: FormLogRecord): EventDraft => {
-  const who = record.workspace ?? record.agent
+  const who = record.title ?? record.workspace ?? record.agent
   const dry = isDryLine(record) ? 'Dry run: ' : ''
   const picks = record.questions.flatMap((q) => (q.pick === null ? [] : [q.pick])).join(', ')
   const key = record.terminal !== null ? { key: record.terminal } : {}

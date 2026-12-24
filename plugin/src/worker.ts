@@ -2188,8 +2188,18 @@ export const makeWorker = (deps: Deps): Worker => {
 
     type ToolCall = { agent: string; workspaceId: string | null; terminalId?: string; tool: string; input: unknown; callId?: string }
 
+    /** What names a pane in the decision log: its title, repo and session type, as far as the worker holds them. */
+    const sessionOf = (terminalId: string | null): Pick<FormLogRecord, 'title' | 'project' | 'type'> => {
+      const pane = terminalId === null ? undefined : queue.get(terminalId)
+      const state = terminalId === null ? undefined : states.get(terminalId)
+      const facts = pane ? factsOf(pane) : state && terminalId !== null ? stateFacts(terminalId, state) : null
+      if (facts === null) return {}
+      return { ...(facts.title ? { title: facts.title } : {}), ...(facts.project ? { project: facts.project } : {}), type: typeFor(facts).label }
+    }
+
     /** One line in the decision log (`autoForm.log`), when it is on; open panels hear the new tail. Never throws. */
-    const writeFormLog = (record: FormLogRecord): void => {
+    const writeFormLog = (bare: FormLogRecord): void => {
+      const record = { ...bare, ...sessionOf(bare.terminal) }
       addEvent(fromFormLog(record))
       if (!config.autoForm.log.enabled) return
       const error = formLog.append(config.autoForm.log.path, record)

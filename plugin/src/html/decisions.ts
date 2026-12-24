@@ -16,9 +16,9 @@ const FILTER_OF: Readonly<Record<FormDecision, Exclude<DecisionFilter, 'all'>>> 
 
 /** How an entry names its decision. */
 export const DECISION_LABEL: Readonly<Record<FormDecision, string>> = {
-  answered: 'answered',
-  'left-for-mike': 'left for Mike',
-  'cancelled-pending': 'cancelled'
+  answered: 'Answered',
+  'left-for-mike': 'Left for you',
+  'cancelled-pending': 'Cancelled'
 }
 
 export const filterDecisions = (entries: readonly FormLogRecord[], filter: DecisionFilter): readonly FormLogRecord[] =>
@@ -35,8 +35,39 @@ export const filterCounts = (entries: readonly FormLogRecord[]): Readonly<Record
 /** A key for one entry; two lines for the same call differ by decision or time. */
 export const decisionKey = (entry: FormLogRecord): string => `${entry.ts}:${entry.tool_use_id ?? entry.terminal ?? '-'}:${entry.decision}`
 
-/** Who asked: the workspace when the log knows it, else the agent. */
-export const decisionTitle = (entry: FormLogRecord): string => entry.workspace ?? entry.agent
+/** Who asked: the pane's title when the log has it, else the workspace, else the agent. */
+export const decisionTitle = (entry: FormLogRecord): string => entry.title ?? entry.workspace ?? entry.agent
+
+/** Where it asked: repo, workspace, session type and agent, without repeating the title. */
+export const decisionPlace = (entry: FormLogRecord): string =>
+  [...new Set([entry.project, entry.workspace, entry.type && `type ${entry.type}`, entry.agent])].filter((part) => part && part !== decisionTitle(entry)).join(' · ')
+
+/** The stored `why` strings in plain words. The log keeps the short form; one that matches nothing shows as stored. */
+const PLAIN: readonly (readonly [RegExp, string])[] = [
+  [/^session type (.+) has autoForm off$/, 'auto-form is off for this session type ($1)'],
+  [/^agent (.+) not in autoForm\.agents$/, 'auto-form does not answer $1 agents'],
+  [/^session in autoForm\.denySessions$/, 'this session is on the deny list'],
+  [/^outside autoForm\.activeHours (.+)$/, 'outside the active hours ($1)'],
+  [/^Q(\d+): deny word "(.+)"$/, 'question $1 holds the deny word "$2"'],
+  [/^Q(\d+): (\d+) recommended options$/, 'question $1 has $2 recommended options; it needs exactly one'],
+  [/^Q(\d+): multi-select$/, 'question $1 lets you pick several options'],
+  [/^Q(\d+): approval tag$/, 'question $1 asks for your approval'],
+  [/^Q(\d+): header "(.+)" not in autoForm\.allow$/, 'question $1 ("$2") is not on the allow list'],
+  [/^dry run: would answer$/, 'dry run: it would have answered; nothing was sent'],
+  [/^same form asked again in this pane$/, 'the same form was asked again in this pane'],
+  [/^workspace (name )?unknown$/, 'the workspace is not known yet']
+]
+
+export const plainWhy = (why: string): string => {
+  const rule = PLAIN.find(([pattern]) => pattern.test(why))
+  return rule ? why.replace(rule[0], rule[1]) : why
+}
+
+/** What happened, as a sentence: "Left for you: auto-form is off for this session type (other)". */
+export const resultLine = (entry: FormLogRecord): string => {
+  const why = whyLine(entry)
+  return DECISION_LABEL[entry.decision] + (why === null ? '' : `: ${why}`)
+}
 
 /** One question on a closed entry: `header: pick`, or the header alone when nothing was picked. */
 export const questionLine = (question: FormLogQuestion): string => {
@@ -45,7 +76,7 @@ export const questionLine = (question: FormLogQuestion): string => {
 }
 
 /** The why line, shown for every decision but `answered` (where it only repeats the picks). */
-export const whyLine = (entry: FormLogRecord): string | null => (entry.decision === 'answered' || entry.why === '' ? null : entry.why)
+export const whyLine = (entry: FormLogRecord): string | null => (entry.decision === 'answered' || entry.why === '' ? null : plainWhy(entry.why))
 
 /** What kept a form from being answered, coarse enough to count. */
 const REASONS: readonly (readonly [RegExp, string])[] = [

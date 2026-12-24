@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { FormLogRecord } from '../formlog'
-import { clockTime, decisionKey, decisionTitle, filterCounts, filterDecisions, leftTally, questionLine, whyLine } from './decisions'
+import { clockTime, decisionKey, decisionPlace, decisionTitle, plainWhy, resultLine, filterCounts, filterDecisions, leftTally, questionLine, whyLine } from './decisions'
 
 const entry = (ts: number, decision: FormLogRecord['decision'], extra: Partial<FormLogRecord> = {}): FormLogRecord => ({
   ts,
@@ -33,6 +33,13 @@ test('lines: header: pick, or the header alone; why only when not answered; titl
   assert.equal(whyLine(entry(1, 'answered')), null)
   assert.equal(whyLine(entry(1, 'left-for-mike')), 'no recommended option')
   assert.equal(decisionTitle(entry(1, 'answered', { workspace: null })), 'claude')
+  assert.equal(decisionTitle(entry(1, 'answered', { title: 'lead' })), 'lead')
+  assert.equal(decisionPlace(entry(1, 'answered', { title: 'lead', project: 'repo', type: 'Lead' })), 'repo · PROJ-1 · type Lead · claude')
+  assert.equal(decisionPlace(entry(1, 'answered')), 'claude')
+  assert.equal(resultLine(entry(1, 'answered')), 'Answered')
+  assert.equal(resultLine(entry(1, 'left-for-mike', { why: 'Q2: 0 recommended options' })), 'Left for you: question 2 has 0 recommended options; it needs exactly one')
+  assert.equal(plainWhy('Q1: deny word "push"'), 'question 1 holds the deny word "push"')
+  assert.equal(plainWhy('something new'), 'something new')
   assert.notEqual(decisionKey(entry(1, 'answered')), decisionKey(entry(1, 'cancelled-pending')))
 })
 

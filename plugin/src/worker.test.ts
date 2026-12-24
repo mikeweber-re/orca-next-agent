@@ -1657,10 +1657,12 @@ test('decisions: decisions.get reads the log newest first; each new line posts d
   await d.advance(10 * 60_000)
   const got = await d.worker.request('decisions.get', { limit: 5 })
   assert.deepEqual(got.entries.map((e) => [e.decision, e.why]), [['cancelled-pending', 'the form was answered']])
+  // New lines name the pane: its title and session type beside the workspace.
+  assert.deepEqual(got.entries.map((e) => [e.title, e.workspace, typeof e.type]), [['PROJ-1234 agent', 'PROJ-1234', 'string']])
   const posted = d.worker.posts.filter((p) => p.event === 'decisions.changed').at(-1)
   assert.deepEqual(posted?.payload, got)
   const { events } = await d.worker.request('events.get')
-  assert.ok(events.some((e) => e.kind === 'form-cancelled' && e.text === 'Auto-form stopped waiting on PROJ-1234: the form was answered' && e.auto), JSON.stringify(events))
+  assert.ok(events.some((e) => e.kind === 'form-cancelled' && e.text === 'Auto-form stopped waiting on PROJ-1234 agent: the form was answered' && e.auto), JSON.stringify(events))
   await d.worker.deactivate()
 })
 

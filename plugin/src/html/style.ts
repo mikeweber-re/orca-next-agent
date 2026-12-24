@@ -588,16 +588,16 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-dec { display: flex; flex-direction: column; border-radius: var(--na-radius); background: var(--na-surface); border: 1px solid var(--na-line); }
 .na-dec.is-open { background: var(--na-raise); }
 .na-dec-head { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 5px 8px; border: 0; background: none; text-align: left; min-width: 0; }
-.na-dec-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; align-items: center; column-gap: 6px; white-space: nowrap; min-width: 0; }
-.na-dec-line:not(:has(.na-dec-dry)) { grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+.na-dec-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; column-gap: 6px; white-space: nowrap; min-width: 0; }
+.na-dec-line:not(:has(.na-dec-dry)) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .na-dec-time { font-variant-numeric: tabular-nums; color: var(--na-muted); }
-.na-dec-what { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--na-muted); }
+.na-dec-what { font-weight: 600; color: var(--na-muted); }
+.na-dec-place { font-size: 10.5px; color: var(--na-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding-left: 2px; }
+.na-dec-result { font-size: 11px; line-height: 1.35; color: var(--na-text); overflow-wrap: anywhere; padding-left: 2px; }
 .na-dec--answered .na-dec-what { color: var(--na-green); }
 .na-dec--left-for-mike .na-dec-what { color: var(--na-amber); }
 .na-dec-dry { font-size: 10px; padding: 0 5px; border-radius: 999px; border: 1px dashed var(--na-line-strong); color: var(--na-muted); }
-.na-dec-q, .na-dec-why { font: 10.5px/1.4 var(--na-mono); color: var(--na-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding-left: 2px; }
-.na-dec-why { font-family: inherit; font-style: italic; }
-.na-dec-why.is-full { white-space: normal; overflow-wrap: anywhere; }
+.na-dec-q { font: 10.5px/1.4 var(--na-mono); color: var(--na-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding-left: 2px; }
 .na-dec-body { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
 .na-dec-text { overflow-wrap: anywhere; }
 .na-dec-opts { display: flex; flex-direction: column; gap: 2px; }

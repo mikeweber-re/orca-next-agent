@@ -509,10 +509,10 @@ test('Decisions: newest first with time, who, agent, decision, dry run and the p
   const items = findAll(tree, hasClass('na-dec'))
   assert.equal(items.length, 3)
   const first = textOf(items[0] as El)
-  assert.ok(first.includes('PROJ-7') && first.includes('claude') && first.includes('answered') && first.includes('Model: Opus (Recommended)'), first)
+  assert.ok(first.includes('PROJ-7') && first.includes('claude') && first.includes('Answered') && first.includes('Model: Opus (Recommended)'), first)
   const second = textOf(items[1] as El)
-  assert.ok(second.includes('dry run') && second.includes('left for Mike') && second.includes('Ship: Yes (Recommended)') && second.includes('deny word: push'), second)
-  assert.ok(textOf(items[2] as El).includes('cancelled'))
+  assert.ok(second.includes('dry run') && one(items[1] as El, hasClass('na-dec-result')).props.title === 'Left for you: deny word: push' && second.includes('Ship: Yes (Recommended)') && second.includes('deny word: push'), second)
+  assert.ok(textOf(items[2] as El).includes('Cancelled'))
   const chips = findAll(tree, hasClass('na-chip'))
   assert.deepEqual(chips.map((c) => textOf(c)), ['All 3', 'Answered 1', 'Left 1', 'Cancelled 1'])
   press(chips[2] as El)
@@ -526,6 +526,24 @@ test('Decisions: newest first with time, who, agent, decision, dry run and the p
   const body = one(opened, hasClass('na-dec-body'))
   assert.ok(textOf(body).includes('Which model should run the review?'))
   assert.deepEqual(findAll(body, (el) => el.tag === 'li').map((li) => [textOf(li), li.props.class]), [['Opus (Recommended)', 'is-pick'], ['Sonnet', '']])
+})
+
+test('Decisions: a new line names the tab with repo, workspace and type and says why in plain words; a 0.9.32 line still reads', () => {
+  const why = 'session type other has autoForm off'
+  const entries = [decision(2 * MIN, 'left-for-mike', { workspace: 'main', why, title: 'ms-main', project: 'mothership', type: 'Other' }), decision(MIN, 'left-for-mike', { workspace: 'main', why })]
+  const { tree, sent } = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries)])
+  const [fresh, old] = findAll(tree, hasClass('na-dec')) as [El, El]
+  assert.equal(textOf(one(fresh, hasClass('na-title'))), 'ms-main')
+  assert.equal(textOf(one(fresh, hasClass('na-dec-place'))), 'mothership · main · type Other · claude')
+  assert.equal(one(fresh, hasClass('na-dec-result')).props.title, 'Left for you: auto-form is off for this session type (other)')
+  assert.equal(textOf(one(old, hasClass('na-title'))), 'main')
+  assert.equal(textOf(one(old, hasClass('na-dec-place'))), 'claude')
+  assert.equal(one(old, hasClass('na-dec-result')).props.title, 'Left for you: auto-form is off for this session type (other)')
+  assert.doesNotMatch(textOf(tree), /left for Mike/i)
+  press(one(fresh, hasClass('na-dec-head')))
+  const key = sent[0]?.type === 'toggle-decision' ? sent[0].key : ''
+  const opened = draw([{ type: 'tab', tab: 'decisions' }, decisionsMsg(entries), { type: 'toggle-decision', key }]).tree
+  assert.ok(textOf(one(opened, hasClass('na-dec-body'))).includes(`logged as "${why}"`))
 })
 
 test('Decisions: lines written with the switch off are marked dry run, left for Mike, and say Auto-form was off', () => {

@@ -46,12 +46,14 @@ import {
   DECISION_FILTERS,
   DECISION_LABEL,
   decisionKey,
+  decisionPlace,
   decisionTitle,
   FILTER_LABEL,
   filterCounts,
   filterDecisions,
   leftTally,
   questionLine,
+  resultLine,
   whyLine,
   type DecisionFilter
 } from './decisions'
@@ -666,23 +668,22 @@ const DecisionEntry = ({ entry, open, now, on }: { entry: FormLogRecord; open: b
   const key = decisionKey(entry)
   const title = decisionTitle(entry)
   const why = whyLine(entry)
+  const place = decisionPlace(entry)
   const toggle = (): void => on.msg({ type: 'toggle-decision', key })
   return html`<li key=${key} class=${`na-dec na-dec--${entry.decision}${open ? ' is-open' : ''}`}>
     <button class="na-dec-head" aria-expanded=${open ? 'true' : 'false'} aria-label=${`${title}, ${DECISION_LABEL[entry.decision]}${isDryLine(entry) ? ', dry run' : ''}, ${clockTime(entry.ts)}`} onClick=${toggle}>
       <span class="na-dec-line">
         <span class="na-dec-time" title=${new Date(entry.ts).toLocaleString()}>${clockTime(entry.ts)}</span>
         <span class="na-title" title=${title}>${title}</span>
-        <span class="na-meta">${entry.agent}</span>
         ${isDryLine(entry) && html`<span class="na-dec-dry" title=${`autoForm.dryRun was on${entry.switchOn === false ? ' and Auto-form was off' : ''}: nothing was answered`}>dry run</span>`}
-        <span class="na-dec-what">${DECISION_LABEL[entry.decision]}</span>
         <span class="na-age">${ago(now - entry.ts)}</span>
       </span>
+      ${place !== '' && html`<span class="na-dec-place" title=${place}>${place}</span>`}
       ${!open && entry.questions.map((q, i) => html`<span key=${i} class="na-dec-q" title=${questionLine(q)}>${questionLine(q)}</span>`)}
-      ${!open && why !== null && html`<span class="na-dec-why" title=${why}>${why}</span>`}
+      <span class="na-dec-result" title=${resultLine(entry)}><b class="na-dec-what">${DECISION_LABEL[entry.decision]}</b>${why !== null && `: ${why}`}</span>
     </button>
     ${open &&
     html`<div class="na-dec-body">
-      ${why !== null && html`<p class="na-dec-why is-full">${why}</p>`}
       ${entry.questions.map(
         (q, i) => html`<div key=${i} class="na-dec-full">
           <div class="na-card-label">${q.header || 'Question'}</div>
@@ -692,7 +693,7 @@ const DecisionEntry = ({ entry, open, now, on }: { entry: FormLogRecord; open: b
           </ul>
         </div>`
       )}
-      <p class="na-muted">${[entry.workspace, entry.terminal, `waited ${formatDuration(entry.waitedMs)}`, entry.path, entry.switchOn === false ? 'Auto-form was off' : null].filter(Boolean).join(' · ')}</p>
+      <p class="na-muted">${[entry.workspace, entry.terminal, entry.why !== '' && entry.why !== why ? `logged as "${entry.why}"` : null, `waited ${formatDuration(entry.waitedMs)}`, entry.path, entry.switchOn === false ? 'Auto-form was off' : null].filter(Boolean).join(' · ')}</p>
     </div>`}
   </li>`
 }

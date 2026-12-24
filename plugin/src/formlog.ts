@@ -50,6 +50,10 @@ export type FormLogRecord = {
   readonly dryRun?: true
   /** Set when the Auto-form switch was off: only a dry run logs then, and nothing was answered. Absent: it was on. */
   readonly switchOn?: false
+  /** The pane's title (its tab name), the repo and the session type's label, when the worker knew the pane. Absent on lines from 0.9.32 and older. */
+  readonly title?: string
+  readonly project?: string
+  readonly type?: string
 }
 
 /** The questions as the log keeps them, with each one's pick when there is one. */
