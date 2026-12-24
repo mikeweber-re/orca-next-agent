@@ -3,6 +3,34 @@
 Newest first. From 0.9.21 the version is `BUILD` in `plugin/src/build.ts`; before that it was the
 `version` in `plugin/orca-plugin.json`. How things work today is in [plugin/README.md](plugin/README.md).
 
+## Unreleased
+
+No manifest change, so no new approval.
+
+### Changed
+
+- The Auto and Form switches read "Auto on" or "Auto off" and "Form on" or "Form off". A line under them
+  says what Auto does now. The Idle head's tooltip and the Idle status bar tooltip say that Idle is a list
+  of finished agents and that auto jump never jumps to them.
+- The target line reads "Keys go to <pane> · <workspace>", with "(auto jump)" after an auto jump, and
+  shows when only Enter is on. Right after a jump it reads "Jump to <pane>: checking that it has focus…"
+  in place of "Focus moved to <old pane>".
+- Decisions: an entry names the pane (tab title) with the repo, workspace, session type and agent, and
+  says what happened as a sentence: "Left for you: auto-form is off for this session type (other)" in
+  place of "LEFT FOR MIKE" and "session type other has autoForm off". New lines in `auto-form.jsonl`
+  carry `title`, `project` and `type`; older lines still read. Auto-form events name the pane too.
+
+### Fixed
+
+- Enter, the arrows and the grid buttons name the terminal the panel showed. When a jump changed the
+  target between the panel's draw and the press, the worker refuses ("The target changed to X; check it
+  and press again"). Before, the press went to the new pane while the panel named the old one.
+- A focus read that fails turns Enter, the arrows and the grid off. Before, the pane the last good read
+  named still counted.
+- A pane whose agent ended while its terminal stayed open leaves Working and Idle. Before, it stayed
+  under Idle until the terminal closed. The worker asks `agents.list` every 30 s and on a pane jump.
+- A Working or Idle pane on a paired host that stopped answering is marked "not confirmed".
+
 ## 0.9.32 (2026-12-23)
 
 The manifest version is now 0.9.32, so Orca asks for approval again: a command and two Orca settings

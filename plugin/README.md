@@ -15,7 +15,7 @@ icon with a short text and a short hover (the hovers name no panes; the panel do
 |---|---|---|---|---|
 | bell | how many agents need you (hidden at 0) | amber, red when one is blocked | `Needs you 2 (1 blocked). Click to jump (Cmd+Shift+U)` (`Ctrl+Shift+U` off macOS) | jumps to the next one |
 | activity | how many agents are working (hidden at 0) | blue | `Working 3 (claude 2, codex 1)` | shows the right sidebar at the Working section (`show-working`) |
-| check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1` | shows the right sidebar at the Idle section (`show-idle`) |
+| check | how many agents finished and sit idle (hidden at 0) | grey | `Idle 1: finished, nothing to answer` | shows the right sidebar at the Idle section (`show-idle`) |
 | bot | how many bot sessions are running (hidden at 0; see Session types) | grey | `Bots 2 (claude 2)` | shows the right sidebar at the Working section |
 | Auto | chevron (next) when auto jump is on, pause when off | green on, grey off | `Auto jump on. Click to stop (Cmd+Shift+Alt+U)` (`Ctrl+Shift+Alt+U` off macOS) | turns auto jump on or off |
 | Form | form icon | green on, grey off | `Auto-form on. Click to stop (Cmd+Shift+Alt+F)` (`Ctrl+Shift+Alt+F` off macOS) | turns auto-form on or off |
@@ -51,7 +51,10 @@ Needs you header and waiting dots. The accent and, optionally, every grey come f
 list, top to bottom:
 
 - A bar in three rows: the brand ("ORCA NEXT AGENT") with the settings gear at the right;
-  a "N need you" badge and the Auto and Form (auto-form) switches; then two large buttons side by side, "Jump to next" (filled
+  a "N need you" badge and the Auto and Form (auto-form) switches, which read "Auto on" or "Auto off" and
+  "Form on" or "Form off" in words; a line that says what Auto does now ("Auto is on: after you answer the
+  agent a jump brought you to, it moves you to the next one that waits." or "Auto is off: nothing moves
+  you. Use Jump to next."); then two large buttons side by side, "Jump to next" (filled
   with the accent) and "Enter" (outlined). Enter presses Enter in the pane your last jump opened (Jump
   to next, a card's Jump, the shortcut or auto jump); its tooltip names that pane. It
   is on only while that pane is the focused terminal (see Arrow row and button grid). It is
@@ -73,6 +76,14 @@ list, top to bottom:
 - Folded sections, each with its count: Working, Idle (panes not in line, with Jump; paired hosts'
   panes too, marked "on <host>"), Snoozed, Resolved, and More (today's wait-time stats,
   the last 7 days by session type, then Group by).
+- Idle is a list of agents that finished and ask nothing. It is not a switch, and auto jump never
+  jumps to them (the Idle head's tooltip says so). A pane leaves Working and Idle when its terminal
+  closes, and also when its agent ended while the terminal stays open: Orca sends no event for an
+  ended agent, so the worker asks `agents.list` for the workspace every 30 s and on a pane jump, and
+  drops panes Orca lists no agent for. A workspace that has an agent without a terminal keeps all its
+  panes, and a failed call keeps them too.
+- A pane on a paired host that stopped answering shows "not confirmed" first in its line, with a dashed
+  hollow dot: that is its last known state.
 - One small line per paired host: its saved name (else its id) and when it last answered, or that it is
   failing. Nothing without paired hosts.
 
@@ -116,11 +127,19 @@ around with `column-reverse` and `order`. The settings view keeps its usual layo
 
 The Decisions tab lists the auto-form decision log (`autoForm.log.path`, by default
 `~/.orca-next-agent/auto-form.jsonl`), newest first. Chips filter it: All, Answered, Left (left for
-you, dry runs included) and Cancelled, each with its count. Each entry shows the time, the
-workspace (or the agent when the log has none) and the agent, the decision, a "dry run" mark
-for a form a dry run would have answered and for every form that came in while auto-form was off, then one line per question (`header: pick`, or the header alone when
-nothing was picked) and, unless it was answered, why. Click an entry to see each question in full
-with its options, the pick marked, and the wait, terminal and path.
+you, dry runs included) and Cancelled, each with its count. Each entry shows the time and the pane's
+title (its tab name; else the workspace, else the agent), a "dry run" mark
+for a form a dry run would have answered and for every form that came in while auto-form was off; a line
+with the repo, workspace, session type and agent; one line per question (`header: pick`, or the header
+alone when nothing was picked); then what happened as a sentence that wraps: "Answered", "Cancelled:
+…" or "Left for you: auto-form is off for this session type (other)". Click an entry to see each
+question in full with its options, the pick marked, and the wait, terminal, path and the reason as the
+log stores it.
+
+New log lines carry `title`, `project` and `type` when the worker knows the pane. Lines from 0.9.32 and
+older have none and show the workspace as before. The log keeps the short `why`
+("session type other has autoForm off"); the panel rewords the known ones (`plainWhy` in
+`src/html/decisions.ts`) and shows any other as stored.
 
 A line above the list counts why the forms in it were left ("deny word 62 · type off 31").
 Lines a dry run writes always count as Left, never as Answered. In the count line, "dry run, would
@@ -828,8 +847,11 @@ Under Jump to next and Enter, top to bottom:
 
 - **Arrow row**: four small buttons, ← ↑ ↓ →, that send the arrow keys' raw bytes (`ESC [D`, `ESC [A`,
   `ESC [B`, `ESC [C`).
-- **Target line**: "→ lead · PROJ-1" (pane title and workspace) when the buttons are on, or why
-  they are off: "Jump to a pane first", "Focus moved to reviewer; jump or click back to enable".
+- **Target line**: "Keys go to lead · PROJ-1" (pane title and workspace) when the buttons are on, with
+  " (auto jump)" when auto jump chose the pane, or why they are off: "Jump to a pane first", "Focus
+  moved to reviewer; jump or click back to enable". Right after a jump it reads "Jump to lead: checking
+  that it has focus…" (or "Auto jump to lead: …") until a focus read names that pane, for at most
+  400 ms. The line also shows when only Enter is on.
 - **Button grid**: your own buttons from `panel.buttons`, 3x3 per page. More than 9 page with the
   side arrows (full-height tap zones), the dots under the grid, or Left/Right while the grid has
   focus. Arrows and dots hide with one page; the grid hides with no buttons.
@@ -839,7 +861,9 @@ opened (any source: Jump to next, a card's Jump, the shortcut, auto jump) is the
 focused terminal. Before any jump they are off. Click into another terminal and they turn off; jump
 again, or click back into that pane, and they turn on. Presses always go to that pane. Clicking the
 panel itself does not count as a focus move. The worker checks the gate again at each press and
-refuses with a note, so a stale panel cannot type into the wrong pane. `allowTerminalSend` false
+refuses with a note, so a stale panel cannot type into the wrong pane. Each press also names the
+terminal the panel showed; when a jump changed the target since the panel drew, the worker refuses
+with "The target changed to X; check it and press again". A focus read that fails turns the gate off. `allowTerminalSend` false
 and a paired-host pane refuse as for Enter. Each press logs `button: <label> -> <title>`,
 `arrow: Up -> <title>` or the refusal.
 
