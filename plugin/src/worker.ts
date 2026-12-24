@@ -48,7 +48,7 @@ import { countRest, formItem, statusItems } from './statusbar'
 import { panelShown, reportVisible, type Seen } from './sidebar'
 import { keyHints, keyPlatform, orcaPlatform, parseKeyOverrides, type KeyHints } from './keys'
 import { memoryKeybindingsFile, nodeKeybindingsFile, type KeybindingsFile } from './keybindings-file'
-import { mergePaneState, remotePaneStates, toPaneLists, type PaneLists, type PaneState, type RemotePaneState } from './panes'
+import { keepListedAgents, mergePaneState, remotePaneStates, toPaneLists, type PaneLists, type PaneState, type RemotePaneState } from './panes'
 import { answerAction, isDuplicatePress, memoryJumpLog, pressRacedAuto, nodeJumpLog, waitEnding, type JumpLog, type JumpSource, type LastPress, type LeftBecause, type PanelActionName, type ToggleRecord, type ToggleSource } from './jumplog'
 
 import { appendAudit, deniedSession, denyText, formHash, NO_RATE, outOfScope, notAllowed, parseForm, rateCheck, recommendedAnswers, type Chosen, type Question, type RateState } from './autoform'
@@ -1105,6 +1105,19 @@ export const makeWorker = (deps: Deps): Worker => {
       states = new Map([...states].filter(([key, s]) => s.workspaceId !== workspaceId || live.has(key)))
     }
 
+    /** Drops local panes of `workspaceId` whose agent Orca no longer lists (it ended; its terminal may still be open). */
+    const dropEnded = async (workspaceId: string): Promise<void> => {
+      if (![...states.values()].some((s) => s.workspaceId === workspaceId)) return
+      try {
+        const { agents } = await orca.host.call('agents.list', { workspaceId: listIds.get(workspaceId) ?? workspaceId })
+        const kept = keepListedAgents(states, workspaceId, agents, deps.now() - PRUNE_STATES_EVERY_MS)
+        if (kept.size !== states.size) orca.log(`prune: ${states.size - kept.size} pane(s) in ${workspaceId} whose agent Orca no longer lists`)
+        states = kept
+      } catch (error) {
+        orca.log(`prune: agents.list ${workspaceId} failed (${errorText(error)})`)
+      }
+    }
+
     const stopTimer = (): void => {
       cancelTimer?.()
       cancelTimer = null
@@ -1167,6 +1180,7 @@ export const makeWorker = (deps: Deps): Worker => {
           const live = new Set(terminals.map((t) => t.id))
           keepStates(workspaceId, live)
           setQueue(keepLive(queue, workspaceId, live), 'closed')
+          if (statesDue || also.includes(workspaceId)) await dropEnded(workspaceId)
         } catch (error) {
           orca.log(`prune: terminal.list ${workspaceId} failed (${errorText(error)})`)
         }

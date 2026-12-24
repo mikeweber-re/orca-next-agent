@@ -48,6 +48,23 @@ export const remotePaneStates = (
     })
   }, new Map())
 
+/**
+ * Drops the panes of `workspaceId` whose agent Orca no longer lists. Orca sends no event when an
+ * agent ends, so a pane whose terminal stays open would otherwise keep its last state. A pane that
+ * changed state after `settledBefore` stays: the list may be older than its event. When the list
+ * names an agent without a terminal, nothing can be matched and every pane stays.
+ */
+export const keepListedAgents = <S extends PaneState>(
+  states: ReadonlyMap<string, S>,
+  workspaceId: string,
+  agents: readonly { readonly terminalId: string | null }[],
+  settledBefore: number
+): ReadonlyMap<string, S> => {
+  if (agents.some((a) => a.terminalId === null)) return states
+  const listed = new Set(agents.map((a) => a.terminalId))
+  return new Map([...states].filter(([key, s]) => s.workspaceId !== workspaceId || listed.has(key) || (s.since ?? 0) > settledBefore))
+}
+
 /** One working or idle pane, as the HTML panel draws it. */
 export type PaneRow = {
   readonly key: string

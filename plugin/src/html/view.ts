@@ -490,13 +490,14 @@ const Fold = ({ id, label, count, open, flash, on, body }: FoldProps): VNode => 
   </section>
 `
 
-const PaneLine = ({ row, stats, now, on }: { row: PaneRow; stats: StatsView | null; now: number; on: On }): VNode => {
-  const meta = [row.agent, row.workspace, row.host && `on ${row.host}`].filter(Boolean).join(' · ')
-  return html`<li key=${row.key} class=${`na-item na-item--${row.state}`}>
+const PaneLine = ({ row, stats, now, on, unconfirmed }: { row: PaneRow; stats: StatsView | null; now: number; on: On; unconfirmed: boolean }): VNode => {
+  const meta = [unconfirmed && 'not confirmed', row.agent, row.workspace, row.host && `on ${row.host}`].filter(Boolean).join(' · ')
+  const tip = unconfirmed ? `${meta}\n${row.host} stopped answering: this is its last known state` : meta
+  return html`<li key=${row.key} class=${`na-item na-item--${row.state}${unconfirmed ? ' is-unconfirmed' : ''}`}>
     <div class=${`na-row na-row--pane${stats ? ' has-stats' : ''}`} tabindex="0" data-nav="pane" data-key=${row.key} aria-label=${`${row.title}, ${row.state}${meta ? `, ${meta}` : ''}`}>
       <span class="na-dot" aria-hidden="true"></span>
       <span class="na-title" title=${row.title}>${providerMark(row.agent)}${row.title}</span>
-      <span class="na-meta" title=${meta}>${meta}</span>
+      <span class="na-meta" title=${tip}>${meta}</span>
       ${stats && StatsChip({ stats })}
       <span class="na-age">${row.since !== undefined ? ago(now - row.since) : ''}</span>
       <button class="na-jump" aria-label=${`Jump to ${row.title}`} title=${`Jump to ${row.title}`} onClick=${only(() => on.act({ kind: 'jump-pane', key: row.key }))}>Jump</button>
@@ -504,8 +505,15 @@ const PaneLine = ({ row, stats, now, on }: { row: PaneRow; stats: StatsView | nu
   </li>`
 }
 
-const PaneList = ({ rows, stats, now, on, empty }: { rows: readonly PaneRow[]; stats: Readonly<Record<string, RowStats>>; now: number; on: On; empty: string }): VNode =>
-  rows.length === 0 ? html`<p class="na-empty">${empty}</p>` : html`<ul class="na-list">${rows.map((row) => PaneLine({ row, stats: statsView(stats[row.key], now), now, on }))}</ul>`
+type PaneListProps = { rows: readonly PaneRow[]; stats: Readonly<Record<string, RowStats>>; hosts: readonly HostRow[]; now: number; on: On; empty: string }
+
+/** Working or idle panes. A pane on a paired host that stopped answering is marked: its state is the last one known. */
+const PaneList = ({ rows, stats, hosts, now, on, empty }: PaneListProps): VNode => {
+  const silent = new Set(hosts.filter((h) => h.failing).map((h) => h.name))
+  return rows.length === 0
+    ? html`<p class="na-empty">${empty}</p>`
+    : html`<ul class="na-list">${rows.map((row) => PaneLine({ row, stats: statsView(stats[row.key], now), now, on, unconfirmed: row.host !== undefined && silent.has(row.host) }))}</ul>`
+}
 
 /** One small line per paired host; nothing without any. */
 const HostLines = ({ hosts, now }: { hosts: readonly HostRow[]; now: number }): VNode | null =>
@@ -779,8 +787,8 @@ export const Panel = ({ state, on }: { state: PanelState; on: On }): VNode => {
         : [
           Stalled({ lost: state.stalled, now, on }),
           Line({ state, on }),
-          fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, stats: state.agentStats.byKey, now, on, empty: 'Nobody working' })),
-          fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, stats: state.agentStats.byKey, now, on, empty: 'Nobody idle' })),
+          fold('working', 'Working', panes.working.length, () => PaneList({ rows: panes.working, stats: state.agentStats.byKey, hosts: state.hosts, now, on, empty: 'Nobody working' })),
+          fold('idle', 'Idle', panes.idle.length, () => PaneList({ rows: panes.idle, stats: state.agentStats.byKey, hosts: state.hosts, now, on, empty: 'Nobody idle' })),
           snoozed.length > 0 && fold('snoozed', 'Snoozed', snoozed.length, () => SnoozedList({ rows: snoozed, now, on })),
           resolved.length > 0 && fold('resolved', 'Resolved', resolved.length, () => ResolvedList({ entries: resolved, now })),
           fold('more', 'More', undefined, () => More({ state, on })),

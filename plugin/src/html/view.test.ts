@@ -590,6 +590,19 @@ test('update button: hidden while current, Update when available, disabled while
   assert.equal(busy[0]?.props.disabled, true)
 })
 
+test('a pane on a paired host that stopped answering is marked not confirmed, in words; an answering host\'s pane is not', () => {
+  const far = { working: [], idle: [{ key: 'runtime:x|t:l', title: 'story', state: 'idle' as const, host: 'DevServer' }, { key: 'runtime:y|t:l', title: 'quiet', state: 'idle' as const, host: 'Lab' }] }
+  const { tree } = draw([
+    { type: 'panes', panes: far },
+    { type: 'toggle-section', section: 'idle' },
+    { type: 'hosts', hosts: [{ id: 'runtime:x', name: 'DevServer', answeredAt: 12 * MIN - 4_000, failing: false }, { id: 'runtime:y', name: 'Lab', answeredAt: 0, failing: true }] }
+  ])
+  assert.ok(textOf(rowEl(tree, 'runtime:y|t:l')).includes('not confirmed · on Lab'))
+  assert.ok(String(rowEl(tree, 'runtime:y|t:l').props['aria-label']).includes('not confirmed'))
+  assert.ok(!textOf(rowEl(tree, 'runtime:x|t:l')).includes('not confirmed'))
+  assert.equal(findAll(tree, hasClass('is-unconfirmed')).length, 1)
+})
+
 test('a paired pane row says its host; one small line per paired host, none without any', () => {
   const far = { working: [{ key: 'runtime:x|t:l', title: 'story', state: 'working' as const, since: 0, agent: 'claude', workspace: 'master', host: 'DevServer' }], idle: [] }
   const { tree, acts } = draw([

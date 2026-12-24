@@ -171,6 +171,8 @@ html.light .na-item:hover, html.light .na-item:focus-within, html.light .na-item
 .na-item--blocked .na-dot { background: var(--na-red); }
 .na-item--waiting .na-dot { background: var(--na-accent); }
 .na-item--working .na-dot { background: var(--na-amber); animation: na-pulse 1.6s ease-in-out infinite; }
+.na-item.is-unconfirmed .na-dot { background: none; border: 1px dashed var(--na-muted); animation: none; }
+.na-item.is-unconfirmed .na-title { opacity: 0.7; }
 @keyframes na-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .na-item--working .na-dot { animation: none; } }
 .na-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }

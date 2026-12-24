@@ -133,8 +133,12 @@ const revealOnly = (okIds: readonly string[]) => {
 
 type ListedTerminal = { id: string; title?: string }
 
-const liveHost = (storage: Record<string, never[]> = {}, terminals: readonly ListedTerminal[] = [{ id: 'term_old' }, { id: 'term_live' }], extra: Record<string, unknown> = {}, settings: Record<string, boolean> = {}) =>
-  mockHost({
+const liveHost = (storage: Record<string, never[]> = {}, terminals: readonly ListedTerminal[] = [{ id: 'term_old' }, { id: 'term_live' }], extra: Record<string, unknown> = {}, settings: Record<string, boolean> = {}) => {
+  // Orca lists one waiting agent when the worker starts; later every open terminal holds an agent.
+  const waiting = { terminalId: 'term_old', title: 'old', agent: 'claude', state: 'waiting', stateStartedAt: 1 }
+  const later = [waiting, ...terminals.filter((t) => t.id !== 'term_old').map((t) => ({ terminalId: t.id, title: t.title ?? null, agent: null, state: 'done', stateStartedAt: 1 }))]
+  let asked = 0
+  return mockHost({
     storage,
     settings,
     results: {
@@ -142,7 +146,7 @@ const liveHost = (storage: Record<string, never[]> = {}, terminals: readonly Lis
         workspaces: [{ id: 'w', kind: 'worktree', name: 'w', path: '/w', branch: 'b', hostId: 'local', status: { state: 'permission', unread: false, terminalCount: 2, lastActivityAt: null } }],
         truncated: false
       },
-      'agents.list': { agents: [{ terminalId: 'term_old', title: 'old', agent: 'claude', state: 'waiting', stateStartedAt: 1 }] },
+      'agents.list': () => ({ agents: asked++ === 0 ? [waiting] : later }),
       'terminal.list': { terminals, truncated: false },
       'terminal.focus': { focused: true },
       'terminal.sendText': { accepted: true },
@@ -151,6 +155,7 @@ const liveHost = (storage: Record<string, never[]> = {}, terminals: readonly Lis
       ...extra
     }
   })
+}
 
 test('the worker seeds waiting agents, prunes a closed terminal, and brings tabs forward oldest first', async () => {
   const reveal = fakeReveal({ ok: true })
@@ -371,6 +376,29 @@ test('panes.jump prunes first: a pane whose terminal Orca no longer lists is not
   assert.deepEqual(await worker.request('panes.jump', { key: 'term_idle' }), { message: 'Jumped to idle' })
   assert.deepEqual(reveal.calls, ['term_idle'])
   assert.deepEqual(worker.host.refusals, [])
+  await worker.deactivate()
+})
+
+test('Idle: a pane whose agent ended leaves Idle while its terminal stays open, and a closed terminal leaves too', async () => {
+  const reveal = fakeReveal({ ok: true })
+  const agent = (terminalId: string) => ({ terminalId, title: terminalId, agent: 'claude', state: 'done', stateStartedAt: 1 })
+  const orca = { agents: [agent('term_idle'), agent('term_ended')], terminals: [{ id: 'term_idle' }, { id: 'term_ended' }] }
+  const host = liveHost({}, [], { 'agents.list': () => ({ agents: orca.agents }), 'terminal.list': () => ({ terminals: orca.terminals, truncated: false }) })
+  const worker = await mountWorker(reveal.main, { host })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'idle', terminalId: 'term_idle', title: 'idle', state: 'done', receivedAt: 5 })
+  await worker.emit('agent.status.changed', { workspaceId: 'w', paneKey: 'ended', terminalId: 'term_ended', title: 'ended', state: 'done', receivedAt: 6 })
+  const idle = async () => (await worker.request('panes.get')).idle.map((r) => r.key)
+  assert.deepEqual(await idle(), ['term_idle', 'term_ended'])
+  // The agent ends: Orca sends no event and stops listing it; its terminal is still open.
+  orca.agents = [agent('term_idle')]
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_ended' }), { message: 'That agent is no longer working or idle' })
+  assert.deepEqual(await idle(), ['term_idle'])
+  // The other tab is closed: Orca stops listing its terminal.
+  orca.terminals = [{ id: 'term_ended' }]
+  assert.deepEqual(await worker.request('panes.jump', { key: 'term_idle' }), { message: 'That agent is no longer working or idle' })
+  assert.deepEqual(await idle(), [])
+  assert.deepEqual(reveal.calls, [])
   await worker.deactivate()
 })
 

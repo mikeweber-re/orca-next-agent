@@ -131,6 +131,7 @@ const localSetup = (opts: { autoNext?: boolean; focused?: string; autoForm?: boo
     settings: { autoNext: opts.autoNext ?? true, ...(opts.autoForm ? { autoForm: true } : {}) },
     results: {
       'workspace.list': { workspaces: [], truncated: false },
+      'agents.list': { agents: ['term_a', 'term_b', 'term_c'].map((terminalId) => ({ terminalId, title: null, agent: null, state: 'working', stateStartedAt: 1 })) },
       'terminal.list': { terminals: [{ id: 'term_a' }, { id: 'term_b' }, { id: 'term_c' }], truncated: false },
       'workspace.readContext': () => ({ workspaceId: opts.focused ?? 'w', branch: 'b', displayName: 'w', terminals: [{ id: 'term_a' }, { id: 'term_b' }] })
     }

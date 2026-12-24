@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { mergePaneState, remotePaneStates, toPaneLists, type PaneState } from './panes'
+import { keepListedAgents, mergePaneState, remotePaneStates, toPaneLists, type PaneState } from './panes'
 import type { RuntimeAgent } from './queue'
 
 const states = new Map<string, PaneState>([
@@ -48,4 +48,15 @@ test('a poll of a paired host as pane states: the start time holds while the sta
   // Orca's own name for the workspace wins over the host's.
   assert.equal(toPaneLists(first, new Set(), (id) => (id === 'repo::/srv/ops' ? 'Ops' : undefined)).working[0]?.workspace, 'Ops')
   assert.deepEqual(toPaneLists(remotePaneStates('runtime:x', [far('t:l', 'done', 1)]), new Set(['runtime:x|t:l'])).idle, [])
+})
+
+test('keepListedAgents: drops a workspace\'s panes Orca lists no agent for; keeps other workspaces, fresh panes, and all when a listed agent has no terminal', () => {
+  const states = new Map<string, PaneState>([
+    ['term_a', { state: 'done', workspaceId: 'w', since: 10 }],
+    ['term_ended', { state: 'done', workspaceId: 'w', since: 20 }],
+    ['term_fresh', { state: 'working', workspaceId: 'w', since: 90 }],
+    ['term_other', { state: 'done', workspaceId: 'other', since: 5 }]
+  ])
+  assert.deepEqual([...keepListedAgents(states, 'w', [{ terminalId: 'term_a' }], 50).keys()], ['term_a', 'term_fresh', 'term_other'])
+  assert.equal(keepListedAgents(states, 'w', [{ terminalId: 'term_a' }, { terminalId: null }], 50), states)
 })
